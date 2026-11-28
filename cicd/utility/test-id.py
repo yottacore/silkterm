@@ -135,7 +135,9 @@ def rust_tests() -> Iterator[tuple[str, str | None, str]]:
 		lines = path.read_text(encoding="utf-8").splitlines()
 		parts = path.relative_to(ROOT).parts
 		folders = list(parts[len(parts) - parts[::-1].index("src"):-1]) if "src" in parts else []
-		base: list[str] = folders + ([] if path.stem == "main" else [path.stem])
+		##	a file in a crate's tests/ is a crate of its own, so cargo names its tests without the file
+		own_crate = "src" not in parts and path.parent.name == "tests" and (path.parent.parent / "Cargo.toml").is_file()
+		base: list[str] = folders + ([] if path.stem == "main" or own_crate else [path.stem])
 		mods: list[tuple[str, str]] = []
 		for n, line in enumerate(lines):
 			m = MOD_RE.match(line)

@@ -112,8 +112,10 @@ The switches are "Use system font" over Family, "Use system font size" over Size
 Some rows only count while a checkbox above them is on, such as Strength % under Text scrim.
 
 - They're never grayed, and they keep their value while it's off.
+	- Changed 2026-11-28, to match the other settings dialogs: SilkTerm's dialog grays them while the checkbox is off, and the tip starts with "Turn on Text scrim to use this." They still keep their value.
 
 - Changing one turns the checkbox on, so the change shows at once. Nothing else above it changes.
+	- knobs still does this, but the dialog can't make such a change while the row is grayed.
 
 ### Profiles and themes
 
@@ -180,7 +182,7 @@ A row's tip is its description, a blank line, then one line on where the value c
 
 - A plain row keeps the `Current value` and `Default value` lines it has now.
 
-Nothing is grayed for being automatic, set by a preset, or under a checkbox that's off. A row is grayed only for something the machine can't do, with a tip that says why.
+Nothing is grayed for being automatic or set by a preset. A row is grayed for something the machine can't do, or since 2026-11-28 while a checkbox it only counts under is off, with a tip that says why.
 
 A hand edit to the file is read the same as the dialog would have left it. A value that fails its checks is dropped. So is a `*` change for a preset that isn't the one picked.
 
@@ -214,7 +216,7 @@ A hand edit to the file is read the same as the dialog would have left it. A val
 | :-------- | :---------------------------------------------------------------------------------
 | Switch    | A checkbox that makes the settings under it automatic.
 | Rule      | Where an automatic value comes from: the desktop, the wallpaper, the machine test.
-| Gate      | A checkbox a row only counts under. Changing the row turns it on.
+| Gate      | A checkbox a row only counts under. The row is grayed while it's off.
 | Group     | A dropdown, its presets, and the settings they set. The profile and the theme.
 | Preset    | One named set of values in a group.
 | Custom    | The group entry that uses the person's own values.
@@ -338,6 +340,7 @@ kept:
 - A change under a preset that copies the preset over Custom, as in version 2 of the profiles.
 
 - Graying a row until something above it is changed, as in version 1. Everyone reads gray as "can't touch", and the person has to find what unlocks it.
+	- Brought back for gated rows on 2026-11-28, to match the other settings dialogs. The tip names what unlocks the row, so it doesn't have to be found.
 
 - Keeping the `*` changes across a pick. They would pile up for every preset, without any way to see them all.
 

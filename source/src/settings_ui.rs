@@ -620,6 +620,8 @@ const CUSTOM: &str = knobs::CUSTOM;
 const SLIDER_HANDLE_W: f32 = 10.0;
 // The revert arrow's clear space either side, inside its column, DIP.
 const REVERT_INSET: f32 = 4.0;
+// Between a field and the revert arrow right after it, DIP.
+const REVERT_GAP: f32 = 6.0;
 // What a hotkey row's box says while it waits for the new chord.
 const CAPTURE_PROMPT: &str = "Press keys - Esc cancels, Backspace turns off";
 
@@ -693,11 +695,13 @@ fn border(out: &mut Vec<RectInstance>, r: Rect, t: f32, color: [u8; 3]) {
 // footer button (index into `buttons()`: 0 = Cancel, 1 = Apply, 2 = OK).
 // `Row(i, part)` names a row and which of its focusable sub-controls (part 0
 // for a plain control; sliders and the combined cursor row expose 2 parts).
-// Tab walks parts then buttons.
+// `Revert(i, k)` is row `i`'s revert arrow `k`, a stop only while it's live.
+// Tab walks parts, each arrow right after its field, then buttons.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Focus {
 	Search,
 	Row(usize, u16),
+	Revert(usize, u16),
 	Button(usize),
 }
 
@@ -1007,8 +1011,10 @@ pub struct SettingsDialog {
 	natural: (f32, f32),
 	specs: &'static [Spec],
 	tab: usize,                        // active tab, a leaf
+	last_under: Vec<(usize, usize)>,   // (parent node, the leaf it last showed) in this dialog's life
 	tab_ws: Vec<f32>,                  // measured tab-button widths (UI font), per node
 	label_ws: Vec<f32>,                // each row's measured label, by spec index
+	option_ws: Vec<Vec<f32>>,          // a radio's or pair's option labels, the same way
 	scroll: f32,                       // rows-region scroll offset (0 when everything fits)
 	hscroll: f32,                      // sideways offset, when the window is narrower than `natural`
 	drag_thumb: Option<f32>,           // scrollbar-thumb drag: grab offset within the thumb
@@ -1193,8 +1199,9 @@ impl SettingsDialog {
 		!Self::packs(specs, i) || (!specs[i].beside && Self::lead_keeps_column(specs, i))
 	}
 	// Where part `k` of the packed line led by `lead` puts its label and its box,
-	// in from the line's left edge. A warning mark moves with its label.
-	fn packed_at(specs: &[Spec], lead: usize, k: usize, label_ws: &[f32], line_h: f32) -> (f32, f32) {
+	// in from the line's left edge. A warning mark moves with its label. Each box
+	// has its revert arrow after it, `arrow` wide with its gap.
+	fn packed_at(specs: &[Spec], lead: usize, k: usize, label_ws: &[f32], line_h: f32, arrow: f32) -> (f32, f32) {
 		let mut x = 0.0;
 		for (j, spec) in specs.iter().enumerate().skip(lead).take(k + 1) {
 			let label = if spec.label.is_empty() {
@@ -1206,19 +1213,20 @@ impl SettingsDialog {
 			if j == lead + k {
 				return (x, x + label);
 			}
-			x += label + square_box(lay().swatch, line_h) + font_gap(PACK_GAP, line_h);
+			x += label + square_box(lay().swatch, line_h) + arrow + font_gap(PACK_GAP, line_h);
 		}
 		(x, x)
 	}
-	// How far a packed line runs, from its first label to the end of its last box.
-	fn packed_w(specs: &[Spec], lead: usize, label_ws: &[f32], line_h: f32) -> f32 {
+	// How far a packed line runs, from its first label to the end of its last arrow.
+	fn packed_w(specs: &[Spec], lead: usize, label_ws: &[f32], line_h: f32, arrow: f32) -> f32 {
 		let (_, parts, _) = Self::line_of(specs, lead);
-		Self::packed_at(specs, lead, parts - 1, label_ws, line_h).1 + square_box(lay().swatch, line_h)
+		Self::packed_at(specs, lead, parts - 1, label_ws, line_h, arrow).1 + square_box(lay().swatch, line_h) + arrow
 	}
 	// The control column a line led by `lead` needs, from what each part has to
 	// show: a dropdown its pair floor, a toggle its box and any label before it.
-	// The middle parts lose a whole gap to their neighbors and the end ones half.
-	fn line_need(specs: &[Spec], lead: usize, label_ws: &[f32], line_h: f32) -> f32 {
+	// The middle parts lose a whole gap to their neighbors and the end ones half,
+	// and all but the last the room for their own revert arrow.
+	fn line_need(specs: &[Spec], lead: usize, label_ws: &[f32], line_h: f32, arrow: f32) -> f32 {
 		let (_, parts, _) = Self::line_of(specs, lead);
 		if parts < 2 || Self::packs(specs, lead) {
 			return 0.0;
@@ -1235,7 +1243,8 @@ impl SettingsDialog {
 					_ => 0.0,
 				};
 				let gaps = [k > 0, k + 1 < parts].iter().filter(|&&g| g).count() as f32;
-				n * (own + gaps * PAIR_GAP / 2.0)
+				let own_arrow = if k + 1 < parts { arrow } else { 0.0 };
+				n * (own + own_arrow + gaps * PAIR_GAP / 2.0)
 			})
 			.fold(0.0f32, f32::max)
 	}
@@ -1323,8 +1332,10 @@ impl SettingsDialog {
 			natural,
 			specs,
 			tab: 0,
+			last_under: Vec::new(),
 			tab_ws: chrome.tab_ws,
 			label_ws: chrome.label_ws,
+			option_ws: chrome.option_ws,
 			scroll: 0.0,
 			hscroll: 0.0,
 			drag_thumb: None,
@@ -1409,11 +1420,12 @@ impl SettingsDialog {
 			})
 			.max()
 			.unwrap_or(0) as f32;
-		let radio_w = lay().pad + label_w + max_radio_opts * lay().radio_pitch * font_scale + lay().pad;
+		let arrow = REVERT_GAP + revert_w;
+		let radio_w = lay().pad + label_w + max_radio_opts * lay().radio_pitch * font_scale + arrow + lay().pad;
 		// a dropdown's collapsed box (+ revert column) must fit too, and a shared
 		// line needs every part's room in every one of its even parts
-		let dd_ctl = (0..specs.len()).filter(|&i| !specs[i].beside).map(|lead| Self::line_need(specs, lead, label_ws, line_h)).chain(specs.iter().filter(|s| matches!(s.kind, Kind::Dropdown(_)) && !s.beside).map(|_| lay().dropdown_width * font_scale)).fold(0.0f32, f32::max);
-		let dd_w = if dd_ctl > 0.0 { lay().pad + label_w + dd_ctl + 6.0 + revert_w + lay().pad } else { 0.0 };
+		let dd_ctl = (0..specs.len()).filter(|&i| !specs[i].beside).map(|lead| Self::line_need(specs, lead, label_ws, line_h, arrow)).chain(specs.iter().filter(|s| matches!(s.kind, Kind::Dropdown(_)) && !s.beside).map(|_| lay().dropdown_width * font_scale)).fold(0.0f32, f32::max);
+		let dd_w = if dd_ctl > 0.0 { lay().pad + label_w + dd_ctl + arrow + lay().pad } else { 0.0 };
 		// a row of push-buttons starts at the control column and must fit too
 		let max_row_btns = specs
 			.iter()
@@ -1423,7 +1435,7 @@ impl SettingsDialog {
 			})
 			.max()
 			.unwrap_or(0) as f32;
-		let btns_w = if max_row_btns > 0.0 { lay().pad + label_w + max_row_btns * row_btn_w + (max_row_btns - 1.0) * lay().button_gap + lay().pad } else { 0.0 };
+		let btns_w = if max_row_btns > 0.0 { lay().pad + label_w + max_row_btns * row_btn_w + (max_row_btns - 1.0) * lay().button_gap + arrow + lay().pad } else { 0.0 };
 		// the shells grid spans the whole content width, so its columns are a floor
 		// on the panel rather than on a column of it
 		let grid_w = if specs.iter().any(|s| matches!(s.kind, Kind::ShellList)) { lay().pad + Self::shell_columns_w(line_h, chrome) + lay().pad } else { 0.0 };
@@ -1431,9 +1443,9 @@ impl SettingsDialog {
 		let packed_w = (0..specs.len())
 			.filter(|&lead| !specs[lead].beside && Self::packs(specs, lead))
 			.map(|lead| {
-				let run = Self::packed_w(specs, lead, label_ws, line_h);
-				let line = if Self::lead_keeps_column(specs, lead) { label_w + run - Self::packed_at(specs, lead, 0, label_ws, line_h).1 } else { f32::from(specs[lead].indent) * lay().indent + run };
-				lay().pad + line + 6.0 + revert_w + lay().pad
+				let run = Self::packed_w(specs, lead, label_ws, line_h, arrow);
+				let line = if Self::lead_keeps_column(specs, lead) { label_w + run - Self::packed_at(specs, lead, 0, label_ws, line_h, arrow).1 } else { f32::from(specs[lead].indent) * lay().indent + run };
+				lay().pad + line + lay().pad
 			})
 			.fold(0.0f32, f32::max);
 		// a wider number box widens this floor, as a longer label does
@@ -1465,6 +1477,7 @@ impl SettingsDialog {
 		self.pick_field_w = chrome.pick_field_w;
 		self.tab_ws = chrome.tab_ws;
 		self.label_ws = chrome.label_ws;
+		self.option_ws = chrome.option_ws;
 		// The screen has fewer DIP at a higher scale, so the window may no
 		// longer fit what it was dragged to.
 		let (min_w, min_h) = Self::min_size_dip(self.line_h, self.btn_w, self.side_off());
@@ -1814,11 +1827,15 @@ impl SettingsDialog {
 	fn max_hscroll(&self) -> f32 {
 		(self.natural.0 - self.rect.w).max(0.0)
 	}
-	// Right edge every stretchy control ends on: the revert column's left side.
-	// Fixed, so a value field and a revert arrow line up down the whole tab
-	// whatever the window's width.
+	// Right edge every stretchy control ends on, with its revert arrow after it
+	// at the line's end. Fixed, so the value fields and their arrows line up
+	// down the whole tab whatever the window's width.
 	fn ctl_right_full(&self) -> f32 {
-		self.content_x() + self.layout_w() - lay().pad - self.revert_w - 6.0
+		self.content_x() + self.layout_w() - lay().pad - self.arrow_room()
+	}
+	// A revert arrow and the gap before it.
+	fn arrow_room(&self) -> f32 {
+		REVERT_GAP + self.revert_w
 	}
 	// The same, for one row: a row sharing its line stops at the end of its part.
 	fn ctl_right(&self, i: usize) -> f32 {
@@ -1829,13 +1846,14 @@ impl SettingsDialog {
 		self.part_span(k, parts).1
 	}
 	// Part `k` of a control column split `parts` ways: its left and right edge,
-	// with a gap between neighbors and none at either end of the column.
+	// with a gap between neighbors and none at either end of the column. A part
+	// before the last ends short of its own revert arrow.
 	fn part_span(&self, k: usize, parts: usize) -> (f32, f32) {
 		let left = self.content_x() + lay().pad + self.label_w;
 		let full = self.ctl_right_full();
 		let w = ((full - left) / parts as f32).max(0.0);
 		let start = if k > 0 { left + k as f32 * w + PAIR_GAP / 2.0 } else { left };
-		let end = if k + 1 < parts { left + (k + 1) as f32 * w - PAIR_GAP / 2.0 } else { full };
+		let end = if k + 1 < parts { left + (k + 1) as f32 * w - PAIR_GAP / 2.0 - self.arrow_room() } else { full };
 		(start, end)
 	}
 	fn hthumb(&self) -> Option<Rect> {
@@ -2003,7 +2021,7 @@ impl SettingsDialog {
 		}
 		match c.to_ascii_lowercase() {
 			'c' => Action::Cancel,
-			'a' => Action::Apply,
+			'a' if self.apply_on() => Action::Apply,
 			'o' => Action::Ok,
 			_ => Action::None,
 		}
@@ -2095,17 +2113,20 @@ impl SettingsDialog {
 				if !self.part_disabled(i, part) {
 					ring.push(Focus::Row(i, part));
 				}
+				// a grayed row's arrow still works, so it stays a stop
+				ring.extend((0..self.revert_parts(i)).filter(|&k| self.slot_after(i, k) == part && !self.slot_is_default(i, k)).map(|k| Focus::Revert(i, k)));
 			}
 		}
-		ring.extend((0..3).map(Focus::Button));
+		ring.extend((0..3).filter(|&b| self.button_on(b)).map(Focus::Button));
 		ring
 	}
-	// Sort key matching the ring above: the box, rows in spec order, footer
-	// buttons last.
-	fn focus_order(f: Focus) -> (u8, usize, u16) {
+	// Sort key matching the ring above: the box, rows in spec order with each
+	// arrow after its part, footer buttons last.
+	fn focus_order(&self, f: Focus) -> (u8, usize, u16) {
 		match f {
 			Focus::Search => (0, 0, 0),
-			Focus::Row(i, p) => (1, i, p),
+			Focus::Row(i, p) => (1, i, p * 2),
+			Focus::Revert(i, k) => (1, i, self.slot_after(i, k) * 2 + 1),
 			Focus::Button(b) => (2, b, 0),
 		}
 	}
@@ -2127,9 +2148,9 @@ impl SettingsDialog {
 			// Nothing focused, or the focused control grayed out from under us
 			// (pressing Save turns Save off). Resume from where it sat rather
 			// than snapping back to the top of the tab.
-			None => match self.focus.map(Self::focus_order) {
-				Some(k) if forward => ring.iter().position(|&r| Self::focus_order(r) > k).unwrap_or(0),
-				Some(k) => ring.iter().rposition(|&r| Self::focus_order(r) < k).unwrap_or(n - 1),
+			None => match self.focus.map(|f| self.focus_order(f)) {
+				Some(k) if forward => ring.iter().position(|&r| self.focus_order(r) > k).unwrap_or(0),
+				Some(k) => ring.iter().rposition(|&r| self.focus_order(r) < k).unwrap_or(n - 1),
 				None if forward => 0,
 				None => n - 1,
 			},
@@ -2175,14 +2196,16 @@ impl SettingsDialog {
 	// Scroll the rows region so a focused control row is fully visible. The
 	// buttons are fixed chrome and always visible.
 	fn scroll_focus_into_view(&mut self) {
-		let Some(Focus::Row(i, part)) = self.focus else {
-			return;
+		let (i, part, arrow) = match self.focus {
+			Some(Focus::Row(i, part)) => (i, part, None),
+			Some(Focus::Revert(i, k)) => (i, 0, Some(k)),
+			_ => return,
 		};
 		let vp = self.viewport();
 		// The shells grid is one row and many lines, and a long one is taller
 		// than the viewport, so it's the focused control that has to come into
 		// view there rather than the row, which may not fit at all.
-		let (top, bottom) = if matches!(self.specs[i].kind, Kind::ShellList) {
+		let (top, bottom) = if arrow.is_none() && matches!(self.specs[i].kind, Kind::ShellList) {
 			let r = self.shell_stop_rect(i, part);
 			(r.y - 4.0, r.y + r.h + 4.0)
 		} else {
@@ -2197,7 +2220,7 @@ impl SettingsDialog {
 		self.scroll = self.scroll.clamp(0.0, self.max_scroll());
 		// and sideways, for a window too narrow to fit the whole row
 		if self.max_hscroll() > 0.0 {
-			let ctl = self.focus_ctl_rect(i, part);
+			let ctl = arrow.map_or_else(|| self.focus_ctl_rect(i, part), |k| self.revert_at(i, k));
 			if ctl.x < vp.x {
 				self.hscroll -= vp.x - ctl.x;
 			} else if ctl.x + ctl.w > vp.x + vp.w {
@@ -2207,16 +2230,18 @@ impl SettingsDialog {
 		}
 	}
 	// A click on a tab, which takes no focus of its own. One with tabs under it
-	// opens its first, unless the current tab is already one of them.
+	// opens the one it last showed, or its first, unless the current tab is
+	// already one of them.
 	fn go_to_tab(&mut self, node: usize) {
 		if self.searching() {
 			self.search_clear();
 		}
+		self.note_tab();
 		let nodes = tab_nodes();
 		let leaf = match nodes[node].leaf {
 			Some(leaf) => leaf,
 			None if self.active_path().contains(&node) => return,
-			None => first_leaf_under(nodes, node),
+			None => self.last_under.iter().find(|(up, _)| *up == node).map_or_else(|| first_leaf_under(nodes, node), |&(_, leaf)| leaf),
 		};
 		if leaf != self.tab {
 			self.tab = leaf;
@@ -2224,6 +2249,19 @@ impl SettingsDialog {
 			self.hscroll = 0.0;
 			self.drag = None;
 			self.focus = None; // mouse mode; Tab re-establishes focus
+		}
+	}
+	// Every tab over the current one remembers it, before the tab moves. Done on
+	// the way out rather than in, so a tab set any other way counts too.
+	fn note_tab(&mut self) {
+		let nodes = tab_nodes();
+		let mut at = nodes.get(leaf_node(nodes, self.tab)).and_then(|n| n.parent);
+		while let Some(up) = at {
+			match self.last_under.iter_mut().find(|(node, _)| *node == up) {
+				Some(kept) => kept.1 = self.tab,
+				None => self.last_under.push((up, self.tab)),
+			}
+			at = nodes[up].parent;
 		}
 	}
 	// Ctrl+Tab / Ctrl+Shift+Tab: cycle the active tab, focusing its first control.
@@ -2240,6 +2278,7 @@ impl SettingsDialog {
 		if n == 0 {
 			return;
 		}
+		self.note_tab();
 		self.tab = if forward { (self.tab + 1) % n } else { (self.tab + n - 1) % n };
 		self.scroll = 0.0;
 		self.hscroll = 0.0;
@@ -2453,7 +2492,11 @@ impl SettingsDialog {
 			return Action::None;
 		}
 		let (i, part) = match self.focus {
-			Some(Focus::Button(b)) => return self.buttons()[b].0,
+			Some(Focus::Button(b)) => return self.button_action(b),
+			Some(Focus::Revert(i, k)) => {
+				self.press_revert(i, k);
+				return Action::None;
+			}
 			Some(Focus::Row(i, part)) => (i, part),
 			Some(Focus::Search) => {
 				self.char_input(' ');
@@ -2730,7 +2773,7 @@ impl SettingsDialog {
 	fn packed_x(&self, i: usize) -> (f32, f32) {
 		let (lead, _, k) = Self::line_of(self.specs, i);
 		let start = self.content_x() + lay().pad + f32::from(self.specs[lead].indent) * lay().indent;
-		let (label, ctl) = Self::packed_at(self.specs, lead, k, &self.label_ws, self.line_h);
+		let (label, ctl) = Self::packed_at(self.specs, lead, k, &self.label_ws, self.line_h, self.arrow_room());
 		if !Self::lead_keeps_column(self.specs, lead) {
 			return (start + label, start + ctl);
 		}
@@ -2738,7 +2781,7 @@ impl SettingsDialog {
 		if k == 0 {
 			return (start, column);
 		}
-		let first_box = Self::packed_at(self.specs, lead, 0, &self.label_ws, self.line_h).1;
+		let first_box = Self::packed_at(self.specs, lead, 0, &self.label_ws, self.line_h, self.arrow_room()).1;
 		let shift = column - (start + first_box);
 		(start + label + shift, start + ctl + shift)
 	}
@@ -2777,10 +2820,48 @@ impl SettingsDialog {
 		let h = self.field_h();
 		Rect { x, y: self.centered_in_row(i, h), w: (self.ctl_right(i) - x).max(lay().value_width), h }
 	}
-	// right-edge revert-to-default icon for row `i`
+	// Row `i`'s first revert arrow, which is its only one but on a pair.
+	#[cfg(test)]
 	fn revert_box(&self, i: usize) -> Rect {
+		self.revert_at(i, 0)
+	}
+	// Revert arrow `k` of row `i`, right after what it resets. A slider, a text
+	// box, a dropdown and a hex box stretch to their column's end, so theirs line
+	// up there; a checkbox's, a radio's and a pair half's sit by their labels.
+	fn revert_at(&self, i: usize, k: u16) -> Rect {
+		let end = |r: Rect| r.x + r.w;
+		let after = match self.specs[i].kind {
+			Kind::Toggle => end(self.checkbox(i)),
+			Kind::Dual { .. } => {
+				let bx = self.dual_box(i, k);
+				self.label_after(bx) + self.option_w(i, usize::from(k))
+			}
+			Kind::Radio(options) => {
+				let last = options.len().saturating_sub(1);
+				self.label_after(self.radio_box(i, last)) + self.option_w(i, last)
+			}
+			Kind::Buttons(captions) => end(self.row_btn_rect(i, captions.len().saturating_sub(1) as u16)),
+			Kind::Slider { .. } => end(self.valbox(i)),
+			Kind::Color => end(self.hexbox(i)),
+			Kind::Text | Kind::Hotkey(_) => end(self.textbox(i)),
+			Kind::Dropdown(_) => end(self.dd_box(i)),
+			Kind::Header(_) | Kind::ShellList => self.ctl_right(i),
+		};
 		let h = self.check_sz();
-		Rect { x: self.content_x() + self.layout_w() - lay().pad - self.revert_w, y: self.centered_in_row(i, h), w: self.revert_w, h }
+		Rect { x: after + REVERT_GAP, y: self.centered_in_row(i, h), w: self.revert_w, h }
+	}
+	// How wide option `k` of row `i`'s radio or pair draws. Measured, bar a test
+	// dialog handed no widths, which guesses from the letters.
+	fn option_w(&self, i: usize, k: usize) -> f32 {
+		if let Some(&w) = self.option_ws.get(i).and_then(|ws| ws.get(k)) {
+			return w;
+		}
+		let text = match self.specs[i].kind {
+			Kind::Radio(options) => options.get(k).copied().unwrap_or(""),
+			Kind::Dual { labels, .. } => labels.get(k).copied().unwrap_or(""),
+			_ => "",
+		};
+		text.chars().count() as f32 * 0.4 * self.line_h
 	}
 	fn check_sz(&self) -> f32 {
 		square_box(lay().swatch, self.line_h)
@@ -2789,13 +2870,21 @@ impl SettingsDialog {
 		let size = self.check_sz();
 		Rect { x: self.control_x(i), y: self.centered_in_row(i, size), w: size, h: size }
 	}
-	fn dual_pitch(&self) -> f32 {
-		lay().dual_pitch * self.ui_scale()
+	// From one pair half's box to the next. Wide enough for the first half's
+	// label and revert arrow, at any font.
+	fn dual_pitch(&self, i: usize) -> f32 {
+		let first = self.check_sz() + font_gap(PART_LABEL_GAP, self.line_h) + self.option_w(i, 0) + self.arrow_room() + PAIR_GAP;
+		(lay().dual_pitch * self.ui_scale()).max(first)
 	}
 	// checkbox `part` (0/1) on a Dual row; its label sits just to the right
 	fn dual_box(&self, i: usize, part: u16) -> Rect {
 		let size = self.check_sz();
-		Rect { x: self.control_x(i) + part as f32 * self.dual_pitch(), y: self.centered_in_row(i, size), w: size, h: size }
+		Rect { x: self.control_x(i) + part as f32 * self.dual_pitch(i), y: self.centered_in_row(i, size), w: size, h: size }
+	}
+	// The width a pair half's box and label take, for its ring and its click.
+	fn dual_part_w(&self, i: usize, part: u16) -> f32 {
+		let bx = self.dual_box(i, part);
+		self.label_after(bx) + self.option_w(i, usize::from(part)) - bx.x
 	}
 	// Radio geometry scales with the UI font (HiDPI or a large desktop font), so
 	// multi-option labels don't collide the way fixed 96px pitch does at 2x.
@@ -2984,11 +3073,36 @@ impl SettingsDialog {
 			_ => Some((self.written(i, key, &self.edited), self.with_default(key, |s| self.written(i, key, s)))),
 		}
 	}
+	// A gated row says first what turns it on, then why the machine grays it or
+	// else its help.
 	fn row_tip_text(&self, i: usize, key: Key) -> Option<Cow<'static, str>> {
-		if let Some(why) = self.disabled_tip(key).filter(|_| self.disabled(key)) {
-			return Some(Cow::Borrowed(why));
+		let usual = self.disabled_tip(key).or(Some(self.specs[i].help).filter(|help| !help.is_empty()));
+		match (self.gate_off(key).map(|gate| self.gate_why(i, gate)), usual) {
+			(Some(why), Some(usual)) => Some(Cow::Owned(format!("{why}\n\n{usual}"))),
+			(Some(why), None) => Some(Cow::Owned(why)),
+			(None, usual) => usual.map(Cow::Borrowed),
 		}
-		Some(Cow::Borrowed(self.specs[i].help)).filter(|help| !help.is_empty())
+	}
+	// The top gate over `key` that's off, if any. The spec check refuses a loop.
+	fn gate_off(&self, key: Key) -> Option<Key> {
+		let mut off = None;
+		let mut at = ui().rel(key).gate;
+		while let Some(gate) = at {
+			if !toggle_of(&self.edited, gate) {
+				off = Some(gate);
+			}
+			at = ui().rel(gate).gate;
+		}
+		off
+	}
+	// What row `i` says while `gate` is off, naming the gate's tab when it's on another.
+	fn gate_why(&self, i: usize, gate: Key) -> String {
+		let row = self.specs.iter().find(|s| s.key == gate);
+		let label = row.map_or(gate.name(), |s| s.label);
+		match row.map(|s| s.tab).filter(|&tab| tab != self.specs[i].tab).and_then(|tab| tab_titles().get(tab)) {
+			Some(tab) => format!("Turn on {label}, on the {tab} tab, to use this."),
+			None => format!("Turn on {label} to use this."),
+		}
 	}
 	// Whether row `i` has a tip for `key`. Almost every row has help, so the
 	// words are only built here for a row without any.
@@ -3029,8 +3143,9 @@ impl SettingsDialog {
 			if self.specs[i].tab != self.tab || matches!(self.specs[i].kind, Kind::Header(_)) {
 				continue;
 			}
-			let arrow = self.revert_box(i);
-			if self.has_revert(i) && !self.specs[i].revert_help.is_empty() && arrow.contains(mx, my) {
+			if !self.specs[i].revert_help.is_empty()
+				&& let Some(arrow) = (0..self.revert_parts(i)).map(|k| self.revert_at(i, k)).find(|r| r.contains(mx, my))
+			{
 				return Some((TipAt::Said(self.specs[i].revert_help), arrow));
 			}
 			// hover target: the row's label + control span. The shells grid is the
@@ -3089,7 +3204,7 @@ impl SettingsDialog {
 			Kind::Dual { .. } => {
 				let bx = self.dual_box(i, part);
 				let (y, h) = self.with_label_line(i, bx.y, bx.h);
-				Rect { x: bx.x, y, w: self.dual_pitch() - 12.0, h }
+				Rect { x: bx.x, y, w: self.dual_part_w(i, part), h }
 			}
 			Kind::Toggle => self.checkbox(i),
 			Kind::Text | Kind::Hotkey(_) => self.textbox(i),
@@ -3133,38 +3248,53 @@ impl SettingsDialog {
 	fn ring_on(&self, i: usize, part: u16) -> bool {
 		self.focus == Some(Focus::Row(i, part))
 	}
-	// Is this row at its config default? (drives the revert icon). A Dual row is
-	// "default" only when both its keys are.
-	// Asked per row each frame, so it walks the keys rather than collecting them.
+	// Is this row at its config default? A Dual row is only when both its
+	// halves are. Each arrow asks for its own part (`slot_is_default`).
+	#[cfg(test)]
 	fn row_is_default(&self, i: usize) -> bool {
-		self.row_span(i).flat_map(|j| self.own_keys(j)).all(|&k| self.is_default(k))
+		self.own_keys(i).iter().all(|&k| self.is_default(k))
 	}
 	// A row of push-buttons has no value, and the shells grid is a list rather
-	// than a setting, so neither has a default to go back to. A row drawn beside
-	// another has none of its own either: the one revert arrow at the end of the
-	// line stands for both halves. The file-type rows are the exception: their
-	// arrow puts back what Register replaced.
+	// than a setting, so neither has a default to go back to. The file-type rows
+	// are the exception: their arrow puts back what Register replaced. Every row
+	// on a shared line has its own.
 	fn has_revert(&self, i: usize) -> bool {
-		!self.specs[i].beside
-			&& match self.specs[i].kind {
-				Kind::Header(_) | Kind::ShellList => false,
-				Kind::Buttons(_) => assoc_of(self.specs[i].key).is_some(),
-				_ => true,
-			}
-	}
-	// Every setting one revert arrow resets: the row's own, both halves of a
-	// Dual, and every row drawn beside it on its line.
-	fn row_keys(&self, i: usize) -> Vec<Key> {
-		self.row_span(i).flat_map(|j| self.own_keys(j)).copied().collect()
-	}
-	// The rows one revert arrow stands for: `i`, and every row beside it on its
-	// line unless `i` is itself one of those.
-	fn row_span(&self, i: usize) -> std::ops::Range<usize> {
-		if self.specs[i].beside {
-			return i..i + 1;
+		match self.specs[i].kind {
+			Kind::Header(_) | Kind::ShellList => false,
+			Kind::Buttons(_) => assoc_of(self.specs[i].key).is_some(),
+			_ => true,
 		}
-		let (_, parts, _) = Self::line_of(self.specs, i);
-		i..i + parts
+	}
+	// How many revert arrows row `i` has: one per half of a pair, else one.
+	fn revert_parts(&self, i: usize) -> u16 {
+		match self.specs[i].kind {
+			_ if !self.has_revert(i) => 0,
+			Kind::Dual { .. } => 2,
+			_ => 1,
+		}
+	}
+	// The settings arrow `k` of row `i` resets.
+	fn slot_keys(&self, i: usize, k: u16) -> &[Key] {
+		match &self.specs[i].kind {
+			Kind::Dual { keys, .. } => std::slice::from_ref(&keys[usize::from(k).min(1)]),
+			_ => self.own_keys(i),
+		}
+	}
+	// The part of row `i` that arrow `k` comes after, in the Tab walk too.
+	fn slot_after(&self, i: usize, k: u16) -> u16 {
+		match self.specs[i].kind {
+			Kind::Dual { .. } => k,
+			_ => self.parts_of(i).saturating_sub(1),
+		}
+	}
+	// Whether arrow `k` of row `i` is dim, with nothing to put back.
+	fn slot_is_default(&self, i: usize, k: u16) -> bool {
+		self.slot_keys(i, k).iter().all(|&key| self.is_default(key))
+	}
+	// Every setting the row's arrows reset.
+	#[cfg(test)]
+	fn row_keys(&self, i: usize) -> Vec<Key> {
+		self.own_keys(i).to_vec()
 	}
 	// Row `j`'s own settings: both halves of a Dual, else its one key.
 	fn own_keys(&self, j: usize) -> &[Key] {
@@ -3173,15 +3303,33 @@ impl SettingsDialog {
 			_ => std::slice::from_ref(&self.specs[j].key),
 		}
 	}
-	// Revert a whole row: every key the row's own arrow resets.
+	// Revert a whole row, both halves of a pair included.
+	#[cfg(test)]
 	fn row_revert(&mut self, i: usize) {
+		for k in 0..self.revert_parts(i) {
+			self.slot_revert(i, k);
+		}
+	}
+	// Space or Enter on a focused arrow. It goes dim, so the keyboard goes back
+	// to the field it reset, where that takes focus.
+	fn press_revert(&mut self, i: usize, k: u16) {
+		self.slot_revert(i, k);
+		let part = self.slot_after(i, k);
+		if self.slot_is_default(i, k) && !self.part_disabled(i, part) {
+			self.focus = Some(Focus::Row(i, part));
+		}
+	}
+	// What arrow `k` of row `i` does, when it's live.
+	fn slot_revert(&mut self, i: usize, k: u16) {
 		if let Some(assoc) = assoc_of(self.specs[i].key) {
-			self.assoc_set(assoc, false);
+			if !self.slot_is_default(i, k) {
+				self.assoc_set(assoc, false);
+			}
 			return;
 		}
-		for k in self.row_keys(i) {
-			if !self.is_default(k) {
-				self.revert(k);
+		for key in self.slot_keys(i, k).to_vec() {
+			if !self.is_default(key) {
+				self.revert(key);
 			}
 		}
 	}
@@ -3193,6 +3341,19 @@ impl SettingsDialog {
 		let x_cancel = x_apply - lay().button_gap - self.btn_w;
 		let mk = |x| Rect { x, y, w: self.btn_w, h: self.btn_h() };
 		[(Action::Cancel, mk(x_cancel), "Cancel"), (Action::Apply, mk(x_apply), "Apply"), (Action::Ok, mk(x_ok), "OK")]
+	}
+	/// Whether Apply has anything to do: some value differs from what the file
+	/// has. A value applies as it is typed, so a field still open counts, and
+	/// after a write that didn't go through the file's own baseline is the one.
+	pub fn apply_on(&self) -> bool {
+		!same_to_save(&self.edited, self.unsaved.as_ref().unwrap_or(&self.orig))
+	}
+	// Cancel and OK always work; Apply only while there's something to apply.
+	fn button_on(&self, b: usize) -> bool {
+		b != 1 || self.apply_on()
+	}
+	fn button_action(&self, b: usize) -> Action {
+		if self.button_on(b) { self.buttons()[b].0 } else { Action::None }
 	}
 
 	// file types
@@ -3492,10 +3653,10 @@ impl SettingsDialog {
 		}
 		self.commit(key);
 	}
-	// Grayed only for what the machine can't do (the tip says so). A setting
-	// above a row never grays it.
+	// Grayed for what the machine can't do, or while a gate over the row is
+	// off. The tip says which. The revert arrow still works on a grayed row.
 	fn disabled(&self, key: Key) -> bool {
-		self.disabled_tip(key).is_some()
+		self.disabled_tip(key).is_some() || self.gate_off(key).is_some()
 	}
 	fn get_col(&self, key: Key) -> [u8; 3] {
 		color_of(&self.edited, key)
@@ -3647,7 +3808,7 @@ impl SettingsDialog {
 		// press-drag-off cancels, and the press shows
 		for (btn_idx, (_, r, _)) in self.buttons().into_iter().enumerate() {
 			if r.contains(x, y) {
-				self.pressed = Some(btn_idx);
+				self.pressed = self.button_on(btn_idx).then_some(btn_idx);
 				return Action::None;
 			}
 		}
@@ -3711,11 +3872,9 @@ impl SettingsDialog {
 			if self.specs[i].tab != self.tab || Self::header_is_tab_title(&self.specs[i]) {
 				continue;
 			}
-			// revert-to-default icon (any control row; inert when already default)
-			if self.has_revert(i) && self.revert_box(i).contains(x, y) {
-				if !self.row_is_default(i) {
-					self.row_revert(i);
-				}
+			// revert-to-default icons (any control row; inert when already default)
+			if let Some(k) = (0..self.revert_parts(i)).find(|&k| self.revert_at(i, k).contains(x, y)) {
+				self.slot_revert(i, k);
 				return Action::None;
 			}
 			// A grayed control takes no click. This used to sit inside each arm, and
@@ -3782,7 +3941,7 @@ impl SettingsDialog {
 					// hit either checkbox (or its label span, out to the next pitch)
 					for part in 0u16..2 {
 						let bx = self.dual_box(i, part);
-						if x >= bx.x && x <= bx.x + self.dual_pitch() - 8.0 && (y - (bx.y + bx.h / 2.0)).abs() <= bx.h / 2.0 + 4.0 {
+						if x >= bx.x && x <= bx.x + self.dual_part_w(i, part) + 4.0 && (y - (bx.y + bx.h / 2.0)).abs() <= bx.h / 2.0 + 4.0 {
 							if self.disabled(keys[part as usize]) {
 								continue; // grayed checkbox ignores clicks
 							}
@@ -4235,9 +4394,9 @@ impl SettingsDialog {
 			edit.cur = edit.buf.len();
 		}
 		if let Some(btn_idx) = self.pressed.take() {
-			let (action, r, _) = self.buttons()[btn_idx];
+			let r = self.buttons()[btn_idx].1;
 			if r.contains(x, y) {
-				return action;
+				return self.button_action(btn_idx);
 			}
 		}
 		if let Some((i, part)) = self.pressed_row.take() {
@@ -4619,7 +4778,10 @@ impl SettingsDialog {
 			self.commit_edit();
 			Action::Ok
 		} else if let Some(Focus::Button(b)) = self.focus {
-			self.buttons()[b].0 // a focused footer button
+			self.button_action(b) // a focused footer button
+		} else if let Some(Focus::Revert(i, k)) = self.focus {
+			self.press_revert(i, k); // as a focused button, not the dialog's OK
+			Action::None
 		} else if let Some(Focus::Row(i, part)) = self.focus {
 			// a focused push-button is what Enter presses, not the dialog's OK,
 			// and every stop in the shells grid is one of those or a field
@@ -4816,12 +4978,13 @@ impl SettingsDialog {
 				}
 				Kind::Radio(options) => {
 					let sel = self.get_radio(self.specs[i].key);
+					let off = self.disabled(self.specs[i].key);
 					for choice in 0..options.len() {
 						let radio_rect = self.radio_box(i, choice);
 						out.push(quad(radio_rect.x, radio_rect.y, radio_rect.w, radio_rect.h, colors.field_bg));
 						border(&mut out, radio_rect, 1.0, colors.panel_border);
 						if choice == sel {
-							out.push(quad(radio_rect.x + 4.0, radio_rect.y + 4.0, radio_rect.w - 8.0, radio_rect.h - 8.0, colors.handle));
+							out.push(quad(radio_rect.x + 4.0, radio_rect.y + 4.0, radio_rect.w - 8.0, radio_rect.h - 8.0, if off { colors.panel_border } else { colors.handle }));
 						}
 					}
 				}
@@ -4859,6 +5022,12 @@ impl SettingsDialog {
 		}
 		// keyboard-focus ring around the active control row (scrolls + clips with
 		// the rows; a focused button is ringed below, in the fixed chrome).
+		if let Some(Focus::Revert(fr, k)) = self.focus.filter(|_| rows_shown)
+			&& self.specs[fr].tab == self.tab
+		{
+			let r = self.revert_at(fr, k);
+			border(&mut out, Rect { x: r.x - 2.0, y: r.y - 2.0, w: r.w + 4.0, h: r.h + 4.0 }, 1.0, colors.focus_out);
+		}
 		if let Some(Focus::Row(fr, fp)) = self.focus.filter(|_| rows_shown)
 			&& self.specs[fr].tab == self.tab
 			&& !matches!(self.specs[fr].kind, Kind::Header(_))
@@ -4869,6 +5038,7 @@ impl SettingsDialog {
 			border(&mut out, ring, 1.0, colors.focus_out);
 		}
 		for (btn_idx, (_, r, label)) in self.buttons().into_iter().enumerate() {
+			let on = self.button_on(btn_idx);
 			// pressed button fills with the highlight for click feedback
 			let fill = if self.pressed == Some(btn_idx) { colors.btn_hl } else { colors.btn_bg };
 			fixed.push(quad(r.x, r.y, r.w, r.h, fill));
@@ -4890,7 +5060,7 @@ impl SettingsDialog {
 			if self.alt && !label.is_empty() {
 				let tx = r.x + (r.w - measure(label)).max(0.0) / 2.0;
 				let ty = r.y + (r.h - line_h) / 2.0 + line_h * 0.82;
-				fixed.push(quad(tx, ty, line_h * 0.5, 1.5, colors.text));
+				fixed.push(quad(tx, ty, line_h * 0.5, 1.5, if on { colors.text } else { colors.dim }));
 			}
 		}
 		(fixed, out)
@@ -4950,10 +5120,10 @@ impl SettingsDialog {
 			if !self.specs[i].label.is_empty() {
 				out.push(TextItem { color: label_color, clip: Some(vp), ..mk(self.specs[i].label.into(), self.label_x(i), ty) });
 			}
-			// revert-to-default icon: bright + clickable when off-default, dim when at it
-			if self.has_revert(i) {
-				let revert_rect = self.revert_box(i);
-				out.push(TextItem { color: if self.row_is_default(i) { colors.dim } else { colors.handle }, clip: Some(vp), ..mk(ui().icons.revert.into(), revert_rect.x + REVERT_INSET, ty) });
+			// revert-to-default icons: bright + clickable when off-default, dim when at it
+			for k in 0..self.revert_parts(i) {
+				let revert_rect = self.revert_at(i, k);
+				out.push(TextItem { color: if self.slot_is_default(i, k) { colors.dim } else { colors.handle }, clip: Some(vp), ..mk(ui().icons.revert.into(), revert_rect.x + REVERT_INSET, ty) });
 			}
 			// horizontal view offset of row i's field while it's being edited (the
 			// text slides left as the view scrolls; the box clip crops the rest)
@@ -4973,7 +5143,7 @@ impl SettingsDialog {
 						Some(edit) if edit.row == i => edit.buf.clone(),
 						_ => config::format_hex(self.get_col(self.specs[i].key)),
 					};
-					out.push(TextItem { color: colors.text, clip: Some(clip_rect(hex_box, vp)), ..mk(txt.into(), hex_box.x + lay().field_pad - view(i), row_text_y(hex_box.y, hex_box.h)) });
+					out.push(TextItem { color: label_color, clip: Some(clip_rect(hex_box, vp)), ..mk(txt.into(), hex_box.x + lay().field_pad - view(i), row_text_y(hex_box.y, hex_box.h)) });
 				}
 				Kind::Text => {
 					let text_box = self.textbox(i);
@@ -5075,10 +5245,11 @@ impl SettingsDialog {
 				Kind::Toggle | Kind::Header(_) => {}
 			}
 		}
-		for (_, r, label) in self.buttons() {
-			// center the caption within the button
+		for (b, (_, r, label)) in self.buttons().into_iter().enumerate() {
+			// center the caption within the button; a grayed one dims like a row's button
 			let lx = r.x + (r.w - measure(label)).max(0.0) / 2.0;
-			out.push(TextItem { band: Some(r), ..mk(label.into(), lx, row_text_y(r.y, r.h)) });
+			let color = if self.button_on(b) { colors.text } else { colors.dim };
+			out.push(TextItem { color, band: Some(r), ..mk(label.into(), lx, row_text_y(r.y, r.h)) });
 		}
 		out
 	}
@@ -5181,6 +5352,8 @@ pub struct Chrome {
 	pub value_w: f32,   // every slider's number box
 	pub tab_ws: Vec<f32>,
 	pub label_ws: Vec<f32>,
+	// each radio's and pair's option labels, by spec index, for the arrow after them
+	pub option_ws: Vec<Vec<f32>>,
 	pub revert_w: f32,     // the revert arrow's column
 	pub seen_w: f32,       // the shells grid's "Last seen": its title, a date or "never"
 	pub active_w: f32,     // the shells grid's "Active" title
@@ -5196,7 +5369,7 @@ impl Chrome {
 		// the clear space after it rather than moving a column at the default
 		// font, where the date measures 78.3 against the 78 it was drawn for.
 		let whole = |w: f32| (w / scale).floor();
-		Chrome { label_w: dip(self.label_w).max(l.label_width), btn_w: dip(self.btn_w).max(l.button_width), row_btn_w: dip(self.row_btn_w).max(l.button_width), value_w: dip(self.value_w).max(l.value_width), tab_ws: self.tab_ws.into_iter().map(dip).collect(), label_ws: self.label_ws.into_iter().map(dip).collect(), revert_w: whole(self.revert_w).max(l.revert_width), seen_w: whole(self.seen_w).max(l.shell_seen_width), active_w: whole(self.active_w).max(l.shell_active_width), pick_label_w: whole(self.pick_label_w).max(l.pick_label_width), pick_field_w: whole(self.pick_field_w).max(l.pick_field_width) }
+		Chrome { label_w: dip(self.label_w).max(l.label_width), btn_w: dip(self.btn_w).max(l.button_width), row_btn_w: dip(self.row_btn_w).max(l.button_width), value_w: dip(self.value_w).max(l.value_width), tab_ws: self.tab_ws.into_iter().map(dip).collect(), label_ws: self.label_ws.into_iter().map(dip).collect(), option_ws: self.option_ws.into_iter().map(|ws| ws.into_iter().map(dip).collect()).collect(), revert_w: whole(self.revert_w).max(l.revert_width), seen_w: whole(self.seen_w).max(l.shell_seen_width), active_w: whole(self.active_w).max(l.shell_active_width), pick_label_w: whole(self.pick_label_w).max(l.pick_label_width), pick_field_w: whole(self.pick_field_w).max(l.pick_field_width) }
 	}
 }
 
@@ -5251,6 +5424,15 @@ pub fn chrome_widths(text: &mut crate::text::TextCtx, scale: f32) -> Chrome {
 	// a label on a shared line sits in its own part, before its box, so the part
 	// has to know how long it is
 	let label_ws = ui().specs.iter().map(|spec| text.measure_ui_text(spec.label, &attrs)).collect();
+	let option_ws = ui()
+		.specs
+		.iter()
+		.map(|spec| match spec.kind {
+			Kind::Radio(options) => options.iter().map(|o| text.measure_ui_text(o, &attrs)).collect(),
+			Kind::Dual { labels, .. } => labels.iter().map(|o| text.measure_ui_text(o, &attrs)).collect(),
+			_ => Vec::new(),
+		})
+		.collect();
 	let revert_w = measured_plus(widest_text(text, &attrs, &[ui().icons.revert]), REVERT_INSET * 2.0, scale);
 	// dates and hex values come from the data, so each is measured at its
 	// font's widest digit
@@ -5262,7 +5444,7 @@ pub fn chrome_widths(text: &mut crate::text::TextCtx, scale: f32) -> Chrome {
 	let pick_label_w = measured_plus(widest_text(text, &attrs, &pick_labels), font_gap(PART_LABEL_GAP, line_h / scale), scale);
 	let hex = format!("#{}", widest_char(text, &attrs, "0123456789abcdef").repeat(6));
 	let pick_field_w = measured_plus(widest_text(text, &attrs, &[&hex, &digit.repeat(3)]), lay().field_pad * 2.0, scale);
-	Chrome { label_w, btn_w, row_btn_w, value_w, tab_ws, label_ws, revert_w, seen_w, active_w, pick_label_w, pick_field_w }
+	Chrome { label_w, btn_w, row_btn_w, value_w, tab_ws, label_ws, option_ws, revert_w, seen_w, active_w, pick_label_w, pick_field_w }
 }
 
 fn widest_text(text: &mut crate::text::TextCtx, attrs: &glyphon::Attrs, texts: &[&str]) -> f32 {
@@ -5280,6 +5462,24 @@ fn widest_char(text: &mut crate::text::TextCtx, attrs: &glyphon::Attrs, set: &st
 		}
 	}
 	best.0
+}
+
+// Whether 2 copies would apply and write the same. knobs keeps the preset a
+// group's changes were made on after the last of them is put back, and that
+// is never written, so it doesn't count. The clone is only for that case.
+fn same_to_save(a: &Settings, b: &Settings) -> bool {
+	if a == b {
+		return true;
+	}
+	let (x, y) = (&a.model.values, &b.model.values);
+	let spec = &a.model.spec;
+	let noted = |v: &knobs::Values| -> Vec<(String, String)> { v.changed_on.iter().filter(|(g, _)| spec.group(g).is_some_and(|g| g.members.iter().any(|m| v.changes.contains_key(m)))).map(|(g, on)| (g.clone(), on.clone())).collect() };
+	if x.own != y.own || x.changes != y.changes || x.state != y.state || x.session != y.session || x.held != y.held || x.changed_on == y.changed_on || noted(x) != noted(y) {
+		return false;
+	}
+	let mut b = b.clone();
+	b.model.values.changed_on.clone_from(&x.changed_on);
+	*a == b
 }
 
 /// Returns true if `old` and `new` differ in any field that needs a text-context
@@ -5574,8 +5774,8 @@ mod tests {
 		assert!(bar.y >= vp.y + vp.h, "the bar sits below the rows");
 		assert!(bar.y + bar.h + super::lay().buttons_gap <= d.buttons()[0].1.y + 0.01, "and the footer keeps its whole clear space below it");
 
-		// the revert column starts off the right-hand edge and scrolling reaches it
-		let row = SettingsDialog::visible(d.specs, d.tab).find(|(i, _)| d.has_revert(*i)).map(|(i, _)| i).expect("a tab with something to revert");
+		// a slider's arrow ends its line, off the right-hand edge, and scrolling reaches it
+		let row = SettingsDialog::visible(d.specs, d.tab).find(|(_, s)| matches!(s.kind, Kind::Slider { .. })).map(|(i, _)| i).expect("a tab with a slider");
 		assert!(d.revert_box(row).x + d.revert_box(row).w > d.rect.x + d.rect.w);
 		d.wheel(-1e9, 0.0);
 		assert_eq!(d.hscroll, d.max_hscroll());
@@ -5650,9 +5850,177 @@ mod tests {
 	// 	assert!(pairs >= 2, "expected paired rows, saw {pairs}");
 	// }
 
+	// Each revert arrow comes right after its own field: a checkbox's, a radio's
+	// last option's, a pair half's and a button's by them, and a stretchy
+	// control's at the line's end, which is right after it anyway. None runs
+	// into the next control, and the fields stay where they were.
+	// Test ID: dfxxz
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn each_revert_arrow_sits_right_after_its_own_field() {
+		for scale in [1.0f32, 2.0] {
+			let mut d = mk_dialog_at(4000.0, scale);
+			let (w, h) = d.natural;
+			d.set_size(w * scale, h * scale);
+			let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+			let (mut short, mut long) = (0, 0);
+			for i in 0..d.specs.len() {
+				d.tab = d.specs[i].tab;
+				let line_end = d.content_x() + d.layout_w() - super::lay().pad;
+				let end = |r: super::Rect| r.x + r.w;
+				for k in 0..d.revert_parts(i) {
+					let arrow = d.revert_at(i, k);
+					let key = d.specs[i].key;
+					let after = match d.specs[i].kind {
+						Kind::Toggle => Some(end(d.checkbox(i))),
+						Kind::Radio(options) => Some(d.label_after(d.radio_box(i, options.len() - 1)) + d.option_w(i, options.len() - 1)),
+						Kind::Dual { .. } => Some(d.label_after(d.dual_box(i, k)) + d.option_w(i, usize::from(k))),
+						Kind::Buttons(captions) => Some(end(d.row_btn_rect(i, captions.len() as u16 - 1))),
+						_ => None,
+					};
+					match after {
+						Some(after) => {
+							assert!(near(arrow.x, after + super::REVERT_GAP), "{key:?} arrow {k} at {}, its field ends at {after} ({scale})", arrow.x);
+							short += 1;
+						}
+						// a slider, text, color, dropdown or hotkey stretches to it
+						None if !d.specs[i].beside && !SettingsDialog::pairs_down(d.specs, i, d.tab) => {
+							assert!(near(end(arrow), line_end), "{key:?} arrow off the line's end ({scale})");
+							assert!(near(arrow.x, d.ctl_right(i) + super::REVERT_GAP), "{key:?} ({scale})");
+							long += 1;
+						}
+						None => {}
+					}
+					assert!(end(arrow) <= line_end + 0.01, "{key:?} runs off the line ({scale})");
+				}
+				// a pair's first arrow is clear of its second box
+				if let Kind::Dual { .. } = d.specs[i].kind {
+					assert!(end(d.revert_at(i, 0)) < d.dual_box(i, 1).x, "{:?}: the first arrow meets the second box ({scale})", d.specs[i].key);
+				}
+				// the controls keep their column
+				if !d.specs[i].beside && !SettingsDialog::packs(d.specs, i) && !matches!(d.specs[i].kind, Kind::Header(_) | Kind::ShellList) {
+					assert!(near(d.control_x(i), d.content_x() + super::lay().pad + d.label_w), "{:?} left its column ({scale})", d.specs[i].key);
+				}
+			}
+			assert!(short >= 10 && long >= 10, "short {short}, long {long}");
+		}
+	}
+
+	// On a pair and on a shared line each arrow puts back only its own part, and
+	// is live only while that part is off its default.
+	// Test ID: dfxy0
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn each_arrow_resets_only_its_own_part() {
+		let mut d = mk_dialog(4000.0);
+		custom(&mut d);
+		let click = |d: &mut SettingsDialog, i: usize, k: u16| {
+			let r = d.revert_at(i, k);
+			d.mouse_down_dip(r.x + r.w / 2.0, r.y + r.h / 2.0, &mut chars7);
+			d.mouse_up_dip(r.x + r.w / 2.0, r.y + r.h / 2.0);
+		};
+		let pair = d.specs.iter().position(|s| matches!(s.kind, Kind::Dual { keys, .. } if keys[0] == Key::CursorScrim)).unwrap();
+		d.tab = d.specs[pair].tab;
+		for key in [Key::CursorScrim, Key::CursorOutline] {
+			let on = d.get_toggle(key);
+			d.set_toggle(key, !on);
+		}
+		assert!(!d.slot_is_default(pair, 0) && !d.slot_is_default(pair, 1));
+		click(&mut d, pair, 1);
+		assert!(d.is_default(Key::CursorOutline) && !d.is_default(Key::CursorScrim), "the second arrow put back only Outline");
+		assert!(d.slot_is_default(pair, 1) && !d.slot_is_default(pair, 0));
+		click(&mut d, pair, 0);
+		assert!(d.is_default(Key::CursorScrim));
+		// the scrim's 2 dropdowns on one line
+		let function = d.specs.iter().position(|s| s.key == Key::ScrimFunction).unwrap();
+		let ramp = function + 1;
+		assert!(d.specs[ramp].beside);
+		d.tab = d.specs[function].tab;
+		d.set_toggle(Key::TextScrim, true);
+		for j in [function, ramp] {
+			let key = d.specs[j].key;
+			let at = d.get_radio(key);
+			d.set_radio(key, usize::from(at == 0));
+			assert!(!d.row_is_default(j));
+		}
+		click(&mut d, function, 0);
+		assert!(d.row_is_default(function) && !d.row_is_default(ramp), "Function's arrow left Falloff alone");
+		click(&mut d, ramp, 0);
+		assert!(d.row_is_default(ramp));
+	}
+
+	// A live arrow is a Tab stop right after its field, and Space or Enter
+	// presses it and hands the keyboard back to the field. A dim one is no
+	// stop. A grayed row's live arrow still is, and the sideways scroll
+	// brings a focused arrow into view.
+	// Test ID: dfxy1
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_live_arrow_is_a_tab_stop_right_after_its_field() {
+		use super::{Action, Focus};
+		let mut d = mk_dialog(4000.0);
+		custom(&mut d);
+		let row = |d: &SettingsDialog, key| d.specs.iter().position(|s| s.key == key).unwrap();
+		let pair = d.specs.iter().position(|s| matches!(s.kind, Kind::Dual { keys, .. } if keys[0] == Key::CursorScrim)).unwrap();
+		d.tab = d.specs[pair].tab;
+		let after = |d: &SettingsDialog, f: Focus| {
+			let ring = d.focus_ring();
+			ring.iter().position(|&r| r == f).map(|p| ring[p + 1])
+		};
+		assert_eq!(after(&d, Focus::Row(pair, 0)), Some(Focus::Row(pair, 1)), "no stop at a dim arrow");
+		let scrim = d.get_toggle(Key::CursorScrim);
+		d.set_toggle(Key::CursorScrim, !scrim);
+		assert_eq!(after(&d, Focus::Row(pair, 0)), Some(Focus::Revert(pair, 0)));
+		assert_eq!(after(&d, Focus::Revert(pair, 0)), Some(Focus::Row(pair, 1)));
+		assert!(!d.focus_ring().contains(&Focus::Revert(pair, 1)));
+		d.focus = Some(Focus::Row(pair, 0));
+		d.set_mods(false, false, false);
+		d.key_tab();
+		assert_eq!(d.focus, Some(Focus::Revert(pair, 0)));
+		let ring = d.revert_at(pair, 0);
+		let (_, rows) = d.rects_dip(d.line_h, chars7);
+		let focus = super::config::srgb_f32(super::dlg().focus_out);
+		assert!(rows.iter().any(|q| q.color == focus && (q.pos[0] - (ring.x - 3.0)).abs() < 0.01 && (q.pos[1] - (ring.y - 3.0)).abs() < 0.01), "the ring is on the arrow");
+		assert_eq!(d.key_space(), Action::None);
+		assert!(d.is_default(Key::CursorScrim), "Space pressed it");
+		assert_eq!(d.focus, Some(Focus::Row(pair, 0)), "back on the box it reset");
+		// a slider's arrow follows its number box, and Enter presses it rather than OK
+		let margin = row(&d, Key::Margin);
+		d.tab = d.specs[margin].tab;
+		d.set_f32(Key::Margin, 31.0);
+		assert_eq!(after(&d, Focus::Row(margin, 1)), Some(Focus::Revert(margin, 0)));
+		d.focus = Some(Focus::Revert(margin, 0));
+		assert_eq!(d.key_enter(), Action::None);
+		assert!(d.is_default(Key::Margin));
+		assert_eq!(d.focus, Some(Focus::Row(margin, 1)));
+		// a grayed row keeps its live arrow as a stop
+		let radius = row(&d, Key::ScrimRadius);
+		d.tab = d.specs[radius].tab;
+		own(&mut d, &[(Key::TextScrim, knobs::Value::Bool(false)), (Key::ScrimRadius, knobs::Value::Float(9.0))]);
+		let ring = d.focus_ring();
+		assert!(ring.contains(&Focus::Revert(radius, 0)) && !ring.iter().any(|f| matches!(f, Focus::Row(r, _) if *r == radius)));
+		d.focus = Some(Focus::Revert(radius, 0));
+		d.key_space();
+		assert!(d.is_default(Key::ScrimRadius) && !d.edited.text_scrim);
+		assert_eq!(d.focus, Some(Focus::Revert(radius, 0)), "its field takes no focus, so it stays");
+		d.key_tab();
+		assert!(matches!(d.focus, Some(Focus::Row(r, _) | Focus::Revert(r, _)) if r > radius) || matches!(d.focus, Some(Focus::Button(_))), "Tab goes on from where it was, {:?}", d.focus);
+		// narrow: Tab onto a slider's arrow scrolls it into view
+		d.tab = d.specs[margin].tab;
+		d.set_f32(Key::Margin, 31.0);
+		let (w, h) = d.size();
+		d.set_size(w - 200.0, h);
+		d.focus = Some(Focus::Row(margin, 1));
+		d.key_tab();
+		assert_eq!(d.focus, Some(Focus::Revert(margin, 0)));
+		let arrow = d.revert_box(margin);
+		assert!(arrow.x + arrow.w <= d.viewport().x + d.viewport().w + 0.01, "scrolled into view");
+	}
+
 	// Every row declared `beside` shares its line's y, and the line's parts sit
-	// in order without touching, each with room to draw in. One revert arrow,
-	// on the first row, resets every setting on the line.
+	// in order without touching, each with room to draw in. Each part has its
+	// own revert arrow, right after it and clear of the next part, which resets
+	// only that part.
 	// Test ID: ddkfs
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -5670,13 +6038,14 @@ mod tests {
 			lines += 1;
 			widest = widest.max(parts);
 			d.tab = d.specs[lead].tab;
-			assert!(d.has_revert(lead), "the line's first row has the arrow");
+			assert!(d.has_revert(lead), "the line's first row has an arrow");
 			for j in lead + 1..lead + parts {
 				assert_eq!(d.row_y(lead), d.row_y(j), "one line, not {parts}");
-				assert!(!d.has_revert(j), "{:?} has an arrow of its own", d.specs[j].key);
-				assert!(d.row_keys(lead).contains(&d.specs[j].key));
-				// the part before ends before this one's label starts
-				assert!(d.ctl_right(j - 1) <= d.label_x(j), "{:?} runs into {:?}", d.specs[j - 1].key, d.specs[j].key);
+				assert!(d.has_revert(j), "{:?} has no arrow of its own", d.specs[j].key);
+				assert!(!d.row_keys(lead).contains(&d.specs[j].key));
+				// the part before and its arrow end before this one's label starts
+				let arrow = d.revert_box(j - 1);
+				assert!(d.ctl_right(j - 1) < arrow.x && arrow.x + arrow.w <= d.label_x(j), "{:?}'s arrow runs into {:?}", d.specs[j - 1].key, d.specs[j].key);
 				assert!(d.control_x(j) < d.ctl_right(j), "{:?} has room to draw in", d.specs[j].key);
 			}
 		}
@@ -6105,9 +6474,11 @@ mod tests {
 					} else {
 						assert!((bx.x - label_end - super::PART_LABEL_GAP).abs() < 0.01, "{key:?}: label to box is {} ({scale})", bx.x - label_end);
 					}
+					// its own arrow right after its box
+					assert!((d.revert_box(i).x - (bx.x + bx.w) - super::REVERT_GAP).abs() < 0.01, "{key:?}: arrow ({scale})");
 					if i > lead {
-						let prev = d.checkbox(i - 1);
-						assert!((d.label_x(i) - (prev.x + prev.w) - super::PACK_GAP).abs() < 0.01, "{key:?}: gap to the toggle before is {} ({scale})", d.label_x(i) - (prev.x + prev.w));
+						let prev = d.revert_box(i - 1);
+						assert!((d.label_x(i) - (prev.x + prev.w) - super::PACK_GAP).abs() < 0.01, "{key:?}: gap to the arrow before is {} ({scale})", d.label_x(i) - (prev.x + prev.w));
 					}
 					assert_eq!(d.focus_ctl_rect(i, 0), bx, "{key:?}: focus ring");
 					let mid = bx.y + bx.h / 2.0;
@@ -6123,8 +6494,8 @@ mod tests {
 					assert_eq!(d.focus, Some(super::Focus::Row(i, 0)));
 					d.set_toggle(key, was);
 				}
-				let last = d.checkbox(lead + parts - 1);
-				assert!(last.x + last.w < d.revert_box(lead).x, "runs into the arrow");
+				let last = d.revert_box(lead + parts - 1);
+				assert!(last.x + last.w <= d.content_x() + d.layout_w() - super::lay().pad + 0.01, "the last arrow runs off the line");
 			}
 			// Commented out 20261017: the tab text toggles became one template row,
 			// so the re-test line is the one packed line left.
@@ -6183,7 +6554,7 @@ mod tests {
 						packed += 1;
 					}
 					if i > lead {
-						let prev = d.checkbox(i - 1);
+						let prev = d.revert_box(i - 1);
 						near(d.label_x(i) - (prev.x + prev.w), pack_gap, d.specs[i].label);
 					}
 				}
@@ -6298,9 +6669,9 @@ mod tests {
 		}
 	}
 
-	// A pair shares one revert arrow, so a profile showing the first half must not
-	// silence the arrow for the second, which isn't governed and can still be
-	// off its default with no other way back.
+	// A profile showing the first half of a pair must not silence the arrow for
+	// the second, which isn't governed and can still be off its default with no
+	// other way back. Each half has its own arrow now, which resets only it.
 	// Test ID: dcwqt
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -6318,9 +6689,10 @@ mod tests {
 		d.set_radio(ramp, usize::from(was == 0));
 		assert!(!d.is_default(ramp));
 
-		assert!(d.has_revert(lead) && !d.has_revert(follow));
-		assert!(!d.row_is_default(lead), "the line's one arrow has something to undo");
-		d.row_revert(lead);
+		assert!(d.has_revert(lead) && d.has_revert(follow));
+		assert!(d.row_is_default(lead), "the first half's arrow is dim");
+		assert!(!d.row_is_default(follow), "the second's has something to undo");
+		d.row_revert(follow);
 		assert!(d.is_default(ramp), "and it undid it");
 	}
 
@@ -6818,13 +7190,14 @@ mod tests {
 	// to sit inside each arm of the press handler, and the color, text, and radio
 	// arms never got it, so a grayed field still changed its setting, and the
 	// font Family field switched off "use the system font" as a side effect.
-	// Rows that only count while a switch above them is on stay live with every
-	// switch off (2026100907341818). What still grays is a switch over the rows
-	// it replaces, not yet an automatic setting, and the machine.
+	// Rows that only count while a switch above them is on gray with every
+	// switch off, and only those, since the parity rules of 2026-11-28. They
+	// stayed live from 2026100907341818 until then. The machine still grays
+	// its own, which none of these test boxes lacks.
 	// Test ID: ddqa8
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
-	fn rows_that_only_count_while_a_switch_is_on_stay_live() {
+	fn rows_that_only_count_while_a_switch_is_on_gray_with_it_off() {
 		let mut d = mk_dialog(4000.0);
 		custom(&mut d);
 		let toggles: Vec<Key> = d
@@ -6845,16 +7218,78 @@ mod tests {
 				continue;
 			}
 			for part in 0..d.parts_of(i) {
-				assert!(!d.part_disabled(i, part) || matches!(d.specs[i].kind, Kind::Buttons(_)), "{:?} part {part} grays with its switch off", d.specs[i].key);
+				let key = d.part_key(i, part);
+				let gated = super::ui().rel(key).gate.is_some();
+				assert!(d.part_disabled(i, part) == gated || matches!(d.specs[i].kind, Kind::Buttons(_)), "{key:?} part {part}: gated {gated}, grayed {}", d.part_disabled(i, part));
 			}
 		}
-		// and changing one turns its checkbox on, all the way up
+		// knobs still turns a gate on for a change under it, all the way up,
+		// though the dialog takes none while the row is grayed
 		assert!(!d.edited.text_scrim);
 		d.set_f32(Key::ScrimStrength, 50.0);
 		assert!(d.edited.text_scrim, "Text scrim came on");
 		assert!(!d.edited.wallpaper_enabled && !d.edited.wallpaper_contrast_mask);
 		d.set_f32(Key::BgContrastSize, 30.0);
 		assert!(d.edited.wallpaper_contrast_mask && d.edited.wallpaper_enabled);
+	}
+
+	// A gated row grays while its gate is off, takes no click or key, isn't a
+	// Tab stop, and its tip starts with what turns it on. The top gate that's
+	// off is the one named, the gate's tab is named when it's another, and the
+	// machine's own reason comes after. The revert arrow still works.
+	// Test ID: dfxxy
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_gated_row_grays_and_says_what_turns_it_on() {
+		use super::Focus;
+		let mut d = mk_dialog(4000.0);
+		custom(&mut d);
+		let mut m = chars7;
+		let row = |d: &SettingsDialog, key| d.specs.iter().position(|s| s.key == key).unwrap();
+		let radius = row(&d, Key::ScrimRadius);
+		d.tab = d.specs[radius].tab;
+		own(&mut d, &[(Key::TextScrim, knobs::Value::Bool(false)), (Key::ScrimRadius, knobs::Value::Float(9.0))]);
+		assert!(d.disabled(Key::ScrimRadius) && !d.disabled(Key::TextScrim));
+		let label = d.texts_dip(d.line_h, chars7).into_iter().find(|t| t.text == d.specs[radius].label).map(|t| t.color);
+		assert_eq!(label, Some(super::dlg().dim), "drawn grayed");
+		// no click, no key, no Tab stop
+		let track = d.track(radius);
+		d.mouse_down(track.x + 2.0, track.y + track.h / 2.0, &mut m);
+		d.mouse_up(track.x + 2.0, track.y + track.h / 2.0);
+		assert_eq!(d.get_f32(Key::ScrimRadius), 9.0, "the click moved it");
+		d.focus = Some(Focus::Row(radius, 0));
+		d.key_horizontal(1);
+		d.key_vertical(false);
+		assert_eq!(d.get_f32(Key::ScrimRadius), 9.0, "a key moved it");
+		assert!(!d.edited.text_scrim, "nor did anything turn the gate on");
+		assert!(!d.focus_ring().iter().any(|f| matches!(f, Focus::Row(r, _) if *r == radius)));
+		// the tip: why, a blank line, the usual help
+		let tip = tip_text(d.row_tip(radius, Key::ScrimRadius).unwrap());
+		assert!(tip.starts_with(&format!("Turn on Text scrim to use this.\n\n{}", d.specs[radius].help)), "{tip}");
+		// the arrow still puts the default back, and leaves the gate off
+		assert!(!d.row_is_default(radius));
+		d.row_revert(radius);
+		assert!(d.row_is_default(radius) && !d.edited.text_scrim);
+		// the gate on again: live, and the tip is the usual one
+		d.set_toggle(Key::TextScrim, true);
+		assert!(!d.disabled(Key::ScrimRadius));
+		assert!(!tip_text(d.row_tip(radius, Key::ScrimRadius).unwrap()).starts_with("Turn on"));
+		// chained gates name the top one that's off
+		let size = row(&d, Key::BgContrastSize);
+		own(&mut d, &[(Key::BgEnabled, knobs::Value::Bool(false)), (Key::BgContrastMask, knobs::Value::Bool(false))]);
+		assert!(tip_text(d.row_tip(size, Key::BgContrastSize).unwrap()).starts_with("Turn on Wallpaper to use this."));
+		own(&mut d, &[(Key::BgEnabled, knobs::Value::Bool(true))]);
+		assert!(tip_text(d.row_tip(size, Key::BgContrastSize).unwrap()).starts_with("Turn on Contrast mask to use this."));
+		own(&mut d, &[(Key::BgContrastMask, knobs::Value::Bool(true))]);
+		assert!(!d.disabled(Key::BgContrastSize));
+		// a gate on another tab says which
+		assert_eq!(d.gate_why(radius, Key::BgEnabled), format!("Turn on Wallpaper, on the {} tab, to use this.", tab_titles()[d.specs[row(&d, Key::BgEnabled)].tab]));
+		// with the machine's reason too, the gate's comes first
+		let hidden = row(&d, Key::IdleHiddenMin);
+		d.set_sees_hidden(false);
+		own(&mut d, &[(Key::IdleRelease, knobs::Value::Bool(false))]);
+		let tip = tip_text(d.row_tip(hidden, Key::IdleHiddenMin).unwrap());
+		assert!(tip.starts_with(&format!("Turn on Free resources when idle to use this.\n\n{}", super::hidden_wait_tip(false).unwrap())), "{tip}");
 	}
 
 	// A row under a switch shows its rule's value with the switch on, with no
@@ -6962,7 +7397,8 @@ mod tests {
 		assert_eq!(d.get_f32(Key::Columns), 150.0);
 		d.set_toggle(Key::RememberSize, false);
 		assert_eq!(crate::fields::grid(&d.edited, None), (99, 45), "off brings back what was set");
-		assert!(!d.disabled(Key::RememberPerMonitor) && !d.disabled(Key::Columns));
+		// the size is automatic under it rather than gated, so only Per monitor grays
+		assert!(d.disabled(Key::RememberPerMonitor) && !d.disabled(Key::Columns));
 	}
 
 	// A tip ends with a line on where the value comes from: the rule, a value
@@ -6989,7 +7425,7 @@ mod tests {
 		assert!(tip(&d, Key::Columns).ends_with("Automatic."));
 		d.set_f32(Key::Columns, 99.0);
 		d.set_toggle(Key::RememberSize, true);
-		assert!(tip(&d, Key::Columns).ends_with("Automatic. Your value, 99, is kept for later."), "{}", tip(&d, Key::Columns));
+		assert!(tip(&d, Key::Columns).ends_with("Automatic. Your value of 99 is kept for later."), "{}", tip(&d, Key::Columns));
 		// the profile's rows, written in the row's own units
 		d.set_radio(Key::PerfProfile, crate::profile::Profile::High.index());
 		assert!(tip(&d, Key::ScrimRadius).ends_with("From the High profile."));
@@ -7241,7 +7677,7 @@ mod tests {
 		d.set_radio(Key::PerfProfile, crate::profile::Profile::Custom.index());
 		assert_eq!(d.get_f32(Key::ScrollEaseIn), mine, "Custom puts the value back");
 		assert!(!d.get_toggle(Key::BgEnabled));
-		assert!(!d.disabled(Key::BgImage), "the wallpaper's rows stay live");
+		assert!(d.disabled(Key::BgImage), "the wallpaper's rows gray with it off");
 		d.set_toggle(Key::PerfAuto, true);
 		assert!(!d.disabled(Key::PerfProfile));
 		d.set_toggle(Key::PerfAuto, false);
@@ -7800,11 +8236,16 @@ mod tests {
 		assert_eq!(d.focus, Some(Focus::Row(f[at + 1], 1)));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Row(f[at + 2], 0)));
-		// after the last control the ring visits the 3 footer buttons
+		// after the last control the ring visits the footer buttons, Apply
+		// only once something changed
 		let last = *f.last().unwrap();
 		d.focus = Some(super::Focus::Row(last, d.parts_of(last) - 1));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Button(0)));
+		d.key_tab();
+		assert_eq!(d.focus, Some(Focus::Button(2)), "Apply has nothing to do");
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
+		d.focus = Some(Focus::Button(0));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Button(1)));
 		d.key_tab();
@@ -8163,12 +8604,95 @@ mod tests {
 		assert!(hard_down < d.edited.scroll_ramp_down_ms);
 	}
 
+	// Apply is on only while something differs from what the file has, a value
+	// still being typed included, and goes off again once every change is put
+	// back. Off, it's dim, takes no click, no Alt+A and no Tab stop. After a
+	// write that didn't go through it stays on, since the file still lacks it.
+	// Test ID: dfxxx
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn apply_is_on_only_while_something_differs_from_the_file() {
+		use super::{Action, Focus};
+		let mut d = mk_dialog(2000.0);
+		// the test profile is set on both copies by hand, and a change refills it
+		d.start_from(d.defaults.clone());
+		let mut m = chars7;
+		let apply_color = |d: &SettingsDialog| d.texts_dip(d.line_h, chars7).into_iter().find(|t| t.text == "Apply").map(|t| t.color);
+		assert!(!d.apply_on(), "nothing changed yet");
+		assert_eq!(apply_color(&d), Some(super::dlg().dim));
+		assert_eq!(d.alt_key('a'), Action::None);
+		assert!(!d.focus_ring().contains(&Focus::Button(1)));
+		let r = d.buttons()[1].1;
+		let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		d.mouse_down(cx, cy, &mut m);
+		assert_eq!(d.mouse_up(cx, cy), Action::None, "a click on it does nothing");
+		d.focus = Some(Focus::Button(1));
+		assert_eq!(d.key_space(), Action::None);
+		assert_eq!(d.key_enter(), Action::None);
+		d.focus = None;
+		// a change turns it on, and putting it back turns it off
+		let was = d.get_toggle(Key::CopyOnSelect);
+		d.set_toggle(Key::CopyOnSelect, !was);
+		assert!(d.apply_on());
+		assert_eq!(apply_color(&d), Some(super::dlg().text));
+		assert_eq!(d.alt_key('a'), Action::Apply);
+		assert!(d.focus_ring().contains(&Focus::Button(1)));
+		d.set_toggle(Key::CopyOnSelect, was);
+		assert!(!d.apply_on(), "every change put back");
+		// the same under a profile, where a change is kept apart as a "*" one,
+		// and putting it back leaves a note of the preset it was made on
+		own(&mut d, &[(Key::PerfAuto, knobs::Value::Bool(false)), (Key::PerfProfile, knobs::Value::Text("max".into()))]);
+		d.commit_baseline(None);
+		let scrim = d.get_toggle(Key::TextScrim);
+		d.set_toggle(Key::TextScrim, !scrim);
+		assert!(d.apply_on());
+		d.set_toggle(Key::TextScrim, scrim);
+		assert!(!d.apply_on(), "the profile's own value back");
+		// a number still in its box counts, and typing the old one back undoes it
+		let margin = d.specs.iter().position(|s| s.key == Key::Margin).unwrap();
+		d.tab = d.specs[margin].tab;
+		d.open_edit(margin, true);
+		let old = d.edit.as_ref().unwrap().buf.clone();
+		for c in "37".chars() {
+			d.char_input(c);
+		}
+		assert!(d.edit.is_some() && d.apply_on(), "37 typed, not committed");
+		d.select_all();
+		for c in old.chars() {
+			d.char_input(c);
+		}
+		assert!(!d.apply_on(), "{old} typed back");
+		// so does text
+		let template = d.specs.iter().position(|s| s.key == Key::TabTemplate).unwrap();
+		d.commit_edit();
+		d.tab = d.specs[template].tab;
+		d.open_edit(template, false);
+		d.char_input('x');
+		assert!(d.apply_on());
+		d.backspace();
+		assert!(!d.apply_on());
+		d.commit_edit();
+		// OK found the file open in another program: the change is live but
+		// unsaved, so Apply stays on, until it's put back to what the file has
+		let file = d.edited.clone();
+		d.set_toggle(Key::CopyOnSelect, !was);
+		d.commit_baseline(Some(file));
+		assert!(d.apply_on(), "the file still lacks the change");
+		assert_eq!(d.alt_key('a'), Action::Apply);
+		d.set_toggle(Key::CopyOnSelect, was);
+		assert!(!d.apply_on());
+		d.set_toggle(Key::CopyOnSelect, !was);
+		d.commit_baseline(None);
+		assert!(!d.apply_on(), "written");
+	}
+
 	// Test ID: d9chh
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
 	fn buttons_fire_on_release_over_button() {
 		use super::Action;
 		let mut d = mk_dialog(2000.0);
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
 		let (action, r, _) = d.buttons()[1]; // Apply
 		assert_eq!(action, Action::Apply);
 		let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -9510,10 +10034,9 @@ mod tests {
 		d.edited.text_scrim = false;
 		d.edited.text_outline = 2.0;
 		assert!(!d.disabled(Key::Outline));
-		// was: the halo's own rows grayed with the scrim off. They only count
-		// while it is on, so they stay live (2026100907341818).
-		assert!(!d.disabled(Key::ScrimRadius));
-		assert!(!d.disabled(Key::ScrimSoftness));
+		// the halo's own rows only count while it is on, so they gray with it off
+		assert!(d.disabled(Key::ScrimRadius));
+		assert!(d.disabled(Key::ScrimSoftness));
 		d.edited.text_scrim = true;
 		assert!(!d.disabled(Key::ScrimSoftness));
 		d.edited.text_scrim = false;
@@ -10206,6 +10729,7 @@ mod tests {
 	fn alt_fires_the_footer_buttons_and_underlines_them() {
 		use super::Action;
 		let mut d = mk_dialog(4000.0);
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
 		assert_eq!(d.alt_key('c'), Action::Cancel);
 		assert_eq!(d.alt_key('A'), Action::Apply);
 		assert_eq!(d.alt_key('o'), Action::Ok);
@@ -11044,8 +11568,45 @@ mod tests {
 		assert_eq!(d.tab, tab_named("Keys"), "Keys stays when More is clicked from under it");
 		d.tab = 0;
 		tap(&mut d, node_named("More"));
-		assert_eq!(d.tab, tab_named("Shell"), "from outside, More opens Shell");
+		assert_eq!(d.tab, tab_named("Keys"), "from outside, More opens Keys, the one it last showed");
 		assert_eq!(d.focus, None, "a tab takes no focus");
+	}
+
+	// A parent opens the sub-tab it last showed, whether that was picked by a
+	// click, by Ctrl+Tab or by a reopen, and its first one before that.
+	// Test ID: dfxxw
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_parent_tab_opens_the_sub_tab_it_last_showed() {
+		let mut d = mk_dialog(2000.0);
+		let appearance = node_named("Appearance");
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Themes"), "the first time, its first");
+		tap(&mut d, node_named("Text"));
+		tap(&mut d, node_named("Silk"));
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Text"), "a click went there last");
+		// Ctrl+Tab from Cursor leaves Appearance for Movement
+		d.set_mods(false, false, true);
+		d.tab = tab_named("Cursor");
+		d.key_tab();
+		assert_eq!(d.tab, tab_named("Movement"));
+		d.set_mods(false, false, false);
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Cursor"), "Ctrl+Tab went from there last");
+		// a reopened dialog goes back to its tab, and that tab is the one its
+		// parent shows next
+		let view = super::View { tab: tab_named("Background"), scroll: 0.0 };
+		let mut d = mk_dialog(2000.0);
+		d.restore(view);
+		assert_eq!(d.tab, tab_named("Background"));
+		tap(&mut d, node_named("Window"));
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Background"));
+		// a new dialog starts over
+		let mut d = mk_dialog(2000.0);
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Themes"));
 	}
 
 	// Ctrl+Tab and Ctrl+PgDn run through a tab's sub-tabs, then on to the next

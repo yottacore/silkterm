@@ -6072,7 +6072,7 @@ fn with_own_look(old: &str, new: String) -> String {
 		return new;
 	};
 	let max = crate::profile::Profile::Max.key();
-	let Some(shipped) = group.presets.iter().find(|p| p.key == max) else {
+	let Some(shipped) = group.presets.listed().iter().find(|p| p.key == max) else {
 		return new;
 	};
 	let renamed = rewritten_by(&new, &[migrate_config_text]);
@@ -7424,6 +7424,13 @@ mod tests {
 	// A change made in Settings, as the dialog makes it.
 	fn change(s: &mut Settings, key: Key, v: impl Into<Value>) {
 		crate::fields::set(s, key, &v.into(), None);
+	}
+
+	// A size 1 past what `s` shows, skipping the default, since that saves as no line. Where the desktop's size is 16 the plain +1 hit it.
+	fn other_font_size(s: &Settings) -> f64 {
+		let size = f64::from(s.font_size.round() + 1.0);
+		let default = crate::fields::spec().get(Key::FontSize.name()).map(|f| f.default.as_f64());
+		if default == Some(size) { size + 1.0 } else { size }
 	}
 
 	// A config text read the way a launch reads it, the model and all.
@@ -9813,7 +9820,7 @@ mod tests {
 		assert!(!s.use_system_font);
 		assert_eq!(s.font_family, shown, "off keeps what it showed");
 		let lines = crate::fields::lines_of(&s);
-		assert!(lines.iter().any(|(p, v)| p == "font.family" && v.as_text() == shown), "{lines:?}");
+		assert!(!lines.iter().any(|(p, _)| p == "font.family"), "the list is the default, so it isn't stored: {lines:?}");
 	}
 
 	// Test ID: ddwhq
@@ -11098,7 +11105,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		let text = "font:\n\tfamily:[One, Two]\n";
@@ -11389,7 +11396,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		let body: &[u8] = b"window:\n\tcolumns: 103\n\tti\xe9tle: x\n";
@@ -11649,7 +11656,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		assert!(persist(&orig, &edited));
@@ -11793,7 +11800,7 @@ mod tests {
 		let unseen = dir.join("unseen.shcl");
 		set_config_override(unseen.clone());
 		let mut edited = moved.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 		assert!(persist(&moved, &edited));
 		let doc = shcl::Document::parse(&std::fs::read_to_string(&unseen).unwrap());
@@ -12189,7 +12196,8 @@ mod tests {
 
 	// A word in the file is never respelled by a save that didn't change it,
 	// a word it doesn't know is kept as written and read as the default, and a
-	// save that does change one writes the word above.
+	// save that does change one writes the word above, or no line at all for the
+	// default.
 	// Test ID: ddj7z
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -12208,8 +12216,14 @@ mod tests {
 				change(&mut edited, key, word(choice));
 				assert!(persist(&orig, &edited));
 				let text = std::fs::read_to_string(path).unwrap();
-				let want = format!("{leaf}: {}\n", choice.key());
-				assert!(text.contains(&want), "{want:?} in {text}");
+				// a value put back to its default stores nothing, so its line is the template's
+				if let Some(s) = crate::fields::spec().get(key.name()).filter(|_| !edited.model.values.own.contains_key(key.name())) {
+					let at = |text: &str| -> Vec<String> { super::setting_lines(text).into_iter().filter(|(p, _)| *p == s.path).map(|(_, l)| l.trim().to_string()).collect() };
+					assert_eq!(at(&text), at(super::default_config()), "{leaf} at its default, in {text}");
+				} else {
+					let want = format!("{leaf}: {}\n", choice.key());
+					assert!(text.contains(&want), "{want:?} in {text}");
+				}
 				assert_eq!(*field(&mut load()), choice);
 			}
 		}
@@ -12248,7 +12262,7 @@ mod tests {
 			// the scrim's words are Custom's, whichever profile shows
 			let own = |key: Key| orig.model.values.own.get(key.name()).cloned();
 			let word = |key: Option<&str>| key.map(|k| Value::Text(k.to_string()));
-			assert_eq!(own(Key::ScrimRamp), word(Ramp::parse(ramp).map(Choice::key)));
+			assert_eq!(crate::fields::get(&orig, Key::ScrimRamp), word(Ramp::parse(ramp).map(Choice::key)).or_else(|| crate::fields::get(&d, Key::ScrimRamp)));
 			assert_eq!(own(Key::ScrimFunction), word(Function::parse(function).map(Choice::key)));
 			assert_eq!(orig.cursor_animation, CursorAnimation::parse(animation).unwrap_or(d.cursor_animation));
 
@@ -13132,7 +13146,7 @@ mod tests {
 			let launched = load();
 			check(&launched, "first launch");
 			let mut edited = launched.clone();
-			let size = f64::from(edited.font_size.round() + 1.0);
+			let size = other_font_size(&edited);
 			change(&mut edited, Key::FontSize, Value::Float(size));
 			assert!(persist(&launched, &edited));
 			check(&load(), "after a save");
@@ -13872,7 +13886,7 @@ mod tests {
 			let before = reader(&launched);
 
 			let mut edited = launched.clone();
-			let size = f64::from(edited.font_size.round() + 1.0);
+			let size = other_font_size(&edited);
 			change(&mut edited, Key::FontSize, Value::Float(size));
 			assert!(persist(&launched, &edited), "{what}: the save was refused");
 			let after = reader(&reload_from_disk());
@@ -16209,7 +16223,7 @@ mod peer_tests {
 			let wanted: Vec<f64> = windows.into_iter().map(|w| w.join().unwrap()).collect();
 			let back = load();
 			for ((key, ..), v) in keys.iter().zip(wanted) {
-				let got = own(&back, *key).map(|got| got.as_f64());
+				let got = crate::fields::get(&back, *key).map(|got| got.as_f64());
 				assert_eq!(got, Some(v), "round {round}: {key:?} was lost");
 			}
 		}

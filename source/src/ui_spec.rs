@@ -94,8 +94,8 @@ pub enum Kind {
 	Color,
 	Text,   // free-text field (path / font family; empty = default)
 	Toggle, // checkbox (e.g. use system font)
-	/// two labeled checkboxes on one row sharing the row label + revert (e.g.
-	/// Cursor: Scrim / Outline); each checkbox is a separate focus stop
+	/// two labeled checkboxes on one row sharing the row label (e.g. Cursor:
+	/// Scrim / Outline); each checkbox is a separate focus stop with its own revert
 	Dual {
 		keys: [Key; 2],
 		labels: [&'static str; 2],
