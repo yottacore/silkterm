@@ -182,8 +182,8 @@ icons:
 ## key:       only when the row's name can't be the setting's - because a
 ##            heading already took that name, or because the row edits no
 ##            single setting of its own (`key: none`)
-## gate:      the checkbox this row only counts under. The row never grays,
-##            and changing it turns the checkbox on.
+## gate:      the checkbox this row only counts under. The row is grayed
+##            while it's off, and its tip says to turn it on.
 ## auto:      the checkbox that makes this row automatic, with `rule:` for
 ##            where the value then comes from, which the code works out. A value
 ##            set by hand is kept for when the checkbox goes off again.

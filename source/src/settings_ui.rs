@@ -3002,11 +3002,36 @@ impl SettingsDialog {
 			_ => Some((self.written(i, key, &self.edited), self.with_default(key, |s| self.written(i, key, s)))),
 		}
 	}
+	// A gated row says first what turns it on, then why the machine grays it or
+	// else its help.
 	fn row_tip_text(&self, i: usize, key: Key) -> Option<Cow<'static, str>> {
-		if let Some(why) = self.disabled_tip(key).filter(|_| self.disabled(key)) {
-			return Some(Cow::Borrowed(why));
+		let usual = self.disabled_tip(key).or(Some(self.specs[i].help).filter(|help| !help.is_empty()));
+		match (self.gate_off(key).map(|gate| self.gate_why(i, gate)), usual) {
+			(Some(why), Some(usual)) => Some(Cow::Owned(format!("{why}\n\n{usual}"))),
+			(Some(why), None) => Some(Cow::Owned(why)),
+			(None, usual) => usual.map(Cow::Borrowed),
 		}
-		Some(Cow::Borrowed(self.specs[i].help)).filter(|help| !help.is_empty())
+	}
+	// The top gate over `key` that's off, if any. The spec check refuses a loop.
+	fn gate_off(&self, key: Key) -> Option<Key> {
+		let mut off = None;
+		let mut at = ui().rel(key).gate;
+		while let Some(gate) = at {
+			if !toggle_of(&self.edited, gate) {
+				off = Some(gate);
+			}
+			at = ui().rel(gate).gate;
+		}
+		off
+	}
+	// What row `i` says while `gate` is off, naming the gate's tab when it's on another.
+	fn gate_why(&self, i: usize, gate: Key) -> String {
+		let row = self.specs.iter().find(|s| s.key == gate);
+		let label = row.map_or(gate.name(), |s| s.label);
+		match row.map(|s| s.tab).filter(|&tab| tab != self.specs[i].tab).and_then(|tab| tab_titles().get(tab)) {
+			Some(tab) => format!("Turn on {label}, on the {tab} tab, to use this."),
+			None => format!("Turn on {label} to use this."),
+		}
 	}
 	// Whether row `i` has a tip for `key`. Almost every row has help, so the
 	// words are only built here for a row without any.
@@ -3523,10 +3548,10 @@ impl SettingsDialog {
 		}
 		self.commit(key);
 	}
-	// Grayed only for what the machine can't do (the tip says so). A setting
-	// above a row never grays it.
+	// Grayed for what the machine can't do, or while a gate over the row is
+	// off. The tip says which. The revert arrow still works on a grayed row.
 	fn disabled(&self, key: Key) -> bool {
-		self.disabled_tip(key).is_some()
+		self.disabled_tip(key).is_some() || self.gate_off(key).is_some()
 	}
 	fn get_col(&self, key: Key) -> [u8; 3] {
 		color_of(&self.edited, key)
@@ -4847,12 +4872,13 @@ impl SettingsDialog {
 				}
 				Kind::Radio(options) => {
 					let sel = self.get_radio(self.specs[i].key);
+					let off = self.disabled(self.specs[i].key);
 					for choice in 0..options.len() {
 						let radio_rect = self.radio_box(i, choice);
 						out.push(quad(radio_rect.x, radio_rect.y, radio_rect.w, radio_rect.h, colors.field_bg));
 						border(&mut out, radio_rect, 1.0, colors.panel_border);
 						if choice == sel {
-							out.push(quad(radio_rect.x + 4.0, radio_rect.y + 4.0, radio_rect.w - 8.0, radio_rect.h - 8.0, colors.handle));
+							out.push(quad(radio_rect.x + 4.0, radio_rect.y + 4.0, radio_rect.w - 8.0, radio_rect.h - 8.0, if off { colors.panel_border } else { colors.handle }));
 						}
 					}
 				}
@@ -5005,7 +5031,7 @@ impl SettingsDialog {
 						Some(edit) if edit.row == i => edit.buf.clone(),
 						_ => config::format_hex(self.get_col(self.specs[i].key)),
 					};
-					out.push(TextItem { color: colors.text, clip: Some(clip_rect(hex_box, vp)), ..mk(txt.into(), hex_box.x + lay().field_pad - view(i), row_text_y(hex_box.y, hex_box.h)) });
+					out.push(TextItem { color: label_color, clip: Some(clip_rect(hex_box, vp)), ..mk(txt.into(), hex_box.x + lay().field_pad - view(i), row_text_y(hex_box.y, hex_box.h)) });
 				}
 				Kind::Text => {
 					let text_box = self.textbox(i);
@@ -6869,13 +6895,14 @@ mod tests {
 	// to sit inside each arm of the press handler, and the color, text, and radio
 	// arms never got it, so a grayed field still changed its setting, and the
 	// font Family field switched off "use the system font" as a side effect.
-	// Rows that only count while a switch above them is on stay live with every
-	// switch off (2026100907341818). What still grays is a switch over the rows
-	// it replaces, not yet an automatic setting, and the machine.
+	// Rows that only count while a switch above them is on gray with every
+	// switch off, and only those, since the parity rules of 2026-11-28. They
+	// stayed live from 2026100907341818 until then. The machine still grays
+	// its own, which none of these test boxes lacks.
 	// Test ID: ddqa8
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
-	fn rows_that_only_count_while_a_switch_is_on_stay_live() {
+	fn rows_that_only_count_while_a_switch_is_on_gray_with_it_off() {
 		let mut d = mk_dialog(4000.0);
 		custom(&mut d);
 		let toggles: Vec<Key> = d
@@ -6896,16 +6923,78 @@ mod tests {
 				continue;
 			}
 			for part in 0..d.parts_of(i) {
-				assert!(!d.part_disabled(i, part) || matches!(d.specs[i].kind, Kind::Buttons(_)), "{:?} part {part} grays with its switch off", d.specs[i].key);
+				let key = d.part_key(i, part);
+				let gated = super::ui().rel(key).gate.is_some();
+				assert!(d.part_disabled(i, part) == gated || matches!(d.specs[i].kind, Kind::Buttons(_)), "{key:?} part {part}: gated {gated}, grayed {}", d.part_disabled(i, part));
 			}
 		}
-		// and changing one turns its checkbox on, all the way up
+		// knobs still turns a gate on for a change under it, all the way up,
+		// though the dialog takes none while the row is grayed
 		assert!(!d.edited.text_scrim);
 		d.set_f32(Key::ScrimStrength, 50.0);
 		assert!(d.edited.text_scrim, "Text scrim came on");
 		assert!(!d.edited.wallpaper_enabled && !d.edited.wallpaper_contrast_mask);
 		d.set_f32(Key::BgContrastSize, 30.0);
 		assert!(d.edited.wallpaper_contrast_mask && d.edited.wallpaper_enabled);
+	}
+
+	// A gated row grays while its gate is off, takes no click or key, isn't a
+	// Tab stop, and its tip starts with what turns it on. The top gate that's
+	// off is the one named, the gate's tab is named when it's another, and the
+	// machine's own reason comes after. The revert arrow still works.
+	// Test ID: dfxxy
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_gated_row_grays_and_says_what_turns_it_on() {
+		use super::Focus;
+		let mut d = mk_dialog(4000.0);
+		custom(&mut d);
+		let mut m = chars7;
+		let row = |d: &SettingsDialog, key| d.specs.iter().position(|s| s.key == key).unwrap();
+		let radius = row(&d, Key::ScrimRadius);
+		d.tab = d.specs[radius].tab;
+		own(&mut d, &[(Key::TextScrim, knobs::Value::Bool(false)), (Key::ScrimRadius, knobs::Value::Float(9.0))]);
+		assert!(d.disabled(Key::ScrimRadius) && !d.disabled(Key::TextScrim));
+		let label = d.texts_dip(d.line_h, chars7).into_iter().find(|t| t.text == d.specs[radius].label).map(|t| t.color);
+		assert_eq!(label, Some(super::dlg().dim), "drawn grayed");
+		// no click, no key, no Tab stop
+		let track = d.track(radius);
+		d.mouse_down(track.x + 2.0, track.y + track.h / 2.0, &mut m);
+		d.mouse_up(track.x + 2.0, track.y + track.h / 2.0);
+		assert_eq!(d.get_f32(Key::ScrimRadius), 9.0, "the click moved it");
+		d.focus = Some(Focus::Row(radius, 0));
+		d.key_horizontal(1);
+		d.key_vertical(false);
+		assert_eq!(d.get_f32(Key::ScrimRadius), 9.0, "a key moved it");
+		assert!(!d.edited.text_scrim, "nor did anything turn the gate on");
+		assert!(!d.focus_ring().iter().any(|f| matches!(f, Focus::Row(r, _) if *r == radius)));
+		// the tip: why, a blank line, the usual help
+		let tip = tip_text(d.row_tip(radius, Key::ScrimRadius).unwrap());
+		assert!(tip.starts_with(&format!("Turn on Text scrim to use this.\n\n{}", d.specs[radius].help)), "{tip}");
+		// the arrow still puts the default back, and leaves the gate off
+		assert!(!d.row_is_default(radius));
+		d.row_revert(radius);
+		assert!(d.row_is_default(radius) && !d.edited.text_scrim);
+		// the gate on again: live, and the tip is the usual one
+		d.set_toggle(Key::TextScrim, true);
+		assert!(!d.disabled(Key::ScrimRadius));
+		assert!(!tip_text(d.row_tip(radius, Key::ScrimRadius).unwrap()).starts_with("Turn on"));
+		// chained gates name the top one that's off
+		let size = row(&d, Key::BgContrastSize);
+		own(&mut d, &[(Key::BgEnabled, knobs::Value::Bool(false)), (Key::BgContrastMask, knobs::Value::Bool(false))]);
+		assert!(tip_text(d.row_tip(size, Key::BgContrastSize).unwrap()).starts_with("Turn on Wallpaper to use this."));
+		own(&mut d, &[(Key::BgEnabled, knobs::Value::Bool(true))]);
+		assert!(tip_text(d.row_tip(size, Key::BgContrastSize).unwrap()).starts_with("Turn on Contrast mask to use this."));
+		own(&mut d, &[(Key::BgContrastMask, knobs::Value::Bool(true))]);
+		assert!(!d.disabled(Key::BgContrastSize));
+		// a gate on another tab says which
+		assert_eq!(d.gate_why(radius, Key::BgEnabled), format!("Turn on Wallpaper, on the {} tab, to use this.", tab_titles()[d.specs[row(&d, Key::BgEnabled)].tab]));
+		// with the machine's reason too, the gate's comes first
+		let hidden = row(&d, Key::IdleHiddenMin);
+		d.set_sees_hidden(false);
+		own(&mut d, &[(Key::IdleRelease, knobs::Value::Bool(false))]);
+		let tip = tip_text(d.row_tip(hidden, Key::IdleHiddenMin).unwrap());
+		assert!(tip.starts_with(&format!("Turn on Free resources when idle to use this.\n\n{}", super::hidden_wait_tip(false).unwrap())), "{tip}");
 	}
 
 	// A row under a switch shows its rule's value with the switch on, with no
@@ -7013,7 +7102,8 @@ mod tests {
 		assert_eq!(d.get_f32(Key::Columns), 150.0);
 		d.set_toggle(Key::RememberSize, false);
 		assert_eq!(crate::fields::grid(&d.edited, None), (99, 45), "off brings back what was set");
-		assert!(!d.disabled(Key::RememberPerMonitor) && !d.disabled(Key::Columns));
+		// the size is automatic under it rather than gated, so only Per monitor grays
+		assert!(d.disabled(Key::RememberPerMonitor) && !d.disabled(Key::Columns));
 	}
 
 	// A tip ends with a line on where the value comes from: the rule, a value
@@ -7292,7 +7382,7 @@ mod tests {
 		d.set_radio(Key::PerfProfile, crate::profile::Profile::Custom.index());
 		assert_eq!(d.get_f32(Key::ScrollEaseIn), mine, "Custom puts the value back");
 		assert!(!d.get_toggle(Key::BgEnabled));
-		assert!(!d.disabled(Key::BgImage), "the wallpaper's rows stay live");
+		assert!(d.disabled(Key::BgImage), "the wallpaper's rows gray with it off");
 		d.set_toggle(Key::PerfAuto, true);
 		assert!(!d.disabled(Key::PerfProfile));
 		d.set_toggle(Key::PerfAuto, false);
@@ -8262,15 +8352,6 @@ mod tests {
 		d.set_toggle(Key::TextScrim, !scrim);
 		assert!(d.apply_on());
 		d.set_toggle(Key::TextScrim, scrim);
-		{
-			let a = format!("{:#?}", d.orig);
-			let b = format!("{:#?}", d.edited);
-			for (x, y) in a.lines().zip(b.lines()) {
-				if x != y {
-					eprintln!("DIFF {x} | {y}");
-				}
-			}
-		}
 		assert!(!d.apply_on(), "the profile's own value back");
 		// a number still in its box counts, and typing the old one back undoes it
 		let margin = d.specs.iter().position(|s| s.key == Key::Margin).unwrap();
@@ -9658,10 +9739,9 @@ mod tests {
 		d.edited.text_scrim = false;
 		d.edited.text_outline = 2.0;
 		assert!(!d.disabled(Key::Outline));
-		// was: the halo's own rows grayed with the scrim off. They only count
-		// while it is on, so they stay live (2026100907341818).
-		assert!(!d.disabled(Key::ScrimRadius));
-		assert!(!d.disabled(Key::ScrimSoftness));
+		// the halo's own rows only count while it is on, so they gray with it off
+		assert!(d.disabled(Key::ScrimRadius));
+		assert!(d.disabled(Key::ScrimSoftness));
 		d.edited.text_scrim = true;
 		assert!(!d.disabled(Key::ScrimSoftness));
 		d.edited.text_scrim = false;
