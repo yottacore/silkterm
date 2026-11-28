@@ -332,11 +332,12 @@ fn build() -> Result<knobs::Spec, Vec<String>> {
 				detents: Vec::new(),
 				options: Vec::new(),
 				tip: String::new(),
-				indent: 0,
+				indent: knobs::Indent::Steps(0),
 				gate: rel.gate.map(|k| k.name().to_string()),
 				auto: rel.auto.map(|k| k.name().to_string()),
 				rule: rel.rule.map(|r| knobs::Rule::Named(r.to_string())),
 				group: rel.group.map(str::to_string),
+				list: false,
 			}
 		})
 		.collect();
@@ -365,12 +366,16 @@ fn build() -> Result<knobs::Spec, Vec<String>> {
 			}
 			presets.push(knobs::Preset { key: p.key.to_string(), label: p.label.to_string(), temporary: p.temporary, values });
 		}
-		groups.push(knobs::Group { id: g.id.to_string(), chooser: g.chooser.name().to_string(), noun: g.noun.to_string(), custom: Some(g.custom.to_string()), presets, from_program: g.from_program, members: Vec::new() });
+		groups.push(knobs::Group { id: g.id.to_string(), chooser: g.chooser.name().to_string(), noun: g.noun.to_string(), custom: Some(g.custom.to_string()), presets: if g.from_program { knobs::Presets::FromProgram } else { knobs::Presets::Listed(presets) }, members: Vec::new() });
 	}
 	if !problems.is_empty() {
 		return Err(problems);
 	}
-	knobs::Spec { tabs: vec![knobs::Tab { path: "Settings".into(), label: "Settings".into(), parent: None }], settings, groups }.finish()
+	let mut spec = knobs::Spec::default();
+	spec.tabs = vec![knobs::Tab { path: "Settings".into(), label: "Settings".into(), parent: None }];
+	spec.settings = settings;
+	spec.groups = groups;
+	spec.finish()
 }
 
 // A value as the field would write it back: clamped, its case fixed, a float
@@ -422,9 +427,10 @@ pub fn load(config: &shcl::Document) -> knobs::Model {
 	// unless it has a size of its own.
 	let line = |path: &str| config.get_string(path).is_ok_and(|v| !v.trim().is_empty());
 	let switch = |path: &str| config.get_bool(path).is_ok();
-	let face_on = match m.values.own.get(Key::SystemFont.name()) {
-		Some(on) => on.as_bool(),
-		None => !line("font.family"),
+	// a switch at its default isn't in own, so read the line itself
+	let face_on = match config.get_bool("font.use_system_family") {
+		Ok(on) => on,
+		Err(_) => !line("font.family"),
 	};
 	if !switch("font.use_system_family") && !face_on {
 		m.values.own.insert(Key::SystemFont.name().into(), Value::Bool(false));

@@ -6989,7 +6989,7 @@ mod tests {
 		assert!(tip(&d, Key::Columns).ends_with("Automatic."));
 		d.set_f32(Key::Columns, 99.0);
 		d.set_toggle(Key::RememberSize, true);
-		assert!(tip(&d, Key::Columns).ends_with("Automatic. Your value, 99, is kept for later."), "{}", tip(&d, Key::Columns));
+		assert!(tip(&d, Key::Columns).ends_with("Automatic. Your value of 99 is kept for later."), "{}", tip(&d, Key::Columns));
 		// the profile's rows, written in the row's own units
 		d.set_radio(Key::PerfProfile, crate::profile::Profile::High.index());
 		assert!(tip(&d, Key::ScrimRadius).ends_with("From the High profile."));

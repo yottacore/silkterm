@@ -45,11 +45,7 @@ fn hex(c: [u8; 3]) -> String {
 }
 
 fn unhex(t: &str) -> [u8; 3] {
-	let byte = |i: usize| {
-		t.get(i..i + 2)
-			.and_then(|b| u8::from_str_radix(b, 16).ok())
-			.unwrap_or(0)
-	};
+	let byte = |i: usize| t.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()).unwrap_or(0);
 	[byte(1), byte(3), byte(5)]
 }
 
@@ -74,13 +70,7 @@ struct Demo {
 
 impl Demo {
 	fn new(spec: Spec, spec_file: Option<PathBuf>, dir: PathBuf) -> Demo {
-		let desk = Desk {
-			font: "DejaVu Sans Mono".into(),
-			size: 11.0,
-			wallpaper: true,
-			wp_fg: [0xee, 0xee, 0xe0],
-			wp_cursor: [0xff, 0x88, 0x00],
-		};
+		let desk = Desk { font: "DejaVu Sans Mono".into(), size: 11.0, wallpaper: true, wp_fg: [0xee, 0xee, 0xe0], wp_cursor: [0xff, 0x88, 0x00] };
 		let config = std::fs::read_to_string(dir.join("config.shcl")).ok();
 		let state = std::fs::read_to_string(dir.join("state.shcl")).unwrap_or_default();
 		let mut log = Vec::new();
@@ -91,23 +81,8 @@ impl Demo {
 			log.push("first run: Custom filled from what is in force".into());
 			first_run(spec, &desk)
 		};
-		let spec_seen = spec_file
-			.as_ref()
-			.and_then(|f| f.metadata().ok()?.modified().ok());
-		let mut demo = Demo {
-			model,
-			desk,
-			dir,
-			spec_file,
-			spec_seen,
-			spec_checked: Instant::now(),
-			spec_errors: Vec::new(),
-			tab: 0,
-			sub: BTreeMap::new(),
-			log,
-			last: None,
-			files: Default::default(),
-		};
+		let spec_seen = spec_file.as_ref().and_then(|f| f.metadata().ok()?.modified().ok());
+		let mut demo = Demo { model, desk, dir, spec_file, spec_seen, spec_checked: Instant::now(), spec_errors: Vec::new(), tab: 0, sub: BTreeMap::new(), log, last: None, files: Default::default() };
 		demo.save();
 		demo
 	}
@@ -115,10 +90,7 @@ impl Demo {
 	fn save(&mut self) {
 		self.files = self.model.save(&self.desk);
 		let _ = std::fs::create_dir_all(&self.dir);
-		for (name, text) in [
-			("config.shcl", &self.files.0),
-			("state.shcl", &self.files.1),
-		] {
+		for (name, text) in [("config.shcl", &self.files.0), ("state.shcl", &self.files.1)] {
 			if let Err(e) = std::fs::write(self.dir.join(name), text) {
 				self.log.insert(0, format!("can't write {name}: {e}"));
 			}
@@ -129,9 +101,7 @@ impl Demo {
 	fn change(&mut self, what: &str, f: impl FnOnce(&mut Model, &Desk)) {
 		let key = what.split(" = ").next().unwrap_or(what).to_string();
 		let (before, star) = match self.last.take() {
-			Some((k, before, star, n, at))
-				if k == key && at.elapsed() < Duration::from_millis(600) =>
-			{
+			Some((k, before, star, n, at)) if k == key && at.elapsed() < Duration::from_millis(600) => {
 				self.log.drain(..n.min(self.log.len()));
 				(before, star)
 			}
@@ -159,12 +129,7 @@ impl Demo {
 	}
 
 	fn choosers(&self) -> Vec<String> {
-		self.model
-			.spec
-			.groups
-			.iter()
-			.map(|g| self.model.shown_choice(&g.chooser, &self.desk))
-			.collect()
+		self.model.spec.groups.iter().map(|g| self.model.shown_choice(&g.chooser, &self.desk)).collect()
 	}
 
 	// Reread --spec when it changes. The values come back from the files.
@@ -203,10 +168,7 @@ impl Demo {
 		}
 		ui.horizontal(|ui| {
 			for t in &tops {
-				if ui
-					.selectable_label(self.tab == *t, &spec.tabs[*t].label)
-					.clicked()
-				{
+				if ui.selectable_label(self.tab == *t, &spec.tabs[*t].label).clicked() {
 					self.tab = *t;
 				}
 			}
@@ -222,10 +184,7 @@ impl Demo {
 			ui.horizontal(|ui| {
 				ui.add_space(16.0);
 				for k in &kids {
-					if ui
-						.selectable_label(*pick == *k, &spec.tabs[*k].label)
-						.clicked()
-					{
+					if ui.selectable_label(*pick == *k, &spec.tabs[*k].label).clicked() {
 						*pick = *k;
 					}
 				}
@@ -244,28 +203,17 @@ impl Demo {
 			.iter()
 			.filter(|s| !matches!(s.control, Control::None | Control::Heading))
 			.map(|s| {
-				let w = ui
-					.painter()
-					.layout_no_wrap(s.label.clone(), font.clone(), egui::Color32::WHITE)
-					.size()
-					.x;
-				w + f32::from(s.indent) * INDENT
+				let w = ui.painter().layout_no_wrap(s.label.clone(), font.clone(), egui::Color32::WHITE).size().x;
+				w + f32::from(s.indent.steps()) * INDENT
 			})
 			.fold(0.0, f32::max);
 		ui.spacing_mut().slider_width = 220.0;
-		egui::Grid::new(("rows", tab))
-			.num_columns(3)
-			.spacing([12.0, 8.0])
-			.show(ui, |ui| {
-				for s in spec
-					.settings
-					.iter()
-					.filter(|s| s.tab == tab && s.control != Control::None)
-				{
-					self.row(ui, s, label_w);
-					ui.end_row();
-				}
-			});
+		egui::Grid::new(("rows", tab)).num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
+			for s in spec.settings.iter().filter(|s| s.tab == tab && s.control != Control::None) {
+				self.row(ui, s, label_w);
+				ui.end_row();
+			}
+		});
 	}
 
 	fn row(&mut self, ui: &mut egui::Ui, s: &knobs::Setting, label_w: f32) {
@@ -282,7 +230,7 @@ impl Demo {
 		let label_cell = ui
 			.horizontal(|ui| {
 				ui.set_min_width(label_w);
-				ui.add_space(f32::from(s.indent) * INDENT);
+				ui.add_space(f32::from(s.indent.steps()) * INDENT);
 				ui.add(egui::Label::new(&s.label).selectable(false));
 			})
 			.response
@@ -356,14 +304,11 @@ impl Demo {
 			Source::Automatic { .. } => "Forget the value set by hand".into(),
 			_ => format!("Back to default, {}", s.default.show()),
 		};
-		let reset = ui
-			.add_enabled(can, egui::Button::new("\u{21ba}").small())
-			.on_hover_text(reset_tip);
+		let reset = ui.add_enabled(can, egui::Button::new("\u{21ba}").small()).on_hover_text(reset_tip);
 		// one tip for the whole row, from the label up to the reset arrow
 		let mut tip_rect = label_cell.union(control_cell.response.rect);
 		tip_rect.max.x = reset.rect.left() - 2.0;
-		ui.interact(tip_rect, ui.id().with(("tip", id)), egui::Sense::hover())
-			.on_hover_text(&tip);
+		ui.interact(tip_rect, ui.id().with(("tip", id)), egui::Sense::hover()).on_hover_text(&tip);
 		if reset.clicked() {
 			self.change(&format!("reset {id}"), |m, d| m.reset(id, d));
 		}
@@ -372,21 +317,13 @@ impl Demo {
 		}
 	}
 
-	fn slider(
-		ui: &mut egui::Ui,
-		s: &knobs::Setting,
-		v: &Value,
-		new: &mut Option<Value>,
-	) -> egui::Response {
+	fn slider(ui: &mut egui::Ui, s: &knobs::Setting, v: &Value, new: &mut Option<Value>) -> egui::Response {
 		let mut t = s.to_t(v.as_f64());
 		let r = ui
 			.horizontal(|ui| {
 				let r = ui.add(egui::Slider::new(&mut t, 0.0..=1.0).show_value(false));
 				// one width for every slider's number, so the reset arrows line up
-				ui.add_sized(
-					[44.0, r.rect.height()],
-					egui::Label::new(egui::RichText::new(v.show()).monospace()),
-				);
+				ui.add_sized([44.0, r.rect.height()], egui::Label::new(egui::RichText::new(v.show()).monospace()));
 				r
 			})
 			.inner;
@@ -396,8 +333,7 @@ impl Demo {
 		}
 		if !s.detents.is_empty() {
 			// ticks under the rail, labeled where the spec gives a label
-			let (rect, _) =
-				ui.allocate_exact_size(egui::vec2(r.rect.width(), 14.0), egui::Sense::hover());
+			let (rect, _) = ui.allocate_exact_size(egui::vec2(r.rect.width(), 14.0), egui::Sense::hover());
 			let pad = r.rect.height() / 2.0;
 			let painter = ui.painter();
 			let color = ui.visuals().weak_text_color();
@@ -405,18 +341,11 @@ impl Demo {
 			let mut free_from = f32::MIN;
 			for d in &s.detents {
 				let x = r.rect.left() + pad + s.to_t(d.value) as f32 * (r.rect.width() - 2.0 * pad);
-				painter.line_segment(
-					[egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 3.0)],
-					egui::Stroke::new(1.0, color),
-				);
+				painter.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.top() + 3.0)], egui::Stroke::new(1.0, color));
 				if d.label.is_empty() {
 					continue;
 				}
-				let g = painter.layout_no_wrap(
-					d.label.clone(),
-					egui::FontId::proportional(10.0),
-					color,
-				);
+				let g = painter.layout_no_wrap(d.label.clone(), egui::FontId::proportional(10.0), color);
 				let left = x - g.size().x / 2.0;
 				if left < free_from {
 					continue;
@@ -437,9 +366,7 @@ impl Demo {
 			dirty |= ui.text_edit_singleline(&mut self.desk.font).changed();
 			ui.end_row();
 			ui.label("System font size");
-			dirty |= ui
-				.add(egui::DragValue::new(&mut self.desk.size).range(0.0..=72.0))
-				.changed();
+			dirty |= ui.add(egui::DragValue::new(&mut self.desk.size).range(0.0..=72.0)).changed();
 			ui.end_row();
 			ui.label("Wallpaper shown");
 			dirty |= ui.checkbox(&mut self.desk.wallpaper, "").changed();
@@ -448,9 +375,7 @@ impl Demo {
 			dirty |= ui.color_edit_button_srgb(&mut self.desk.wp_fg).changed();
 			ui.end_row();
 			ui.label("Its cursor color");
-			dirty |= ui
-				.color_edit_button_srgb(&mut self.desk.wp_cursor)
-				.changed();
+			dirty |= ui.color_edit_button_srgb(&mut self.desk.wp_cursor).changed();
 			ui.end_row();
 			if dirty {
 				self.save();
@@ -468,15 +393,13 @@ impl Demo {
 				let mut new = None;
 				match s.kind {
 					Kind::Choice => {
-						egui::ComboBox::from_id_salt(&s.id)
-							.selected_text(v.as_text())
-							.show_ui(ui, |ui| {
-								for (key, label) in &s.options {
-									if ui.selectable_label(v.as_text() == key, label).clicked() {
-										new = Some(Value::Text(key.clone()));
-									}
+						egui::ComboBox::from_id_salt(&s.id).selected_text(v.as_text()).show_ui(ui, |ui| {
+							for (key, label) in &s.options {
+								if ui.selectable_label(v.as_text() == key, label).clicked() {
+									new = Some(Value::Text(key.clone()));
 								}
-							});
+							}
+						});
 					}
 					Kind::Int | Kind::Float => {
 						let mut x = v.as_f64();
@@ -508,25 +431,18 @@ impl Demo {
 		});
 		ui.separator();
 		ui.horizontal(|ui| {
-			if ui
-				.button("Start fresh")
-				.on_hover_text("Forget every value, as on a first run")
-				.clicked()
-			{
+			if ui.button("Start fresh").on_hover_text("Forget every value, as on a first run").clicked() {
 				let spec = Arc::clone(&self.model.spec);
 				self.change("start fresh", |m, d| *m = first_run(spec, d));
 			}
 		});
 		ui.label(format!("Files in {}", self.dir.display()));
-		egui::ScrollArea::vertical()
-			.id_salt("files")
-			.max_height(260.0)
-			.show(ui, |ui| {
-				ui.strong("config.shcl");
-				ui.monospace(&self.files.0);
-				ui.strong("state.shcl");
-				ui.monospace(&self.files.1);
-			});
+		egui::ScrollArea::vertical().id_salt("files").max_height(260.0).show(ui, |ui| {
+			ui.strong("config.shcl");
+			ui.monospace(&self.files.0);
+			ui.strong("state.shcl");
+			ui.monospace(&self.files.1);
+		});
 		ui.separator();
 		ui.strong("What each change did");
 		egui::ScrollArea::vertical().id_salt("log").show(ui, |ui| {
@@ -552,17 +468,11 @@ impl eframe::App for Demo {
 		if self.spec_file.is_some() {
 			ui.ctx().request_repaint_after(Duration::from_millis(500));
 		}
-		egui::Panel::right("side")
-			.resizable(true)
-			.default_size(420.0)
-			.show(ui, |ui| self.side(ui));
+		egui::Panel::right("side").resizable(true).default_size(420.0).show(ui, |ui| self.side(ui));
 		egui::CentralPanel::default_margins().show(ui, |ui| {
 			if !self.spec_errors.is_empty() {
 				let red = ui.visuals().error_fg_color;
-				ui.colored_label(
-					red,
-					"The spec has mistakes, so the last good one is still in use:",
-				);
+				ui.colored_label(red, "The spec has mistakes, so the last good one is still in use:");
 				for e in &self.spec_errors {
 					ui.colored_label(red, e);
 				}
@@ -570,9 +480,7 @@ impl eframe::App for Demo {
 			}
 			let tab = self.tab_rows(ui);
 			ui.separator();
-			egui::ScrollArea::vertical()
-				.id_salt("page")
-				.show(ui, |ui| self.rows(ui, tab));
+			egui::ScrollArea::vertical().id_salt("page").show(ui, |ui| self.rows(ui, tab));
 		});
 	}
 }
@@ -591,10 +499,7 @@ fn main() -> eframe::Result {
 			}
 		}
 	}
-	let text = spec_file.as_ref().map_or_else(
-		|| SPEC.to_string(),
-		|f| std::fs::read_to_string(f).unwrap_or_default(),
-	);
+	let text = spec_file.as_ref().map_or_else(|| SPEC.to_string(), |f| std::fs::read_to_string(f).unwrap_or_default());
 	let spec = match Spec::parse(&text) {
 		Ok(spec) => spec,
 		Err(errs) => {
@@ -604,15 +509,6 @@ fn main() -> eframe::Result {
 			std::process::exit(1);
 		}
 	};
-	let options = eframe::NativeOptions {
-		viewport: egui::ViewportBuilder::default()
-			.with_title("knobs demo")
-			.with_inner_size([1180.0, 760.0]),
-		..Default::default()
-	};
-	eframe::run_native(
-		"knobs demo",
-		options,
-		Box::new(move |_| Ok(Box::new(Demo::new(spec, spec_file, dir)))),
-	)
+	let options = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_title("knobs demo").with_inner_size([1180.0, 760.0]), ..Default::default() };
+	eframe::run_native("knobs demo", options, Box::new(move |_| Ok(Box::new(Demo::new(spec, spec_file, dir)))))
 }

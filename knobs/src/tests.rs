@@ -40,27 +40,43 @@ fn text(t: &str) -> Value {
 // Test ID: ddqps
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn the_demo_spec_parses_and_works_out_indents() {
+fn demo_spec_indents() {
 	let m = demo();
-	assert_eq!(m.spec.at("strength").indent, 1, "under Text scrim");
-	assert_eq!(m.spec.at("profile").indent, 1, "under Choose automatically");
-	assert_eq!(m.spec.at("scrim").indent, 0, "a group is not a parent");
+	assert_eq!(m.spec.at("strength").indent, Indent::Steps(1), "under Text scrim");
+	assert_eq!(m.spec.at("profile").indent, Indent::Steps(1), "under Choose automatically");
+	assert_eq!(m.spec.at("scrim").indent, Indent::Steps(0), "a group isn't a parent");
 	let profile = m.spec.at("profile");
 	let keys: Vec<&str> = profile.options.iter().map(|(k, _)| k.as_str()).collect();
 	assert_eq!(keys, ["max_silk", "high", "low", "standard", "remote", CUSTOM]);
 	let look = m.spec.tabs.iter().position(|t| t.path == "Look").unwrap_or(99);
-	assert_eq!(m.spec.tabs_under(Some(look)).len(), 2, "Text and Colors sit under Look");
+	assert_eq!(m.spec.tabs_under(Some(look)).len(), 2, "Text and Colors are under Look");
 }
 
 // Test ID: ddqpt
 #[test]
-fn a_bad_spec_names_every_mistake() {
+fn bad_spec_lists_mistakes() {
 	let bad = "tabs: \"A\"\nsettings:\n\tx:\n\t\tlabel: X\n\t\ttab: A\n\t\tcontrol: slider\n\t\tpath: a.x\n\t\tgate: nothing\n\ty:\n\t\tlabel: Y\n\t\ttab: B\n\t\tcontrol: checkbox\n\t\tpath: a.x\n";
 	let errs = Spec::parse(bad).err().unwrap_or_default();
 	let all = errs.join("\n");
 	assert!(all.contains("x: gate nothing"), "{all}");
 	assert!(all.contains("x: a slider needs a range"), "{all}");
 	assert!(all.contains("y: no tab"), "{all}");
+}
+
+// Test ID: dezfh
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn presets_from_one_source() {
+	let m = demo();
+	assert!(matches!(
+		m.spec.group("theme").map(|g| &g.presets),
+		Some(Presets::Listed(list)) if list.len() == 2
+	));
+	let at = "\ttheme:\n\t\tchooser: theme\n";
+	assert!(DEMO.contains(at));
+	let both = DEMO.replace(at, &format!("{at}\t\tfrom_program: true\n"));
+	let all = Spec::parse(&both).err().unwrap_or_default().join("\n");
+	assert!(all.contains("group theme: presets given, but they're from the program"), "{all}");
 }
 
 // One group, whose chooser is pick and whose one member is sw.
@@ -99,7 +115,7 @@ fn small_errs(from: &str, to: &str) -> String {
 
 // Test ID: df3k1
 #[test]
-fn a_chooser_switched_by_its_own_member_is_a_loop() {
+fn chooser_self_loop() {
 	assert_eq!(Spec::parse(SMALL).err(), None);
 	// reading pick reads sw, its switch, and sw reads pick, its group's chooser
 	let all = small_errs("\t\tdefault: one\n", "\t\tdefault: one\n\t\tauto: sw\n\t\trule: pick_rule\n");
@@ -108,22 +124,22 @@ fn a_chooser_switched_by_its_own_member_is_a_loop() {
 
 // Test ID: df3k2
 #[test]
-fn paths_and_options_that_differ_only_in_case_are_twins() {
+fn case_only_twins() {
 	let all = small_errs("path: a.sw", "path: A.Pick");
 	assert!(all.contains("sw: path A.Pick is pick's too"), "{all}");
 	let all = small_errs("path: a.sw", "path: Kept.sw");
 	assert!(all.contains("sw: kept is where set-aside values go"), "{all}");
 	let all = small_errs("\t\tcontrol: number\n", "\t\tcontrol: dropdown\n\t\toptions: [\"low\", \"Low\"]\n\t\tdefault: low\n");
-	assert!(all.contains("n: options low and Low are one"), "{all}");
+	assert!(all.contains("n: options low and Low differ only in case"), "{all}");
 }
 
 // Test ID: df3k3
 #[test]
-fn a_range_end_detent_or_value_that_isnt_a_number_is_refused() {
+fn non_numeric_range_refused() {
 	let all = small_errs("range: [0, 10]", "range: [nan, 10]");
-	assert!(all.contains("n: a range end is not a number"), "{all}");
+	assert!(all.contains("n: a range end isn't a number"), "{all}");
 	let all = small_errs("range: [0, 10]", "range: [0, nan]");
-	assert!(all.contains("n: a range end is not a number"), "{all}");
+	assert!(all.contains("n: a range end isn't a number"), "{all}");
 	let all = small_errs("range: [0, 10]", "range: [0, 10]\n\t\tdetents: [nan, 5]");
 	assert!(all.contains("n: detent NaN is out of range"), "{all}");
 	let spec = Spec::parse(SMALL).unwrap();
@@ -133,15 +149,15 @@ fn a_range_end_detent_or_value_that_isnt_a_number_is_refused() {
 
 // Test ID: df3k4
 #[test]
-fn a_chooser_holds_a_choice() {
+fn chooser_must_be_choice() {
 	let all = small_errs("\t\tdefault: one\n", "\t\tdefault: one\n\t\ttype: text\n");
-	assert!(all.contains("group g: chooser pick is not a choice"), "{all}");
+	assert!(all.contains("group g: chooser pick isn't a choice"), "{all}");
 }
 
 // Test ID: ddqpv
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_switch_keeps_the_value_set_by_hand_for_the_round_trip() {
+fn switch_keeps_hand_value() {
 	let mut m = demo();
 	assert_eq!(m.value("family", &DESK), text("Desk Mono"), "automatic to start");
 	m.set("family", &text("Fira Code"), &DESK);
@@ -157,7 +173,7 @@ fn a_switch_keeps_the_value_set_by_hand_for_the_round_trip() {
 // Test ID: ddqpw
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn switching_off_with_nothing_kept_keeps_what_shows() {
+fn switch_off_keeps_shown() {
 	let mut m = demo();
 	m.set("use_system_family", &Value::Bool(false), &DESK);
 	assert_eq!(m.value("family", &DESK), text("Desk Mono"), "nothing on screen moved");
@@ -166,7 +182,7 @@ fn switching_off_with_nothing_kept_keeps_what_shows() {
 // Test ID: ddqpx
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn with_nothing_to_follow_the_value_set_by_hand_is_used() {
+fn hand_value_when_nothing_to_follow() {
 	let mut m = demo();
 	m.set("family", &text("Fira Code"), &DESK);
 	m.set("use_system_family", &Value::Bool(true), &DESK);
@@ -177,7 +193,7 @@ fn with_nothing_to_follow_the_value_set_by_hand_is_used() {
 // Test ID: ddqpy
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn editing_one_member_turns_its_switch_off_and_the_others_keep_what_they_show() {
+fn member_edit_turns_switch_off() {
 	let mut m = demo();
 	m.set("last_columns", &int(100), &DESK);
 	m.set("last_rows", &int(30), &DESK);
@@ -191,7 +207,7 @@ fn editing_one_member_turns_its_switch_off_and_the_others_keep_what_they_show() 
 // Test ID: ddqpz
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn changing_a_row_under_a_switch_that_is_off_turns_it_on() {
+fn edit_under_off_switch() {
 	let mut m = demo();
 	m.set("idle_release", &Value::Bool(false), &DESK);
 	m.set("idle_min", &int(60), &DESK);
@@ -202,7 +218,7 @@ fn changing_a_row_under_a_switch_that_is_off_turns_it_on() {
 // Test ID: ddqq0
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_row_changed_on_a_preset_stars_it_stops_the_machine_and_spares_custom() {
+fn preset_edit_stars_it() {
 	let mut m = demo();
 	m.set("tested_profile", &text("low"), &DESK);
 	m.fill_custom("perf", &DESK);
@@ -222,7 +238,7 @@ fn a_row_changed_on_a_preset_stars_it_stops_the_machine_and_spares_custom() {
 // Test ID: ddqq1
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn resetting_every_changed_row_takes_the_star_away() {
+fn reset_all_clears_star() {
 	let mut m = demo();
 	m.set("strength", &int(80), &DESK);
 	assert_eq!(m.shown_choice("profile", &DESK), "High *");
@@ -235,7 +251,7 @@ fn resetting_every_changed_row_takes_the_star_away() {
 // Test ID: ddqq2
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn picking_another_profile_drops_the_changes_and_custom_comes_back() {
+fn profile_switch_drops_changes() {
 	let mut m = demo();
 	m.fill_custom("perf", &DESK);
 	m.set("profile", &text(CUSTOM), &DESK);
@@ -254,7 +270,7 @@ fn picking_another_profile_drops_the_changes_and_custom_comes_back() {
 // Test ID: ddqq3
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn choose_automatically_is_the_profile_s_own_switch() {
+fn choose_auto_switch() {
 	let mut m = demo();
 	m.set("tested_profile", &text("max_silk"), &DESK);
 	assert_eq!(m.chosen("perf", &DESK), "max_silk");
@@ -269,7 +285,7 @@ fn choose_automatically_is_the_profile_s_own_switch() {
 // Test ID: ddqq4
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_temporary_preset_ignores_changes_stores_nothing_and_ends_on_an_edit() {
+fn temporary_preset_lifecycle() {
 	let mut m = demo();
 	m.set("profile", &text("low"), &DESK);
 	m.set("radius", &int(9), &DESK);
@@ -284,11 +300,11 @@ fn a_temporary_preset_ignores_changes_stores_nothing_and_ends_on_an_edit() {
 }
 
 // Config words never care about case, and a choice is stored the way the
-// spec spells it, so a save writes the usual word back.
+// spec writes it, so a save writes the usual word back.
 // Test ID: ddqvp
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_choice_matches_without_case_and_keeps_the_spec_s_word() {
+fn choice_case_insensitive() {
 	let m = demo();
 	let s = m.spec.get("profile").unwrap();
 	assert_eq!(m.spec.valid(s, &text("HIGH")), Ok(text("high")));
@@ -301,7 +317,7 @@ fn a_choice_matches_without_case_and_keeps_the_spec_s_word() {
 // Test ID: ddqvn
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_file_naming_a_temporary_preset_loads_as_no_pick() {
+fn temporary_preset_in_file() {
 	let mut m = demo();
 	m.set("profile", &text("remote"), &DESK);
 	let (config, state) = m.save(&DESK);
@@ -315,7 +331,7 @@ fn a_file_naming_a_temporary_preset_loads_as_no_pick() {
 // Test ID: ddqq5
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn wallpaper_colors_beat_the_theme_and_an_edit_turns_them_off() {
+fn wallpaper_colors_win() {
 	let mut m = demo();
 	assert_eq!(m.value("fg", &DESK), text("#eeeeee"));
 	let plain = Desk { font: None, wallpaper: false };
@@ -333,7 +349,7 @@ fn wallpaper_colors_beat_the_theme_and_an_edit_turns_them_off() {
 // Test ID: ddqq6
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn the_files_round_trip_and_set_aside_values_go_in_kept() {
+fn file_round_trip() {
 	let mut m = demo();
 	m.set("family", &text("Fira Code"), &DESK);
 	m.set("use_system_family", &Value::Bool(true), &DESK);
@@ -350,7 +366,7 @@ fn the_files_round_trip_and_set_aside_values_go_in_kept() {
 // Test ID: ddqq7
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_bad_value_in_the_file_is_dropped() {
+fn bad_file_value_dropped() {
 	let m = demo();
 	let config = "text:\n\tscrim:\n\t\tstrength: 400\nfont:\n\tfamily: \"Fira Code\"\ntheme:\n\tname: plaid\n";
 	let back = Model::load(m.spec.clone(), config, "");
@@ -359,15 +375,34 @@ fn a_bad_value_in_the_file_is_dropped() {
 	assert_eq!(back.values.own.get("family"), Some(&text("Fira Code")));
 }
 
+// Test ID: dfxs1
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn list_in_file_dropped() {
+	let m = demo();
+	let back = Model::load(m.spec.clone(), "font:\n\tfamily: [\"Fira\", \"Code\"]\n", "");
+	assert!(!back.values.own.contains_key("family"), "{:?}", back.values.own);
+	assert_eq!(back.value("family", &DESK), m.value("family", &DESK));
+}
+
+// Test ID: dfxtq
+#[test]
+fn list_read_when_asked() {
+	let spec = |list: &str| Arc::new(Spec::parse(&SMALL.replace("\tn:\n", &format!("\tt:\n\t\tlabel: T\n\t\ttab: A\n\t\tcontrol: text\n\t\tpath: a.t\n{list}\tn:\n"))).unwrap());
+	let file = "a:\n\tt: [x, \"y z\"]\n";
+	assert_eq!(Model::load(spec("\t\tlist: true\n"), file, "").value("t", &DESK), Value::Text("x, y z".into()));
+	assert_eq!(Model::load(spec(""), file, "").value("t", &DESK), Value::Text(String::new()));
+}
+
 // Test ID: ddqq8
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn slider_scales_round_trip_and_snap_to_detents() {
+fn slider_scales_and_detents() {
 	let m = demo();
 	for id in ["ease_in", "ramp_down", "blur", "idle_min", "line_height"] {
 		let s = m.spec.at(id);
 		if s.kind == Kind::Int {
-			// a whole number won't map back onto every position, but every value
+			// a whole number won't come back to every position, but every value
 			// has to come back as itself
 			for v in (s.min as i64)..=(s.max as i64).min(2000) {
 				let back = s.from_t(s.to_t(v as f64));
@@ -392,18 +427,18 @@ fn slider_scales_round_trip_and_snap_to_detents() {
 // Test ID: ddqq9
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn custom_starts_as_the_preset_not_as_what_a_rule_shows_over_it() {
+fn custom_starts_from_preset() {
 	let mut m = demo();
 	m.fill_custom("theme", &DESK);
-	assert_eq!(m.values.own.get("fg"), Some(&text("#d0d0d0")), "Dark's, not the wallpaper's");
+	assert_eq!(m.values.own.get("fg"), Some(&text("#d0d0d0")), "Dark's rather than the wallpaper's");
 	let (config, _) = m.save(&DESK);
-	assert!(!config.contains("set_aside"), "a Custom value is not set aside:\n{config}");
+	assert!(!config.contains("set_aside"), "a Custom value isn't set aside:\n{config}");
 }
 
 // Test ID: ddqqa
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn the_kept_block_comes_last() {
+fn kept_block_last() {
 	let mut m = demo();
 	m.set("family", &text("Fira Code"), &DESK);
 	m.set("use_system_family", &Value::Bool(true), &DESK);
@@ -416,7 +451,7 @@ fn the_kept_block_comes_last() {
 // Test ID: ddqqb
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn turning_choose_automatically_back_on_drops_the_changes() {
+fn choose_auto_on_drops_changes() {
 	let mut m = demo();
 	m.set("strength", &int(80), &DESK);
 	assert_eq!(m.shown_choice("profile", &DESK), "High *");
@@ -427,8 +462,8 @@ fn turning_choose_automatically_back_on_drops_the_changes() {
 	assert_eq!(m.shown_choice("profile", &DESK), "High", "the reset arrow too");
 }
 
-// A spec a program builds in code: a theme group with presets of its own, and
-// an opener whose default is the desktop's.
+// A spec a program builds in code. It has a theme group with presets of its
+// own, and an opener whose default is the desktop's.
 struct Shop {
 	dark: bool,
 }
@@ -459,7 +494,7 @@ fn plain(id: &str, kind: Kind, path: &str, default: Value) -> Setting {
 			Kind::Bool => Control::Checkbox,
 			Kind::Choice => Control::Dropdown,
 			Kind::Color => Control::Color,
-			_ => Control::Text,
+			Kind::Int | Kind::Float | Kind::Text => Control::Text,
 		},
 		kind,
 		path: path.into(),
@@ -471,11 +506,12 @@ fn plain(id: &str, kind: Kind, path: &str, default: Value) -> Setting {
 		detents: Vec::new(),
 		options: Vec::new(),
 		tip: String::new(),
-		indent: u8::MAX,
+		indent: Indent::FromRelations,
 		gate: None,
 		auto: None,
 		rule: None,
 		group: None,
+		list: false,
 	}
 }
 
@@ -484,26 +520,68 @@ fn shop() -> Model {
 	opener.rule = Some(Rule::Named("desktop_opener".into()));
 	let mut bg = plain("bg", Kind::Color, "colors.bg", text("#000000"));
 	bg.group = Some("theme".into());
-	let spec = Spec { tabs: vec![Tab { path: "Look".into(), label: "Look".into(), parent: None }], settings: vec![plain("theme", Kind::Choice, "theme", text("silk")), bg, opener], groups: vec![Group { id: "theme".into(), chooser: "theme".into(), noun: "theme".into(), custom: Some("Custom".into()), presets: Vec::new(), from_program: true, members: Vec::new() }] };
+	let spec = Spec { tabs: vec![Tab { path: "Look".into(), label: "Look".into(), parent: None }], settings: vec![plain("theme", Kind::Choice, "theme", text("silk")), bg, opener], groups: vec![Group { id: "theme".into(), chooser: "theme".into(), noun: "theme".into(), custom: Some("Custom".into()), presets: Presets::FromProgram, members: Vec::new() }], ..Spec::default() };
 	Model::new(spec.finish().unwrap_or_else(|e| panic!("{e:#?}")))
 }
 
 // Test ID: ddqs9
 #[test]
-fn a_spec_built_in_code_is_checked_like_a_parsed_one() {
+fn code_spec_checked() {
 	let m = shop();
 	assert_eq!(m.spec.group("theme").map(|g| g.members.clone()), Some(vec!["bg".to_string()]));
 	let mut broken = (*m.spec).clone();
 	broken.settings[1].gate = Some("nothing".into());
-	broken.groups[0].from_program = false;
+	broken.groups[0].presets = Presets::Listed(Vec::new());
 	let errs = broken.finish().err().unwrap_or_default().join("\n");
 	assert!(errs.contains("gate nothing"), "{errs}");
 	assert!(errs.contains("no presets"), "{errs}");
 }
 
+// Test ID: dfek0
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn key_case_reads_same() {
+	let mut shouty = DEMO.to_string();
+	for key in ["label", "default", "range", "detents", "gate", "options"] {
+		let up = format!("\n\t\t{}:", key.to_ascii_uppercase());
+		shouty = shouty.replace(&format!("\n\t\t{key}:"), &up);
+		assert!(shouty.contains(&up), "{key}");
+	}
+	let plain = Spec::parse(DEMO).unwrap();
+	let loud = Spec::parse(&shouty).unwrap_or_else(|e| panic!("{e:#?}"));
+	assert_eq!(format!("{:?}", loud.settings), format!("{:?}", plain.settings));
+}
+
+// Test ID: dfejz
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn lookups_after_spec_edits() {
+	let spec = demo().spec;
+	for s in &spec.settings {
+		assert_eq!(spec.get(&s.id).map(|g| &g.path), Some(&s.path));
+	}
+	assert!(spec.get("no_such_setting").is_none());
+	assert!(spec.get("").is_none());
+
+	// changed after finish, and not finished again
+	let mut moved = (*spec).clone();
+	moved.settings.reverse();
+	moved.settings.push(plain("late", Kind::Int, "late", int(1)));
+	for s in &spec.settings {
+		assert_eq!(moved.get(&s.id).map(|m| &m.path), Some(&s.path));
+	}
+	assert_eq!(moved.get("late").map(|s| s.path.as_str()), Some("late"));
+	assert!(moved.get("no_such_setting").is_none());
+
+	// never finished
+	let raw = Spec { settings: vec![plain("a", Kind::Int, "a", int(1))], ..Spec::default() };
+	assert_eq!(raw.get("a").map(|s| s.id.as_str()), Some("a"));
+	assert!(raw.get("b").is_none());
+}
+
 // Test ID: ddqsa
 #[test]
-fn a_rule_with_no_switch_is_the_default_and_the_arrow_puts_it_back() {
+fn switchless_rule_default() {
 	let mut m = shop();
 	let env = Shop { dark: true };
 	assert_eq!(m.value("opener", &env), text("xdg-open"));
@@ -518,15 +596,15 @@ fn a_rule_with_no_switch_is_the_default_and_the_arrow_puts_it_back() {
 
 // Test ID: ddqsb
 #[test]
-fn a_group_s_presets_can_come_from_the_program() {
+fn program_presets() {
 	let mut m = shop();
 	let dark = Shop { dark: true };
 	let light = Shop { dark: false };
 	assert_eq!(m.value("bg", &dark), text("#101014"));
-	assert_eq!(m.value("bg", &light), text("#f4f4f0"), "the program's answer moves");
+	assert_eq!(m.value("bg", &light), text("#f4f4f0"), "the program's value changes");
 	m.set("bg", &text("#123456"), &dark);
 	assert_eq!(m.shown_choice("theme", &dark), "SilkTerm *");
-	assert_eq!(m.value("bg", &light), text("#123456"), "a change holds in both");
+	assert_eq!(m.value("bg", &light), text("#123456"), "a change stays in both");
 	let back = Model::load(Arc::clone(&m.spec), &m.save(&dark).0, "");
 	assert_eq!(back.values, m.values);
 	m.set("theme", &text("amber"), &dark);
@@ -539,7 +617,7 @@ fn a_group_s_presets_can_come_from_the_program() {
 // Test ID: ddqsc
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn changes_under_a_temporary_preset_are_still_saved() {
+fn temporary_preset_saves_changes() {
 	let mut m = demo();
 	m.set("profile", &text("low"), &DESK);
 	m.set("radius", &int(9), &DESK);
@@ -554,7 +632,7 @@ fn changes_under_a_temporary_preset_are_still_saved() {
 // Test ID: ddqsd
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn lines_put_set_aside_values_and_changes_under_kept() {
+fn kept_lines() {
 	let mut m = demo();
 	m.set("family", &text("Fira Code"), &DESK);
 	m.set("use_system_family", &Value::Bool(true), &DESK);
@@ -562,14 +640,15 @@ fn lines_put_set_aside_values_and_changes_under_kept() {
 	let lines = m.lines(&DESK);
 	let kept: Vec<&str> = lines.kept.iter().map(|(p, _)| p.as_str()).collect();
 	assert_eq!(kept, ["kept.set_aside.font.family", "kept.changes.perf.preset", "kept.changes.perf.values.text.scrim.strength"]);
-	assert!(lines.config.iter().any(|(p, v)| p == "font.use_system_family" && *v == Value::Bool(true)));
+	// the switch is back at its default, so it has no line
+	assert!(!lines.config.iter().any(|(p, _)| p == "font.use_system_family"));
 	assert!(!lines.config.iter().any(|(p, _)| p == "font.family"));
 }
 
 // Test ID: ddqss
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn a_held_value_wins_for_the_run_and_is_never_saved() {
+fn held_value_unsaved() {
 	let mut m = demo();
 	m.hold("family", &text("Iosevka"));
 	assert_eq!(m.value("family", &DESK), text("Iosevka"), "over the desktop's");
@@ -587,7 +666,7 @@ fn a_held_value_wins_for_the_run_and_is_never_saved() {
 // Test ID: ddqtt
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
-fn the_chooser_s_arrow_ends_a_temporary_preset_and_drops_the_changes() {
+fn chooser_arrow_ends_temporary() {
 	let mut m = demo();
 	m.set("profile", &text("low"), &DESK);
 	m.set("radius", &int(9), &DESK);
@@ -599,4 +678,65 @@ fn the_chooser_s_arrow_ends_a_temporary_preset_and_drops_the_changes() {
 	let mut plain = demo();
 	plain.set("profile", &text("remote"), &DESK);
 	assert!(plain.can_reset("profile", &DESK), "with nothing of its own, Remote is still something to undo");
+}
+
+// Test ID: dezbq
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn stars_match_change_list() {
+	let mut m = demo();
+	let agree = |m: &Model| {
+		for g in ["perf", "theme"] {
+			assert_eq!(m.has_changes(g, &DESK), !m.changed(g, &DESK).is_empty(), "{g}");
+		}
+		for id in ["strength", "radius", "cursor", "bg"] {
+			let group = m.spec.at(id).group.as_deref().unwrap_or("");
+			let listed = m.changed(group, &DESK).contains(&id);
+			assert_eq!(matches!(m.source(id, &DESK), Source::Changed { .. }), listed, "{id}");
+			assert_eq!(m.can_reset(id, &DESK), listed, "{id}");
+		}
+	};
+	m.set("profile", &text("low"), &DESK);
+	m.set("theme", &text("dark"), &DESK);
+	agree(&m);
+	assert!(!m.has_changes("perf", &DESK));
+	m.set("strength", &int(80), &DESK);
+	m.set("cursor", &text("#123456"), &DESK);
+	agree(&m);
+	// the cursor ends Automatic, so fg keeps what it showed as a change too
+	assert_eq!(m.changed("theme", &DESK), ["fg", "cursor"]);
+	assert_eq!(m.changed("perf", &DESK), ["scrim", "strength"]);
+	assert_eq!(m.shown_choice("theme", &DESK), "Dark *");
+	m.set("profile", &text("remote"), &DESK);
+	agree(&m);
+	assert!(!m.has_changes("perf", &DESK), "they wait under Remote");
+	assert_eq!(m.shown_choice("profile", &DESK), "Remote (temporary)");
+	m.temporary("perf", None);
+	agree(&m);
+	assert!(m.has_changes("perf", &DESK), "and come back after it");
+	m.set("theme", &text("light"), &DESK);
+	agree(&m);
+	assert!(!m.has_changes("theme", &DESK));
+	assert!(m.has_changes("perf", &DESK), "another group's pick leaves them");
+}
+
+// Test ID: df34k
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn default_value_not_stored() {
+	let mut m = demo();
+	let fresh = m.values.clone();
+	m.set("idle_min", &int(6), &DESK);
+	assert_ne!(m.values, fresh);
+	m.set("idle_min", &int(5), &DESK);
+	assert_eq!(m.values, fresh, "back at the default is no change");
+	let (config, _) = m.save(&DESK);
+	assert!(!config.contains("idle_min"), "{config}");
+	// a file that names a default, as an older build wrote one, loads as no change
+	let back = Model::load(m.spec.clone(), "window:\n\tidle_min: 5\n", "");
+	assert_eq!(back.values, fresh);
+	// a group member at its default on Custom is still part of Custom's set
+	m.set("profile", &text(CUSTOM), &DESK);
+	m.set("strength", &int(50), &DESK);
+	assert_eq!(m.values.own.get("strength"), Some(&int(50)));
 }

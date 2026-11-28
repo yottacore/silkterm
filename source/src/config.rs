@@ -6072,7 +6072,7 @@ fn with_own_look(old: &str, new: String) -> String {
 		return new;
 	};
 	let max = crate::profile::Profile::Max.key();
-	let Some(shipped) = group.presets.iter().find(|p| p.key == max) else {
+	let Some(shipped) = group.presets.listed().iter().find(|p| p.key == max) else {
 		return new;
 	};
 	let renamed = rewritten_by(&new, &[migrate_config_text]);
@@ -9813,7 +9813,7 @@ mod tests {
 		assert!(!s.use_system_font);
 		assert_eq!(s.font_family, shown, "off keeps what it showed");
 		let lines = crate::fields::lines_of(&s);
-		assert!(lines.iter().any(|(p, v)| p == "font.family" && v.as_text() == shown), "{lines:?}");
+		assert!(!lines.iter().any(|(p, _)| p == "font.family"), "the list is the default, so it isn't stored: {lines:?}");
 	}
 
 	// Test ID: ddwhq
@@ -12189,7 +12189,8 @@ mod tests {
 
 	// A word in the file is never respelled by a save that didn't change it,
 	// a word it doesn't know is kept as written and read as the default, and a
-	// save that does change one writes the word above.
+	// save that does change one writes the word above, or no line at all for the
+	// default.
 	// Test ID: ddj7z
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -12208,8 +12209,14 @@ mod tests {
 				change(&mut edited, key, word(choice));
 				assert!(persist(&orig, &edited));
 				let text = std::fs::read_to_string(path).unwrap();
-				let want = format!("{leaf}: {}\n", choice.key());
-				assert!(text.contains(&want), "{want:?} in {text}");
+				// a value put back to its default stores nothing, so its line is the template's
+				if let Some(s) = crate::fields::spec().get(key.name()).filter(|_| !edited.model.values.own.contains_key(key.name())) {
+					let at = |text: &str| -> Vec<String> { super::setting_lines(text).into_iter().filter(|(p, _)| *p == s.path).map(|(_, l)| l.trim().to_string()).collect() };
+					assert_eq!(at(&text), at(super::default_config()), "{leaf} at its default, in {text}");
+				} else {
+					let want = format!("{leaf}: {}\n", choice.key());
+					assert!(text.contains(&want), "{want:?} in {text}");
+				}
 				assert_eq!(*field(&mut load()), choice);
 			}
 		}
@@ -12248,7 +12255,7 @@ mod tests {
 			// the scrim's words are Custom's, whichever profile shows
 			let own = |key: Key| orig.model.values.own.get(key.name()).cloned();
 			let word = |key: Option<&str>| key.map(|k| Value::Text(k.to_string()));
-			assert_eq!(own(Key::ScrimRamp), word(Ramp::parse(ramp).map(Choice::key)));
+			assert_eq!(crate::fields::get(&orig, Key::ScrimRamp), word(Ramp::parse(ramp).map(Choice::key)).or_else(|| crate::fields::get(&d, Key::ScrimRamp)));
 			assert_eq!(own(Key::ScrimFunction), word(Function::parse(function).map(Choice::key)));
 			assert_eq!(orig.cursor_animation, CursorAnimation::parse(animation).unwrap_or(d.cursor_animation));
 
@@ -16209,7 +16216,7 @@ mod peer_tests {
 			let wanted: Vec<f64> = windows.into_iter().map(|w| w.join().unwrap()).collect();
 			let back = load();
 			for ((key, ..), v) in keys.iter().zip(wanted) {
-				let got = own(&back, *key).map(|got| got.as_f64());
+				let got = crate::fields::get(&back, *key).map(|got| got.as_f64());
 				assert_eq!(got, Some(v), "round {round}: {key:?} was lost");
 			}
 		}
