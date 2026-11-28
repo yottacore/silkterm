@@ -1007,6 +1007,7 @@ pub struct SettingsDialog {
 	natural: (f32, f32),
 	specs: &'static [Spec],
 	tab: usize,                        // active tab, a leaf
+	last_under: Vec<(usize, usize)>,   // (parent node, the leaf it last showed) in this dialog's life
 	tab_ws: Vec<f32>,                  // measured tab-button widths (UI font), per node
 	label_ws: Vec<f32>,                // each row's measured label, by spec index
 	scroll: f32,                       // rows-region scroll offset (0 when everything fits)
@@ -1323,6 +1324,7 @@ impl SettingsDialog {
 			natural,
 			specs,
 			tab: 0,
+			last_under: Vec::new(),
 			tab_ws: chrome.tab_ws,
 			label_ws: chrome.label_ws,
 			scroll: 0.0,
@@ -2207,16 +2209,18 @@ impl SettingsDialog {
 		}
 	}
 	// A click on a tab, which takes no focus of its own. One with tabs under it
-	// opens its first, unless the current tab is already one of them.
+	// opens the one it last showed, or its first, unless the current tab is
+	// already one of them.
 	fn go_to_tab(&mut self, node: usize) {
 		if self.searching() {
 			self.search_clear();
 		}
+		self.note_tab();
 		let nodes = tab_nodes();
 		let leaf = match nodes[node].leaf {
 			Some(leaf) => leaf,
 			None if self.active_path().contains(&node) => return,
-			None => first_leaf_under(nodes, node),
+			None => self.last_under.iter().find(|(up, _)| *up == node).map_or_else(|| first_leaf_under(nodes, node), |&(_, leaf)| leaf),
 		};
 		if leaf != self.tab {
 			self.tab = leaf;
@@ -2224,6 +2228,19 @@ impl SettingsDialog {
 			self.hscroll = 0.0;
 			self.drag = None;
 			self.focus = None; // mouse mode; Tab re-establishes focus
+		}
+	}
+	// Every tab over the current one remembers it, before the tab moves. Done on
+	// the way out rather than in, so a tab set any other way counts too.
+	fn note_tab(&mut self) {
+		let nodes = tab_nodes();
+		let mut at = nodes.get(leaf_node(nodes, self.tab)).and_then(|n| n.parent);
+		while let Some(up) = at {
+			match self.last_under.iter_mut().find(|(node, _)| *node == up) {
+				Some(kept) => kept.1 = self.tab,
+				None => self.last_under.push((up, self.tab)),
+			}
+			at = nodes[up].parent;
 		}
 	}
 	// Ctrl+Tab / Ctrl+Shift+Tab: cycle the active tab, focusing its first control.
@@ -2240,6 +2257,7 @@ impl SettingsDialog {
 		if n == 0 {
 			return;
 		}
+		self.note_tab();
 		self.tab = if forward { (self.tab + 1) % n } else { (self.tab + n - 1) % n };
 		self.scroll = 0.0;
 		self.hscroll = 0.0;
@@ -11044,8 +11062,45 @@ mod tests {
 		assert_eq!(d.tab, tab_named("Keys"), "Keys stays when More is clicked from under it");
 		d.tab = 0;
 		tap(&mut d, node_named("More"));
-		assert_eq!(d.tab, tab_named("Shell"), "from outside, More opens Shell");
+		assert_eq!(d.tab, tab_named("Keys"), "from outside, More opens Keys, the one it last showed");
 		assert_eq!(d.focus, None, "a tab takes no focus");
+	}
+
+	// A parent opens the sub-tab it last showed, whether that was picked by a
+	// click, by Ctrl+Tab or by a reopen, and its first one before that.
+	// Test ID: dfxxw
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_parent_tab_opens_the_sub_tab_it_last_showed() {
+		let mut d = mk_dialog(2000.0);
+		let appearance = node_named("Appearance");
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Themes"), "the first time, its first");
+		tap(&mut d, node_named("Text"));
+		tap(&mut d, node_named("Silk"));
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Text"), "a click went there last");
+		// Ctrl+Tab from Cursor leaves Appearance for Movement
+		d.set_mods(false, false, true);
+		d.tab = tab_named("Cursor");
+		d.key_tab();
+		assert_eq!(d.tab, tab_named("Movement"));
+		d.set_mods(false, false, false);
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Cursor"), "Ctrl+Tab went from there last");
+		// a reopened dialog goes back to its tab, and that tab is the one its
+		// parent shows next
+		let view = super::View { tab: tab_named("Background"), scroll: 0.0 };
+		let mut d = mk_dialog(2000.0);
+		d.restore(view);
+		assert_eq!(d.tab, tab_named("Background"));
+		tap(&mut d, node_named("Window"));
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Background"));
+		// a new dialog starts over
+		let mut d = mk_dialog(2000.0);
+		tap(&mut d, appearance);
+		assert_eq!(d.tab, tab_named("Themes"));
 	}
 
 	// Ctrl+Tab and Ctrl+PgDn run through a tab's sub-tabs, then on to the next
