@@ -2005,7 +2005,7 @@ impl SettingsDialog {
 		}
 		match c.to_ascii_lowercase() {
 			'c' => Action::Cancel,
-			'a' => Action::Apply,
+			'a' if self.apply_on() => Action::Apply,
 			'o' => Action::Ok,
 			_ => Action::None,
 		}
@@ -2099,7 +2099,7 @@ impl SettingsDialog {
 				}
 			}
 		}
-		ring.extend((0..3).map(Focus::Button));
+		ring.extend((0..3).filter(|&b| self.button_on(b)).map(Focus::Button));
 		ring
 	}
 	// Sort key matching the ring above: the box, rows in spec order, footer
@@ -2471,7 +2471,7 @@ impl SettingsDialog {
 			return Action::None;
 		}
 		let (i, part) = match self.focus {
-			Some(Focus::Button(b)) => return self.buttons()[b].0,
+			Some(Focus::Button(b)) => return self.button_action(b),
 			Some(Focus::Row(i, part)) => (i, part),
 			Some(Focus::Search) => {
 				self.char_input(' ');
@@ -3212,6 +3212,19 @@ impl SettingsDialog {
 		let mk = |x| Rect { x, y, w: self.btn_w, h: self.btn_h() };
 		[(Action::Cancel, mk(x_cancel), "Cancel"), (Action::Apply, mk(x_apply), "Apply"), (Action::Ok, mk(x_ok), "OK")]
 	}
+	/// Whether Apply has anything to do: some value differs from what the file
+	/// has. A value applies as it is typed, so a field still open counts, and
+	/// after a write that didn't go through the file's own baseline is the one.
+	pub fn apply_on(&self) -> bool {
+		!same_to_save(&self.edited, self.unsaved.as_ref().unwrap_or(&self.orig))
+	}
+	// Cancel and OK always work; Apply only while there's something to apply.
+	fn button_on(&self, b: usize) -> bool {
+		b != 1 || self.apply_on()
+	}
+	fn button_action(&self, b: usize) -> Action {
+		if self.button_on(b) { self.buttons()[b].0 } else { Action::None }
+	}
 
 	// file types
 
@@ -3665,7 +3678,7 @@ impl SettingsDialog {
 		// press-drag-off cancels, and the press shows
 		for (btn_idx, (_, r, _)) in self.buttons().into_iter().enumerate() {
 			if r.contains(x, y) {
-				self.pressed = Some(btn_idx);
+				self.pressed = self.button_on(btn_idx).then_some(btn_idx);
 				return Action::None;
 			}
 		}
@@ -4253,9 +4266,9 @@ impl SettingsDialog {
 			edit.cur = edit.buf.len();
 		}
 		if let Some(btn_idx) = self.pressed.take() {
-			let (action, r, _) = self.buttons()[btn_idx];
+			let r = self.buttons()[btn_idx].1;
 			if r.contains(x, y) {
-				return action;
+				return self.button_action(btn_idx);
 			}
 		}
 		if let Some((i, part)) = self.pressed_row.take() {
@@ -4637,7 +4650,7 @@ impl SettingsDialog {
 			self.commit_edit();
 			Action::Ok
 		} else if let Some(Focus::Button(b)) = self.focus {
-			self.buttons()[b].0 // a focused footer button
+			self.button_action(b) // a focused footer button
 		} else if let Some(Focus::Row(i, part)) = self.focus {
 			// a focused push-button is what Enter presses, not the dialog's OK,
 			// and every stop in the shells grid is one of those or a field
@@ -4887,6 +4900,7 @@ impl SettingsDialog {
 			border(&mut out, ring, 1.0, colors.focus_out);
 		}
 		for (btn_idx, (_, r, label)) in self.buttons().into_iter().enumerate() {
+			let on = self.button_on(btn_idx);
 			// pressed button fills with the highlight for click feedback
 			let fill = if self.pressed == Some(btn_idx) { colors.btn_hl } else { colors.btn_bg };
 			fixed.push(quad(r.x, r.y, r.w, r.h, fill));
@@ -4908,7 +4922,7 @@ impl SettingsDialog {
 			if self.alt && !label.is_empty() {
 				let tx = r.x + (r.w - measure(label)).max(0.0) / 2.0;
 				let ty = r.y + (r.h - line_h) / 2.0 + line_h * 0.82;
-				fixed.push(quad(tx, ty, line_h * 0.5, 1.5, colors.text));
+				fixed.push(quad(tx, ty, line_h * 0.5, 1.5, if on { colors.text } else { colors.dim }));
 			}
 		}
 		(fixed, out)
@@ -5093,10 +5107,11 @@ impl SettingsDialog {
 				Kind::Toggle | Kind::Header(_) => {}
 			}
 		}
-		for (_, r, label) in self.buttons() {
-			// center the caption within the button
+		for (b, (_, r, label)) in self.buttons().into_iter().enumerate() {
+			// center the caption within the button; a grayed one dims like a row's button
 			let lx = r.x + (r.w - measure(label)).max(0.0) / 2.0;
-			out.push(TextItem { band: Some(r), ..mk(label.into(), lx, row_text_y(r.y, r.h)) });
+			let color = if self.button_on(b) { colors.text } else { colors.dim };
+			out.push(TextItem { color, band: Some(r), ..mk(label.into(), lx, row_text_y(r.y, r.h)) });
 		}
 		out
 	}
@@ -5298,6 +5313,24 @@ fn widest_char(text: &mut crate::text::TextCtx, attrs: &glyphon::Attrs, set: &st
 		}
 	}
 	best.0
+}
+
+// Whether 2 copies would apply and write the same. knobs keeps the preset a
+// group's changes were made on after the last of them is put back, and that
+// is never written, so it doesn't count. The clone is only for that case.
+fn same_to_save(a: &Settings, b: &Settings) -> bool {
+	if a == b {
+		return true;
+	}
+	let (x, y) = (&a.model.values, &b.model.values);
+	let spec = &a.model.spec;
+	let noted = |v: &knobs::Values| -> Vec<(String, String)> { v.changed_on.iter().filter(|(g, _)| spec.group(g).is_some_and(|g| g.members.iter().any(|m| v.changes.contains_key(m)))).map(|(g, on)| (g.clone(), on.clone())).collect() };
+	if x.own != y.own || x.changes != y.changes || x.state != y.state || x.session != y.session || x.held != y.held || x.changed_on == y.changed_on || noted(x) != noted(y) {
+		return false;
+	}
+	let mut b = b.clone();
+	b.model.values.changed_on.clone_from(&x.changed_on);
+	*a == b
 }
 
 /// Returns true if `old` and `new` differ in any field that needs a text-context
@@ -7818,11 +7851,16 @@ mod tests {
 		assert_eq!(d.focus, Some(Focus::Row(f[at + 1], 1)));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Row(f[at + 2], 0)));
-		// after the last control the ring visits the 3 footer buttons
+		// after the last control the ring visits the footer buttons, Apply
+		// only once something changed
 		let last = *f.last().unwrap();
 		d.focus = Some(super::Focus::Row(last, d.parts_of(last) - 1));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Button(0)));
+		d.key_tab();
+		assert_eq!(d.focus, Some(Focus::Button(2)), "Apply has nothing to do");
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
+		d.focus = Some(Focus::Button(0));
 		d.key_tab();
 		assert_eq!(d.focus, Some(Focus::Button(1)));
 		d.key_tab();
@@ -8181,12 +8219,104 @@ mod tests {
 		assert!(hard_down < d.edited.scroll_ramp_down_ms);
 	}
 
+	// Apply is on only while something differs from what the file has, a value
+	// still being typed included, and goes off again once every change is put
+	// back. Off, it's dim, takes no click, no Alt+A and no Tab stop. After a
+	// write that didn't go through it stays on, since the file still lacks it.
+	// Test ID: dfxxx
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn apply_is_on_only_while_something_differs_from_the_file() {
+		use super::{Action, Focus};
+		let mut d = mk_dialog(2000.0);
+		// the test profile is set on both copies by hand, and a change refills it
+		d.start_from(d.defaults.clone());
+		let mut m = chars7;
+		let apply_color = |d: &SettingsDialog| d.texts_dip(d.line_h, chars7).into_iter().find(|t| t.text == "Apply").map(|t| t.color);
+		assert!(!d.apply_on(), "nothing changed yet");
+		assert_eq!(apply_color(&d), Some(super::dlg().dim));
+		assert_eq!(d.alt_key('a'), Action::None);
+		assert!(!d.focus_ring().contains(&Focus::Button(1)));
+		let r = d.buttons()[1].1;
+		let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		d.mouse_down(cx, cy, &mut m);
+		assert_eq!(d.mouse_up(cx, cy), Action::None, "a click on it does nothing");
+		d.focus = Some(Focus::Button(1));
+		assert_eq!(d.key_space(), Action::None);
+		assert_eq!(d.key_enter(), Action::None);
+		d.focus = None;
+		// a change turns it on, and putting it back turns it off
+		let was = d.get_toggle(Key::CopyOnSelect);
+		d.set_toggle(Key::CopyOnSelect, !was);
+		assert!(d.apply_on());
+		assert_eq!(apply_color(&d), Some(super::dlg().text));
+		assert_eq!(d.alt_key('a'), Action::Apply);
+		assert!(d.focus_ring().contains(&Focus::Button(1)));
+		d.set_toggle(Key::CopyOnSelect, was);
+		assert!(!d.apply_on(), "every change put back");
+		// the same under a profile, where a change is kept apart as a "*" one,
+		// and putting it back leaves a note of the preset it was made on
+		own(&mut d, &[(Key::PerfAuto, knobs::Value::Bool(false)), (Key::PerfProfile, knobs::Value::Text("max".into()))]);
+		d.commit_baseline(None);
+		let scrim = d.get_toggle(Key::TextScrim);
+		d.set_toggle(Key::TextScrim, !scrim);
+		assert!(d.apply_on());
+		d.set_toggle(Key::TextScrim, scrim);
+		{
+			let a = format!("{:#?}", d.orig);
+			let b = format!("{:#?}", d.edited);
+			for (x, y) in a.lines().zip(b.lines()) {
+				if x != y {
+					eprintln!("DIFF {x} | {y}");
+				}
+			}
+		}
+		assert!(!d.apply_on(), "the profile's own value back");
+		// a number still in its box counts, and typing the old one back undoes it
+		let margin = d.specs.iter().position(|s| s.key == Key::Margin).unwrap();
+		d.tab = d.specs[margin].tab;
+		d.open_edit(margin, true);
+		let old = d.edit.as_ref().unwrap().buf.clone();
+		for c in "37".chars() {
+			d.char_input(c);
+		}
+		assert!(d.edit.is_some() && d.apply_on(), "37 typed, not committed");
+		d.select_all();
+		for c in old.chars() {
+			d.char_input(c);
+		}
+		assert!(!d.apply_on(), "{old} typed back");
+		// so does text
+		let template = d.specs.iter().position(|s| s.key == Key::TabTemplate).unwrap();
+		d.commit_edit();
+		d.tab = d.specs[template].tab;
+		d.open_edit(template, false);
+		d.char_input('x');
+		assert!(d.apply_on());
+		d.backspace();
+		assert!(!d.apply_on());
+		d.commit_edit();
+		// OK found the file open in another program: the change is live but
+		// unsaved, so Apply stays on, until it's put back to what the file has
+		let file = d.edited.clone();
+		d.set_toggle(Key::CopyOnSelect, !was);
+		d.commit_baseline(Some(file));
+		assert!(d.apply_on(), "the file still lacks the change");
+		assert_eq!(d.alt_key('a'), Action::Apply);
+		d.set_toggle(Key::CopyOnSelect, was);
+		assert!(!d.apply_on());
+		d.set_toggle(Key::CopyOnSelect, !was);
+		d.commit_baseline(None);
+		assert!(!d.apply_on(), "written");
+	}
+
 	// Test ID: d9chh
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
 	fn buttons_fire_on_release_over_button() {
 		use super::Action;
 		let mut d = mk_dialog(2000.0);
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
 		let (action, r, _) = d.buttons()[1]; // Apply
 		assert_eq!(action, Action::Apply);
 		let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -10224,6 +10354,7 @@ mod tests {
 	fn alt_fires_the_footer_buttons_and_underlines_them() {
 		use super::Action;
 		let mut d = mk_dialog(4000.0);
+		d.set_toggle(super::Key::CopyOnSelect, !d.get_toggle(super::Key::CopyOnSelect));
 		assert_eq!(d.alt_key('c'), Action::Cancel);
 		assert_eq!(d.alt_key('A'), Action::Apply);
 		assert_eq!(d.alt_key('o'), Action::Ok);
