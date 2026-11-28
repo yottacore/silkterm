@@ -7426,6 +7426,13 @@ mod tests {
 		crate::fields::set(s, key, &v.into(), None);
 	}
 
+	// A size 1 past what `s` shows, skipping the default, since that saves as no line. Where the desktop's size is 16 the plain +1 hit it.
+	fn other_font_size(s: &Settings) -> f64 {
+		let size = f64::from(s.font_size.round() + 1.0);
+		let default = crate::fields::spec().get(Key::FontSize.name()).map(|f| f.default.as_f64());
+		if default == Some(size) { size + 1.0 } else { size }
+	}
+
 	// A config text read the way a launch reads it, the model and all.
 	fn read_text(text: &str) -> Settings {
 		let p = std::path::Path::new("test.shcl");
@@ -11098,7 +11105,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		let text = "font:\n\tfamily:[One, Two]\n";
@@ -11389,7 +11396,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		let body: &[u8] = b"window:\n\tcolumns: 103\n\tti\xe9tle: x\n";
@@ -11649,7 +11656,7 @@ mod tests {
 		set_config_override(path.clone());
 		let orig = Settings::default();
 		let mut edited = orig.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 
 		assert!(persist(&orig, &edited));
@@ -11793,7 +11800,7 @@ mod tests {
 		let unseen = dir.join("unseen.shcl");
 		set_config_override(unseen.clone());
 		let mut edited = moved.clone();
-		let size = f64::from(edited.font_size.round() + 1.0);
+		let size = other_font_size(&edited);
 		change(&mut edited, Key::FontSize, Value::Float(size));
 		assert!(persist(&moved, &edited));
 		let doc = shcl::Document::parse(&std::fs::read_to_string(&unseen).unwrap());
@@ -13139,7 +13146,7 @@ mod tests {
 			let launched = load();
 			check(&launched, "first launch");
 			let mut edited = launched.clone();
-			let size = f64::from(edited.font_size.round() + 1.0);
+			let size = other_font_size(&edited);
 			change(&mut edited, Key::FontSize, Value::Float(size));
 			assert!(persist(&launched, &edited));
 			check(&load(), "after a save");
@@ -13879,7 +13886,7 @@ mod tests {
 			let before = reader(&launched);
 
 			let mut edited = launched.clone();
-			let size = f64::from(edited.font_size.round() + 1.0);
+			let size = other_font_size(&edited);
 			change(&mut edited, Key::FontSize, Value::Float(size));
 			assert!(persist(&launched, &edited), "{what}: the save was refused");
 			let after = reader(&reload_from_disk());
