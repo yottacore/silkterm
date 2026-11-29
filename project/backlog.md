@@ -1038,6 +1038,23 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261129-014500
 	- Closed reason: Done
 
+- CodeQL takes 3 to 4 hours of a long run
+	- ID: 2026112911200000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261129-112000
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: CodeQL took 11984 to 14620 s in the 11-27 to 11-29 long runs, where it took 65 minutes on 11-03.
+	- Actual cause: With no `--ram`, the evaluator took a 4.8 GB heap and about 10 GB in all, though its step may use 48 GB. Its last queries spent hours clearing their cache.
+	- Actual fix: `codeql.bash` gives the evaluator 3/4 of the step's memory cap, or half of the free memory with no cap. `CODEQL_RAM_MB` overrides it.
+	- Verified: 20261129. CodeQL took 4503 s with 36864 MB, with no new results.
+	- Branch: codeqlram
+	- Acceptance signoff: Self-closed: the same scan in a third of the time.
+	- Closed: 20261129-124500
+	- Closed reason: Done
+
 - Dragging the scrollbar thumb while output arrives can make the text jump
 	- ID: 2026112017124593
 	- Type: Bug
