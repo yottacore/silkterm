@@ -1020,6 +1020,24 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261128-185000
 	- Closed reason: Done
 
+- The full run fails ddwnj because a save back to the default writes no line
+	- ID: 2026112901450000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261129-011600
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: The 11-28 evening full run failed Regression tests on ddwnj, "the file has the minimap on", twice. Window a showed the minimap, and window d opened with it.
+	- Actual cause: Since the knobs sync, a value put back to its default stores nothing, so the minimap turned on leaves the template's `# enabled: true  ## Default` line. The test read only an uncommented line.
+	- Actual fix: ddwnj reads the minimap's own line, or the template's default line when there is none. A later section's `enabled` line no longer counts.
+	- Verified: 20261129. ddwnj passes twice on b23, and every script test passes in the cicd container.
+	- Test case: ddwnj
+	- Branch: livecfgfix
+	- Acceptance signoff: Self-closed: ddwnj passes, and its check still fails on a file with the minimap off.
+	- Closed: 20261129-014500
+	- Closed reason: Done
+
 - Dragging the scrollbar thumb while output arrives can make the text jump
 	- ID: 2026112017124593
 	- Type: Bug
