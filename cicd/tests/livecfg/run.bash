@@ -157,9 +157,9 @@ fSettled(){  ## fSettled <name> <out> [West]
 	done
 	return 1
 }
-## The minimap's own line, under its heading in the scroll section.
+## The minimap's value under its heading in the scroll section: its own line, or the template's default line, since a save back to the default writes no line of its own.
 fMinimap(){  ## fMinimap <file> <true|false>
-	awk -v want="${2}" '/^\tminimap:/ {p=1; next} p && /^\t\tenabled:/ {found = ($2 == want)} p && /^\t[^\t]/ {p=0} END {exit !found}' "${1}"
+	awk -v want="${2}" '/^\tminimap:/ {p=1; next} p && (/^[^\t]/ || /^\t[^\t]/) {p=0} p && /^\t\tenabled:/ {own=$2; set=1} p && /^\t\t# enabled: .*## Default/ {def=$3} END {exit !((set ? own : def) == want)}' "${1}"
 }
 fNoMinimap(){ ! fMinimap "${1}" true; }
 fWaitMinimap(){  ## fWaitMinimap <file> <true|false>
