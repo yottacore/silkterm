@@ -73,6 +73,20 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
+- Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
+	- ID: 2026112819424434
+	- Type: Feature
+	- Status: Queued
+	- Priority|Severity [Feature]: Avg
+	- Target version: rc.2
+	- Opened: 20261128-194244
+	- Opened by: CC
+	- Requirements [Feature]:
+		- Each control is named by its label, each revert arrow as "Revert" and its label, and the tab list and search box by what they are.
+		- Focus moves and value changes are announced.
+		- The terminal itself is left for later.
+	- Note: 20261128, the settings parity work with tukzmon, SlodWorld II, and nemo-anywhere left this out. Those 3 get names from their toolkits, but SilkTerm draws its own controls, so the names have to come from an accessibility layer such as AccessKit.
+
 - Windows: a window with Transparency on that is partly behind other windows never frees resources
 	- ID: 2026112512414281
 	- Type: Bug
