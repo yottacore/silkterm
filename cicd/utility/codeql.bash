@@ -83,9 +83,18 @@ CARGO_NET_OFFLINE=true codeql database create "${db}" --language=rust --build-mo
 if grep -F "failed to load workspace for ${src}/Cargo.toml" "${work}/create.log" >&2; then
 	fDie "CodeQL couldn't load the workspace (log in ${work}/create.log)"
 fi
-fEcho_Clean "CodeQL ${CODEQL_SUITE} ..."
+## Left to itself the evaluator takes about 10 GB whatever the cap, and its last queries spend hours clearing their cache, so it gets 3/4 of the step's memory cap, or half of what the box has free with no cap.
+fRamMb(){
+	local cap=""
+	cap="$(cat /sys/fs/cgroup/memory.max 2>/dev/null || true)"
+	if [[ "${cap}" =~ ^[0-9]+$ ]]; then echo $((cap * 3 / 4 / 1048576)); return 0; fi
+	awk '/^MemAvailable:/ { print int($2 / 1024 / 2) }' /proc/meminfo
+}
+ram="${CODEQL_RAM_MB:-$(fRamMb)}"
+[[ "${ram}" =~ ^[0-9]+$ ]] || fDie "CODEQL_RAM_MB isn't a number of MB: ${ram}"
+fEcho_Clean "CodeQL ${CODEQL_SUITE} (${ram} MB) ..."
 codeql database analyze "${db}" "${CODEQL_SUITE}" --format=sarif-latest --output="${raw}" \
-	--threads="${CICD_MAX_JOBS}" --quiet || fDie "CodeQL analyze failed"
+	--threads="${CICD_MAX_JOBS}" --ram="${ram}" --quiet || fDie "CodeQL analyze failed"
 
 ## Results in our crates and the release crates are kept, the rest dropped, and
 ## the kept ones not suppressed are what fails the run.
@@ -143,3 +152,4 @@ fEcho "OK: no new CodeQL results ($((SECONDS - start))s)"
 ##		- 20261026 JC: Jobs and priority from include/jobs.bash.
 ##		- 20261103 JC: Proc macros' own deps left out; a suppression can name a flow's sources.
 ##		- 20261103 JC: A suppression's sources can name where they start.
+##		- 20261129 JC: The evaluator's memory from the step's cap, or CODEQL_RAM_MB.
