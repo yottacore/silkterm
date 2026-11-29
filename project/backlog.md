@@ -988,6 +988,24 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261128-082500
 	- Closed reason: Done
 
+- The full run fails config conversion because beta4 has no config files to convert
+	- ID: 2026112818500000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261128-184000
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: The 11-28 full run failed Regression tests on ddf6j: "v1.0.0-beta4 has no row in releases.tsv". Every other check passed, Miri and CodeQL included.
+	- Actual cause: beta4 was tagged on 11-26 without its config files in `testdata`.
+	- Actual fix: The beta4 Linux release build wrote them: its template on a first launch, and both beta3 files converted in place, with the state file it moved the remembered size to. Each launch had no shells to find, as the older files have none. dfhf5 has beta4 on the first launch and beta3 save routes, and reads a state file beside its config.
+	- Verified: 20261128. dfhf5 and the 269 config tests pass, and ddf6j passes. dfhf5 fails with the state file left out.
+	- Test case: dfhf5 `every_route_from_a_release_ends_the_same`, ddf6j
+	- Branch: beta4fix
+	- Acceptance signoff: Self-closed: ddf6j passes and dfhf5 runs every beta4 file.
+	- Closed: 20261128-185000
+	- Closed reason: Done
+
 - Dragging the scrollbar thumb while output arrives can make the text jump
 	- ID: 2026112017124593
 	- Type: Bug
