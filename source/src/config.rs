@@ -15374,6 +15374,11 @@ mod tests {
 	// list, so the save names the default shell in `shell.default`.
 	const BETA2_FIRST_LAUNCH: &str = include_str!("testdata/beta2_first_launch.shcl");
 	const BETA2_SAVED: &str = include_str!("testdata/beta2_saved.shcl");
+	// v1.0.0-beta4's template on a first launch, and the beta3 files after a beta4 launch converted them in place, with the state file it moved the remembered size to. Each launch had no shells to find, as the older files had none.
+	const BETA4_FIRST_LAUNCH: &str = include_str!("testdata/beta4_first_launch.shcl");
+	const BETA3_FIRST_LAUNCH_VIA_BETA4: &str = include_str!("testdata/beta3_first_launch_via_beta4.shcl");
+	const BETA3_SAVED_VIA_BETA4: &str = include_str!("testdata/beta3_saved_via_beta4.shcl");
+	const BETA3_SAVED_VIA_BETA4_STATE: &str = include_str!("testdata/beta3_saved_via_beta4_state.shcl");
 
 	// Each row the beta3 save set, as it reads now. `blink_rate_ms: 400` was half
 	// a cycle, so 0.8 s.
@@ -15559,14 +15564,15 @@ mod tests {
 		an_old_template_stays_automatic(BETA2_FIRST_LAUNCH_VIA_BETA3, "beta2_first_b3");
 	}
 
-	// The settings a launch reads from `old` and how many it said it lost. The
-	// folder is the same on every call, so paths read from it compare equal. A
-	// second launch must leave the file and the settings as they are.
-	fn upgraded(old: &[u8], what: &str) -> (Settings, Option<usize>) {
+	// The settings a launch reads from `old`, with the state file a release left beside it if any, and how many it said it lost. The folder is the same on every call, so paths read from it compare equal. A second launch must leave the file and the settings as they are.
+	fn upgraded(old: &[u8], state: Option<&str>, what: &str) -> (Settings, Option<usize>) {
 		let _ = take_conversion_loss();
 		let dir = format_test_dir("upgpath");
 		let path = dir.join("config.shcl");
 		std::fs::write(&path, old).unwrap();
+		if let Some(state) = state {
+			std::fs::write(dir.join("state.shcl"), state).unwrap();
+		}
 		set_config_override(path.clone());
 		let s = load();
 		let lost = take_conversion_loss().map(|loss| loss.lost);
@@ -15599,34 +15605,31 @@ mod tests {
 		out
 	}
 
-	// Every config file a release wrote, by its name in testdata.
-	const RELEASE_FILES: [(&str, &str); 6] = [("beta2_first_launch.shcl", BETA2_FIRST_LAUNCH), ("beta2_saved.shcl", BETA2_SAVED), ("beta2_first_launch_via_beta3.shcl", BETA2_FIRST_LAUNCH_VIA_BETA3), ("beta2_saved_via_beta3.shcl", BETA2_SAVED_VIA_BETA3), ("beta3_first_launch.shcl", BETA3_FIRST_LAUNCH), ("beta3_saved.shcl", BETA3_SAVED)];
+	// Every config file a release wrote, by its name in testdata. A `_state` file is the state file the same launch wrote beside the config of that name.
+	const RELEASE_FILES: [(&str, &str); 10] = [("beta2_first_launch.shcl", BETA2_FIRST_LAUNCH), ("beta2_saved.shcl", BETA2_SAVED), ("beta2_first_launch_via_beta3.shcl", BETA2_FIRST_LAUNCH_VIA_BETA3), ("beta2_saved_via_beta3.shcl", BETA2_SAVED_VIA_BETA3), ("beta3_first_launch.shcl", BETA3_FIRST_LAUNCH), ("beta3_saved.shcl", BETA3_SAVED), ("beta4_first_launch.shcl", BETA4_FIRST_LAUNCH), ("beta3_first_launch_via_beta4.shcl", BETA3_FIRST_LAUNCH_VIA_BETA4), ("beta3_saved_via_beta4.shcl", BETA3_SAVED_VIA_BETA4), ("beta3_saved_via_beta4_state.shcl", BETA3_SAVED_VIA_BETA4_STATE)];
 
-	// Every route a released file can take to the current format ends on the
-	// same settings. A first launch's template from beta2, from beta3, or from
-	// beta2 and then beta3 reads the same, and so does a beta2 save converted
-	// directly or after a beta3 launch. Each settles and loses nothing, and so
-	// does a beta3 save, which has only the one route. `releases.tsv` lists the
-	// same files, and cicd checks that every release tag has a row there, so a
-	// new release's files have to join a route here.
+	// Every route a released file can take to the current format ends on the same settings, settles, and loses nothing: a first launch's template from any release or through a later one, a beta2 save directly or after beta3, and a beta3 save directly or after beta4. `releases.tsv` lists the same files, and cicd checks that every release tag has a row there, so a new release's files have to join a route here.
 	// Test ID: dfhf5
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
 	fn every_route_from_a_release_ends_the_same() {
 		let _guard = test_config_lock();
 		let _store = test_store_lock();
-		let groups: [(&str, &[(&str, &str)]); 3] = [("a first launch", &[("beta2", "beta2_first_launch.shcl"), ("beta3", "beta3_first_launch.shcl"), ("beta2 then beta3", "beta2_first_launch_via_beta3.shcl")]), ("a beta2 save", &[("beta2", "beta2_saved.shcl"), ("beta2 then beta3", "beta2_saved_via_beta3.shcl")]), ("a beta3 save", &[("beta3", "beta3_saved.shcl")])];
+		let groups: [(&str, &[(&str, &str)]); 3] = [("a first launch", &[("beta2", "beta2_first_launch.shcl"), ("beta3", "beta3_first_launch.shcl"), ("beta2 then beta3", "beta2_first_launch_via_beta3.shcl"), ("beta4", "beta4_first_launch.shcl"), ("beta3 then beta4", "beta3_first_launch_via_beta4.shcl")]), ("a beta2 save", &[("beta2", "beta2_saved.shcl"), ("beta2 then beta3", "beta2_saved_via_beta3.shcl")]), ("a beta3 save", &[("beta3", "beta3_saved.shcl"), ("beta3 then beta4", "beta3_saved_via_beta4.shcl")])];
 		let listed: std::collections::BTreeSet<&str> = include_str!("testdata/releases.tsv").lines().filter_map(|line| line.split_once('\t')).flat_map(|(_, files)| files.split_whitespace()).collect();
 		let here: std::collections::BTreeSet<&str> = RELEASE_FILES.iter().map(|(name, _)| *name).collect();
 		assert_eq!(listed, here, "releases.tsv and RELEASE_FILES");
-		let routed: std::collections::BTreeSet<&str> = groups.iter().flat_map(|(_, routes)| routes.iter().map(|(_, name)| *name)).collect();
+		let beside = |name: &str| RELEASE_FILES.iter().find(|(file, _)| *file == name.replace(".shcl", "_state.shcl")).map(|(file, text)| (*file, *text));
+		let routed: std::collections::BTreeSet<&str> = groups.iter().flat_map(|(_, routes)| routes.iter().flat_map(|(_, name)| std::iter::once(*name).chain(beside(name).map(|(file, _)| file)))).collect();
 		assert_eq!(routed, here, "every release file is on a route");
 		for (what, routes) in groups {
 			let mut first: Option<(&str, Settings)> = None;
 			for (route, name) in routes {
 				let label = format!("{what} from {route}");
 				let old = RELEASE_FILES.iter().find(|(file, _)| file == name).map(|(_, text)| *text).unwrap();
-				let (s, lost) = upgraded(old.replace("\r\n", "\n").as_bytes(), &label);
+				let (mut s, lost) = upgraded(old.replace("\r\n", "\n").as_bytes(), beside(name).map(|(_, text)| text), &label);
+				// A launch dates each shell it finds, so a route through a later release reads a later day.
+				s.shells.iter_mut().for_each(|shell| shell.last_seen.clear());
 				assert_eq!(lost, None, "{label}");
 				if let Some((was, before)) = &first {
 					let diff = settings_diff(before, &s);
@@ -15901,8 +15904,8 @@ mod tests {
 				} else {
 					now
 				};
-				let (want, want_lost) = upgraded(with_footer(&now, SHCL_BANNER).as_bytes(), &format!("{label}, today"));
-				let (got, lost) = upgraded(&(era.old)(&file.body), &label);
+				let (want, want_lost) = upgraded(with_footer(&now, SHCL_BANNER).as_bytes(), None, &format!("{label}, today"));
+				let (got, lost) = upgraded(&(era.old)(&file.body), None, &label);
 				let mut here = settings_diff(&want, &got);
 				let want_lost = want_lost.unwrap_or(0) + era.lost;
 				if lost.unwrap_or(0) != want_lost {

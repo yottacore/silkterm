@@ -1,0 +1,400 @@
+# SilkTerm configuration file.
+#
+## Delete this file to reset everything. A line starting with '# ' is a
+## default, remove the '# ' to change it. Paths can use ~, $NAME, and %NAME%.
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Performance
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+performance:
+
+	# automatic: true  ## Default
+
+	## Effects level when automatic is off. One of "max", "high", "low",
+	## "standard", or "custom". Standard is no effects at all, and custom uses
+	## what's in this file. Tweaks to the other profiles end up at the bottom.
+	# profile: "max"  ## Default
+
+	# check_hardware: true  ## Default
+	# check_next_run: false  ## Default
+
+	## Go easy on the effects over Remote Desktop, VNC, X forwarding and such.
+	# detect_remote: true  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Theme and colors
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+## A built-in theme, one saved in Settings, or "custom" for the colors below.
+theme: SilkTerm
+theme_mode: dark
+
+## Only the custom theme uses these. Tweaks to other themes end up at the
+## bottom of this file.
+colors:
+	## Pick the text and cursor colors from the wallpaper. Changing either one
+	## in Settings turns this off.
+	# from_wallpaper: true  ## Default
+	# background: "#000000"
+	# foreground: "#88eecc"  ## Default
+	# cursor: "#8a3fa4"  ## Default
+	# highlight: "#c8a05a"
+	# focus: "#4086ff"
+	# menu_background: "#36363b"
+	# menu_foreground: "#f0f0f2"
+	# dialog_background: "#20202a"
+	# dialog_foreground: "#e2e2ea"
+	# gutter: "#16161e"
+	# scrollbar_thumb: "#8a8a92"
+	# scrollbar_trough: "#2e2e36"
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Background and transparency
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+transparency:
+
+	# enabled: false  ## Default
+	opacity: 0.95
+
+	# blur_behind: false  ## Default
+
+wallpaper:
+
+	# enabled: true  ## Default
+	## One image instead of the folder below. Empty means use the folder.
+	# image: ""  ## Default
+	# fallback_builtin: true  ## Default
+
+	## A folder of images. With interval_s at 0 you get a new one each launch.
+	rotate:
+		# enabled: true  ## Default
+		## The wallpaper folder in SilkTerm's config folder. A wallpapers or
+		## backgrounds folder there works too.
+		# folder: "$XDG_CONFIG_HOME/silkterm/wallpaper"  ## Default
+		# interval_s: 0.0  ## Default
+		# random: true  ## Default
+
+	## How much picture shows through. Light mode is adjusted so the same
+	## number looks about the same.
+	# opacity: 0.10  ## Default
+
+	## Tone down bright photos and boost dark ones, so they all look about as
+	## visible as opacity says. 0 turns it off.
+	# even_visibility: 1.0  ## Default
+
+	## "stretch" fills the window, squished if need be. "zoom" keeps the
+	## proportions and crops.
+	# default_fit: "stretch"  ## Default
+
+	## Let an image's own tags set its fit, opacity, or blur.
+	# honor_xmp: true  ## Default
+	# blur: 10.0  ## Default
+	# honor_xmp_look: true  ## Default
+
+	contrast_mask:
+		# enabled: true  ## Default
+		# size: 0.5  ## Default
+		# strength: 0.5  ## Default
+		# auto: 0.5  ## Default
+
+	## "bc1" uses less graphics memory but gradients can band a bit. "bc7" is
+	## twice the size, no banding. "auto" picks by profile.
+	# compression: "auto"  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Font
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+font:
+
+	## Follow the desktop's monospace face and size. Turn one off to use the
+	## family or size below.
+	# use_system_family: true  ## Default
+	# use_system_size: true  ## Default
+	# family: "Monaspace Argon, Fira Code, JetBrains Mono, Cascadia Mono, Consolas, Ubuntu Mono, SF Mono, Menlo, Courier New"
+	# size: 17.0
+
+	line_height_scale: 1.22
+
+	## Themes saved in Settings remember a font too. While this is on, picking
+	## one leaves the font alone.
+	# ignore_themes: true  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Text
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+text:
+
+	## The scrim. A soft, blurred patch of background color hugs every letter,
+	## so text stays readable over even the busiest wallpaper, without a dim
+	## box over the whole picture. We're kinda proud of this one.
+	scrim:
+		# enabled: true  ## Default
+		## Light mode goes a bit easier, since pale patches show more.
+		# strength: 20  ## Default
+		# radius: 8.0  ## Default
+		# softness: 0.5  ## Default
+		## Patch shape. "sdf" is round and soft, "dt" is round with hard edges,
+		## "dilate" is square, and "gaussian" is the old way and looks worse.
+		# function: "sdf"  ## Default
+		## How the patch fades out. "exp" stays strong then drops fast, "log"
+		## drops fast then trails off, "sigmoid" is smooth at both ends,
+		## "half_normal" is a bell curve, and "linear" is, well, linear.
+		# ramp: "exp"  ## Default
+		# regular_weight: true  ## Default
+
+	# outline: 1.0  ## Default
+
+	## Beef up dark text on light themes, which otherwise looks thin and
+	## washed out. 1.0 matches dark theme weight and 0 is off. Go up to 2 if
+	## it still looks skinny, but small letters start to fill in.
+	# dark_on_light: 1.0  ## Default
+
+	## Nudge text that's nearly the same color as its background until it's
+	## readable. 0 turns it off.
+	# min_contrast: 0.45  ## Default
+
+	# color_emoji: true  ## Default
+	# embolden_inverse: true  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Cursor
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+cursor:
+
+	## Percent of a cell. 100 and 100 is a block, 100 and 25 a bar, and 15 and
+	## 100 an underline.
+	size:
+		# height: 100  ## Default
+		# width: 100  ## Default
+
+	# blink: true  ## Default
+
+	## Seconds per blink.
+	# blink_rate_s: 1.0  ## Default
+
+	## "phase" fades. Or "pulse_vertical", "pulse_horizontal", "pulse_both".
+	## They all take a nap once you stop typing for a while.
+	# animation: "pulse_vertical"  ## Default
+
+	# animation_resume_s: 1  ## Default
+	# animation_idle_stop_s: 60  ## Default
+	# scrim: false  ## Default
+	# outline: true  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Selection
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+selection:
+
+	# word_separators: ",│`|\"' ()[]{}<>\t"  ## Default
+	# pairs: "`` \"\" '' {} () [] <>"  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Scrolling
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+scroll:
+
+	scrollback: 10000
+	# smooth: true  ## Default
+
+	## How new output glides in, in milliseconds. Way easier to tune with the
+	## sliders in Settings.
+	ease_in_ms: 82.0
+	ramp_up_ms: 96.0
+	single_screen_tau_ms: 32.0
+	ramp_down_ms: 144.0
+	ease_out_ms: 212.0
+
+	wheel_lines: 3.0
+	alt_scroll_lines: 3.0
+	output_ease_lines: 1.0
+
+	## Smooth scrolling in less, vim and friends too.
+	# smooth_apps: true  ## Default
+
+	scrollbar:
+		# enabled: true  ## Default
+		# thickness: 16.0  ## Default
+		# auto_hide: true  ## Default
+
+	## The minimap eats some text width. The scrollbar doesn't.
+	minimap:
+		# enabled: true  ## Default
+		# width: 100.0  ## Default
+		# tui_process_whitelist: ""  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Window
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+window:
+
+	margin: 8.0
+
+	## Reopen at the last size and zoom. Off uses columns and rows below.
+	# remember_size: true  ## Default
+	# columns: 160
+	# rows: 48
+
+	## Remember a size for each monitor too. Those are saved elsewhere, not in
+	## this file.
+	# remember_per_monitor: true  ## Default
+
+	# remember_maximized: false  ## Default
+
+	## Zooming the font resizes the window to keep the same columns and rows.
+	## Off keeps the window size and changes the grid instead.
+	# resize_on_zoom: false  ## Default
+
+	# hide_single_tab: false  ## Default
+
+	## Menu bar in new windows. The View menu toggles it per window. macOS has
+	## its own, so it ignores this.
+	# menu_bar: true  ## Default
+
+	## New tabs open next to the current one instead of at the end.
+	# new_tab_next_to_current: true  ## Default
+
+	## What each tab says. Macros between percent signs get swapped out.
+	## USER_DEFINED is a name typed on the tab, PROGRAM_DEFINED is the title
+	## the program sets, then SHELL, PROGRAM, LAST_PROGRAM, and
+	## CURRENT_DIRECTORY. "a || b" shows b when a is empty. { } groups stuff
+	## quietly and [ ] groups it with brackets. A group whose macros are all
+	## empty vanishes. title_shows_tab copies it to the title bar when the
+	## program doesn't set one.
+	# tab_text: "%USER_DEFINED% || %PROGRAM_DEFINED% || { %SHELL% {[{ %PROGRAM% || last: %LAST_PROGRAM% }] || -} %CURRENT_DIRECTORY% }"  ## Default
+	# title_shows_tab: true  ## Default
+
+	## Let go of graphics memory while the window sits idle, and grab it back
+	## when it's used. Waits are in minutes, first for a hidden window, second
+	## for an unfocused quiet one.
+	# idle_release: true  ## Default
+	# idle_release_hidden_min: 1  ## Default
+	# idle_release_min: 240  ## Default
+
+	## Draw on the CPU instead of the graphics card. Slower but uses no
+	## graphics memory, and kicks in by itself if the card can't cope. Not on
+	## macOS.
+	# software_rendering: false  ## Default
+
+	## Tab widths, in percent of the window.
+	# tab_regular_width_pct: 10.0  ## Default
+	# tab_max_width_pct: 100.0  ## Default
+
+	## Seconds a tab's flyover stays up. 0 leaves it up.
+	# tab_tip_max_s: 30  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Hyperlinks
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+hyperlinks:
+
+	## Clickable http, https, ftp, ftps, sftp, ssh, file, and mailto links.
+	# enabled: true  ## Default
+
+	## Empty uses the desktop's default opener. Example: "firefox --new-tab"
+	# open_command: ""  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Keys
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+keys:
+
+	## Each hotkey is one or more combos separated by spaces, like
+	## "Ctrl+Shift+T". Modifiers are Ctrl, Alt, Shift, and Command. Alt is
+	## Option on a Mac, and Command is the Windows or Super key everywhere
+	## else. Spelled-out keys are Plus, Minus, Space, Tab, Enter, Escape,
+	## Backspace, Insert, Delete, Home, End, PageUp, PageDown, Left, Right, Up,
+	## Down, Menu, and F1 to F12. "none" turns a hotkey off. A combo set here
+	## gets taken away from any other hotkey that had it.
+	# copy: "Ctrl+Shift+C"  ## Default
+	# paste: "Ctrl+Shift+V"  ## Default
+
+	# new_tab: "Ctrl+Shift+T"  ## Default
+	# close_tab: "Ctrl+Shift+W Ctrl+F4"  ## Default
+	# previous_tab: "Ctrl+PageUp"  ## Default
+	# next_tab: "Ctrl+PageDown"  ## Default
+	# move_tab_back: "Ctrl+Shift+PageUp"  ## Default
+	# move_tab_forward: "Ctrl+Shift+PageDown"  ## Default
+
+	# split_right: "Alt+Shift+Plus"  ## Default
+	# split_down: "Alt+Shift+Minus"  ## Default
+	# close_pane: "Alt+Shift+W"  ## Default
+	# focus_left: "Alt+Left"  ## Default
+	# focus_right: "Alt+Right"  ## Default
+	# focus_up: "Alt+Up"  ## Default
+	# focus_down: "Alt+Down"  ## Default
+
+	# font_bigger: "Ctrl+Plus"  ## Default
+	# font_smaller: "Ctrl+Minus"  ## Default
+	# font_reset: "Ctrl+0"  ## Default
+	# fullscreen: "F11"  ## Default
+	# context_menu: "Menu"  ## Default
+
+	# new_window: "Ctrl+Shift+N"  ## Default
+	# settings: "Ctrl+,"  ## Default
+	# quit: "none"  ## Default
+
+	## Mac only. Which Option key acts as Alt, for shell and editor shortcuts
+	## like Option+B: off, left, right, or both. Off types the character Option
+	## makes, like { on a German layout.
+	# option_as_alt: off  ## Default
+
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+## Shell
+## ••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
+
+## Installed shells get listed here after the first launch. The first
+## enabled one is the default.
+
+shell:
+
+	## Options for every launch, same as on the command line. The real command
+	## line wins. Example: "--new-pane --right --size 35%"
+	# command_line: ""  ## Default
+
+	## Where SilkTerm starts from a menu or shortcut. New tabs and splits
+	## start wherever their pane is.
+	# startup_directory: "$HOME"  ## Default
+
+	## Add a few lines to PowerShell profiles, so new tabs and splits can open
+	## in the current directory.
+	# integration: true  ## Default
+
+	## Use the x9ps1-git prompt in bash, with git branch and status. It
+	## replaces the prompt from .bashrc.
+	# bash_prompt: false  ## Default
+
+	## TERM for new panes. Empty means xterm-256color, which works everywhere.
+	## alacritty gets curly underlines and such, but a host without its
+	## terminfo will grumble at full-screen programs.
+	# term: ""  ## Default
+
+	# copy_on_select: true  ## Default
+
+	## Start each new tab and split in its own tmux session, so it lives on
+	## after the window closes. Off still leaves "New tab in tmux" on the Tabs
+	## menu. session_name can use %YYYYmmDD%, %HHMMSS%, and %HHMMSSNN%.
+	## on_close is detach, end, or prompt. Needs tmux, so no Windows.
+	tmux:
+		# always_new_session: false  ## Default
+		# session_name: "%YYYYmmDD%-%HHMMSSNN%"  ## Default
+		# on_close: prompt  ## Default
+
+##
+## This config file format is SHCL.
+## "Simple Hierarchical Config Language"
+##    Format   3
+##    Home     https://github.com/yottacore/shcl
+##    Syntax   https://github.com/yottacore/shcl/blob/v3.0.0-beta1/project/spec.md
+##    Legal    SHCL is Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]. License: MIT. No warranty.
+##
