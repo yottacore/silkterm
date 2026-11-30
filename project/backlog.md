@@ -3234,7 +3234,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Reproduced: Yes, in ddkre's window on b23, 20261129.
 	- Actual cause: `update_tips` returning true sets `dirty`, which is a full rebuild.
 	- Notes:
-		- Since 20261129 ddkre counts these frames per tick, apart from the tip's other frames, with a limit of 540 over the frame at rest. Before that, one mean over every frame went from 40 to 111 on a loaded box and failed a `--long` run.
+		- Since 20261129 ddkre counts these frames per tick, apart from the tip's other frames, with a limit of 620 over the frame at rest. Before that, one mean over every frame went from 40 to 111 on a loaded box and failed a `--long` run.
 
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953

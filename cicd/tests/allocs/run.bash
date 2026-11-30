@@ -45,9 +45,9 @@ moveLimit="${ALLOCS_MOVE_LIMIT:-6}"
 ## Limits for a frame with a tip up, over the frame at rest. Each tip pays for
 ## a second render pass. Copying the tab tip's lines out for each frame cost 6
 ## more, and wrapping and measuring the menu tip cost 11 more.
-## A tab tip's clock tick rebuilds the frame, about 494 over rest, and fitting every line again on each tick took it to 1672.
+## A tab tip's clock tick rebuilds the frame, 494 over rest here and 535 to 542 in the cicd container, and fitting every line again on each tick took it to 1672.
 tabTipLimit="${ALLOCS_TAB_TIP_LIMIT:-22}"
-tabTickLimit="${ALLOCS_TAB_TICK_LIMIT:-540}"
+tabTickLimit="${ALLOCS_TAB_TICK_LIMIT:-620}"
 menuTipLimit="${ALLOCS_MENU_TIP_LIMIT:-28}"
 ## Where to hover: a tab's middle, and the File menu's first row, which has a
 ## tip. Both are below the menu bar, at 1x.
