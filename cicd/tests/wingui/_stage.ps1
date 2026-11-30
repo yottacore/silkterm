@@ -86,6 +86,11 @@ function fWaitConsoleUser([int] $Seconds, [int] $Poll = 5) {
 	$who
 }
 
+##	Seconds left until a console is 5 minutes old. Logon work right after a boot slowed SilkTerm's start enough that perfladder's shot at 2 s missed the banner, and the same run passed 2 minutes later.
+function fSettleLeft([int] $Age, [int] $Settle = 300) {
+	[Math]::Max(0, $Settle - $Age)
+}
+
 function fStage {
 	$ErrorActionPreference = "Stop"
 	$wait = fConsoleWait (fConsoleAge)
@@ -94,6 +99,12 @@ function fStage {
 		if (fLogsOnByItself) { "NOSESSION nobody logged on at the console within $wait s" }
 		else { "NOSESSION nobody is logged on at the console" }
 		return
+	}
+	$age = fConsoleAge
+	$left = fSettleLeft $age
+	if ($left -gt 0) {
+		"SETTLE waited $left s, since the console was $age s old"
+		Start-Sleep -Seconds $left
 	}
 	$sid = [Security.Principal.NTAccount]::new("$env:COMPUTERNAME\$who").Translate([Security.Principal.SecurityIdentifier]).Value
 	$userProfile = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
@@ -123,3 +134,4 @@ fStage
 ##		  wait on a box that logs on by itself.
 ##		- 20261028: The wait is 3 minutes on a box that just booted, 10 s on one
 ##		  up longer.
+##		- 20261130: A console under 5 minutes old is waited on until it's 5 minutes old.

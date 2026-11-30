@@ -313,6 +313,7 @@ fBox(){
 	runDir="$(sed -n 's/^RUNDIR //p' <<< "${said}")"
 	runFor="$(sed -n 's/^RUNFOR //p' <<< "${said}")"
 	runToken="$(sed -n 's/^RUNTOKEN //p' <<< "${said}")"
+	sed -n "s/^SETTLE /wingui: ${box}: /p" <<< "${said}"
 	##	No desktop to run on, such as a VM just started that logs nobody on.
 	if grep -q '^NOSESSION ' <<< "${said}"; then
 		why="$(sed -n 's/^NOSESSION //p' <<< "${said}" | head -1)"
@@ -382,3 +383,4 @@ if ((! keep)); then find "${shotDir}" -name '*.png' -printf '  shot %P\n' 2>/dev
 ##		  'Box: gpu' one only on a box tagged gpu. What no box took is a SKIP.
 ##		- 20261025: the SKIP lines go to SILK_CICD_SKIPS too.
 ##		- 20261025: reads the 'Box: gpu' line of a CRLF checkout.
+##		- 20261130: says how long the stage waited for a console that just started.
