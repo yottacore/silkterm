@@ -3220,6 +3220,22 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261120 item 40.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- A tab tip's clock rebuilds the whole frame and composes the minimap each second
+	- ID: 2026112918395000
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261129-183950
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: While a tab tip is up, its text is read again every 500 ms, and it changes about once a second. Each change draws a frame of about 639 allocations, against 163 for a frame with only the tip up, and composes the minimap twice. The minimap doesn't show the tip.
+	- Expected behavior: A tip whose text changed redraws the tip, not the panes or the minimap.
+	- Reproduced: Yes, in ddkre's window on b23, 20261129.
+	- Actual cause: `update_tips` returning true sets `dirty`, which is a full rebuild.
+	- Notes:
+		- Since 20261129 ddkre counts these frames per tick, apart from the tip's other frames, with a limit of 540 over the frame at rest. Before that, one mean over every frame went from 40 to 111 on a loaded box and failed a `--long` run.
+
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953
 	- Type: Enhancement

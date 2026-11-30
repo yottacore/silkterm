@@ -45,7 +45,9 @@ moveLimit="${ALLOCS_MOVE_LIMIT:-6}"
 ## Limits for a frame with a tip up, over the frame at rest. Each tip pays for
 ## a second render pass. Copying the tab tip's lines out for each frame cost 6
 ## more, and wrapping and measuring the menu tip cost 11 more.
-tabTipLimit="${ALLOCS_TAB_TIP_LIMIT:-43}"
+## A tab tip's clock tick rebuilds the frame, about 494 over rest, and fitting every line again on each tick took it to 1672.
+tabTipLimit="${ALLOCS_TAB_TIP_LIMIT:-22}"
+tabTickLimit="${ALLOCS_TAB_TICK_LIMIT:-540}"
 menuTipLimit="${ALLOCS_MENU_TIP_LIMIT:-28}"
 ## Where to hover: a tab's middle, and the File menu's first row, which has a
 ## tip. Both are below the menu bar, at 1x.
@@ -207,34 +209,49 @@ dragPerMove="$(awk -v b="${dragBetween}" -v m="${moves}" 'BEGIN { printf "%.1f",
 dragMaps="$(fComposes "${from}" "${to}")"; dragFrom="${from}"; dragTo="${to}"
 echo "    drag: ${dragFrames} frames, ${dragFrame} allocations drawing each, ${dragTotal} with what came before, ${dragPerMove} per pointer move between frames, ${dragMaps} map composes"
 
-## A tip held up: a tab's, then a menu row's. Each is counted over the frame at
-## rest, which takes out the graphics driver's floor. The tip's own frames cost
-## more than that, since they add a render pass. The window prints a note when
-## a tip comes up, which shows the hover found one. Prints the frames, the mean
-## frame, and how many notes came.
+## Over the lines after line $1 up to line $2: the frames drawn for the cursor alone and their mean, then the frames that rebuilt and their mean.
+fSplit(){
+	sed -n "$((${1} + 1)),${2}p" "${said}" | awk '
+		/^\[allocs\] frame [0-9]+ between [0-9]+ for / { if ($NF == "cursor") { n++; f += $3 } else if ($NF ~ /rebuild/) { t++; r += $3 } }
+		END { printf "%d %.0f %d %.0f\n", n, n ? f / n : 0, t, t ? r / t : 0 }'
+}
+## A tip held up: a tab's, then a menu row's. Each is counted over the frame at rest, which takes out the graphics driver's floor, and its plain frames cost more than that, since they add a render pass.
+## A tab tip's clock rebuilds the frame about once a second. Those frames are counted per tick, since a loaded box draws fewer plain frames between ticks, and a mean over all of them went from 40 to 111 under load.
+## The window prints a note when a tip comes up, which shows the hover found one. The frame that brought it up is left out. Prints the plain frames, their mean, the ticks, their mean, and how many notes came.
 fTipFrames(){
-	local -r note="${1}" mark="${2}"
-	local from up n f
-	sleep 2
-	up="$(sed -n "$((mark + 1)),\$p" "${said}" | grep -cxF "[allocs] ${note}" || true)"
-	from="$(fLines)"; sleep 3
-	read -r n f _ _ < <(fMean "${from}" "$(fLines)")
-	echo "${n} ${f} ${up}"
+	local -r note="${1}" mark="${2}" wantTicks="${3}"
+	local -i by at=0 from up=0 next countFrom n=0 t=0
+	local f=0 tf=0
+	by=$((SECONDS + 15))
+	until ((up >= 1 || SECONDS >= by)); do
+		sleep 0.25
+		up="$(sed -n "$((mark + 1)),\$p" "${said}" | grep -cxF "[allocs] ${note}" || true)"
+	done
+	if ((up)); then
+		at=$((mark + $(sed -n "$((mark + 1)),\$p" "${said}" | grep -nxF -m 1 "[allocs] ${note}" | cut -d: -f1)))
+		until ((SECONDS >= by)) || sed -n "$((at + 1)),\$p" "${said}" | grep -qF '[allocs] frame '; do sleep 0.25; done
+		next="$(sed -n "$((at + 1)),\$p" "${said}" | grep -nF -m 1 '[allocs] frame ' | cut -d: -f1 || true)"
+		from=$((at + ${next:-0}))
+	else from="$(fLines)"; fi
+	countFrom="${SECONDS}"; sleep 3
+	while read -r n f t tf < <(fSplit "${from}" "$(fLines)"); ((n < idleWant || t < wantTicks)) && ((SECONDS - countFrom < 20)); do sleep 0.5; done
+	echo "${n} ${f} ${t} ${tf} ${up}"
 }
 fX xdotool mousemove --window "${window}" 120 200
 sleep 1
 mark="$(fLines)"
 fX xdotool mousemove --window "${window}" 60 "${tabTipY}"
-read -r tabTipFrames tabTipFrame tabTipUp < <(fTipFrames "tab tip up" "${mark}")
-tabTipOver=$((tabTipFrame - idleFrame))
+read -r tabTipFrames tabTipFrame tabTipTicks tabTipTick tabTipUp < <(fTipFrames "tab tip up" "${mark}" 3)
+tabTipOver=$((tabTipFrame - idleFrame)); tabTickOver=$((tabTipTick - idleFrame))
 echo "    tab tip: ${tabTipFrames} frames, ${tabTipFrame} allocations drawing each, ${tabTipOver} over the frame at rest"
+echo "    tab tip clock: ${tabTipTicks} ticks, ${tabTipTick} allocations drawing each, ${tabTickOver} over the frame at rest"
 fX xdotool mousemove --window "${window}" 120 200
 sleep 1
 fX xdotool mousemove --window "${window}" 18 10 click 1
 sleep 0.5
 mark="$(fLines)"
 fX xdotool mousemove --window "${window}" 40 "${menuTipY}"
-read -r menuTipFrames menuTipFrame menuTipUp < <(fTipFrames "menu tip up" "${mark}")
+read -r menuTipFrames menuTipFrame _ _ menuTipUp < <(fTipFrames "menu tip up" "${mark}" 0)
 fX xdotool key Escape
 menuTipOver=$((menuTipFrame - idleFrame))
 echo "    menu tip: ${menuTipFrames} frames, ${menuTipFrame} allocations drawing each, ${menuTipOver} over the frame at rest"
@@ -250,6 +267,8 @@ if ((!report)); then
 	fCheck "a tab tip came up" test "${tabTipUp}" -ge 1
 	fCheck "frames counted with the tab tip up" test "${tabTipFrames}" -gt 5
 	fCheck "tab tip: ${tabTipOver} per frame over rest, limit ${tabTipLimit}" test "${tabTipOver}" -le "${tabTipLimit}"
+	fCheck "ticks counted with the tab tip up" test "${tabTipTicks}" -ge 2
+	fCheck "tab tip clock: ${tabTickOver} per tick over rest, limit ${tabTickLimit}" test "${tabTickOver}" -le "${tabTickLimit}"
 	fCheck "a menu tip came up" test "${menuTipUp}" -ge 1
 	fCheck "frames counted with the menu tip up" test "${menuTipFrames}" -gt 5
 	fCheck "menu tip: ${menuTipOver} per frame over rest, limit ${menuTipLimit}" test "${menuTipOver}" -le "${menuTipLimit}"
@@ -274,3 +293,4 @@ echo "all passed"
 ##		- 20261107 JC: A compose nobody wanted prints the notes before it.
 ##		- 20261108 JC: The drag is counted up to the release, not past it.
 ##		- 20261117 JC: A tab tip and a menu tip held up, each with a limit.
+##		- 20261129 JC: A tab tip's clock ticks are counted apart from its plain frames, so load doesn't move either figure.
