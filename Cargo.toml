@@ -1,7 +1,7 @@
 # Virtual workspace: the crate lives in source/ (Cargo.toml + src/ + diagnostics/).
 # Build/test/run from this root as before; Cargo.lock and target/ stay here.
 [workspace]
-members = ["source", "knobs"]
+members = ["source", "knobs", "toolkit"]
 # Crates that live here but aren't part of the build. `forks/` holds working
 # clones of the patched dependencies, and the clipboard reproducer is run by
 # hand. The sanitizer canary leaks on purpose, so it's built only by the

@@ -12,9 +12,15 @@
 //! for the target, warn and build on iconless.
 use std::{env, fs, path::Path};
 
+// BUILD_INPUTS. The rest went to the toolkit.
+include!("src/buildnum.rs");
+
 // The build number generator, shared with the crate so the number baked in here
 // and the tests over there can't be 2 different implementations.
-include!("src/buildnum.rs");
+#[allow(dead_code, reason = "build.rs uses part of it")]
+mod buildnum {
+	include!("../toolkit/src/buildnum.rs");
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	println!("cargo:rerun-if-changed=assets/silkterm.rc.in");
@@ -99,29 +105,23 @@ fn emit_build_number() {
 	let pinned = env::var("SILK_BUILD_MINUTES").unwrap_or_default();
 	let pinned = pinned.trim();
 	let minutes = if pinned.is_empty() {
-		minutes_since_2000(unix_now())
+		buildnum::build_minutes(buildnum::clock_unix())
 	} else {
 		pinned.parse::<u64>().unwrap_or_else(|_| {
 			println!("cargo:warning=SILK_BUILD_MINUTES is not a number ({pinned}); using the clock");
-			minutes_since_2000(unix_now())
+			buildnum::build_minutes(buildnum::clock_unix())
 		})
 	};
-	println!("cargo:rustc-env=SILK_BUILD={}", crockford32(minutes));
+	println!("cargo:rustc-env=SILK_BUILD={}", buildnum::crockford32(minutes));
 	// The date shown beside a non-release build is worked out when the build
 	// number is viewed, in the viewer's time zone, so only the instant goes in.
-	println!("cargo:rustc-env=SILK_BUILD_UNIX={}", EPOCH_2000_UNIX + minutes * 60);
+	println!("cargo:rustc-env=SILK_BUILD_UNIX={}", buildnum::minutes_to_unix(minutes));
 
 	// A release build shows the number alone. cicd sets SILK_RELEASE=1 for the
 	// run that can be tagged.
 	println!("cargo:rerun-if-env-changed=SILK_RELEASE");
 	let release = env::var("SILK_RELEASE").is_ok_and(|value| value.trim() == "1");
 	println!("cargo:rustc-env=SILK_RELEASE_BUILD={}", u8::from(release));
-}
-
-// Seconds since the unix epoch. A clock set before 1970 reads as 0, which comes
-// out the far end as build number "0" rather than as a failed build.
-fn unix_now() -> u64 {
-	std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 // Compile the .rc to a COFF object and hand it to the linker. Non-fatal by

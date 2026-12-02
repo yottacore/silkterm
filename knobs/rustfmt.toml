@@ -1,3 +1,4 @@
 hard_tabs = true
-tab_spaces = 4
-max_width = 65535
+# Lines have no limit. This is near the most rustfmt still lays out well, and
+# the copy formats the same whatever the repo around it sets.
+max_width = 320

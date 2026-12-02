@@ -53,7 +53,7 @@ if [[ -e "${work}" ]]; then
 	fSafeRm_Under "${tgt}" "${work}" || fDie "couldn't clear ${work}"
 fi
 mkdir -p "${src}" && : >"${work}/.silkterm-codeql"
-cp -a Cargo.toml Cargo.lock rust-toolchain.toml .cargo source knobs "${src}/"
+cp -a Cargo.toml Cargo.lock rust-toolchain.toml .cargo source knobs toolkit "${src}/"
 
 start="${SECONDS}"
 fEcho_Clean "vendoring the dependencies ..."
@@ -70,7 +70,7 @@ fEcho_Clean "vendoring the dependencies ..."
 ## Only our crates are handed over as files. A vendored crate's own manifest would
 ## load as a workspace of its own and fail offline; through ours, each comes in
 ## as source, with its macros expanded, and its paths stay inside the root.
-printf 'paths:\n  - source\n  - knobs\n' >"${work}/config.yml"
+printf 'paths:\n  - source\n  - knobs\n  - toolkit\n' >"${work}/config.yml"
 fEcho_Clean "CodeQL database ($(wc -l <"${work}/release-crates.txt") crates in the release binary) ..."
 CARGO_NET_OFFLINE=true codeql database create "${db}" --language=rust --build-mode=none --source-root="${src}" \
 	--codescanning-config="${work}/config.yml" --threads="${CICD_MAX_JOBS}" --quiet \
@@ -130,7 +130,7 @@ for run in doc["runs"]:
 		parts = path.split("/")
 		if parts[0] == "vendor" and (len(parts) < 2 or parts[1] not in release):
 			continue
-		if parts[0] not in ("source", "knobs", "vendor"):
+		if parts[0] not in ("source", "knobs", "toolkit", "vendor"):
 			continue
 		kept.append(res)
 		line = loc.get("region", {}).get("startLine", 0)

@@ -9,7 +9,6 @@
 //! shares the folder: an entry is written to a temp file and renamed into
 //! place, and one that doesn't read back whole is removed and made again.
 
-use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -301,13 +300,8 @@ pub fn store(dir: &Path, key: &Key, stored: &Stored, summary: &Summary, limit: u
 
 	std::fs::create_dir_all(dir)?;
 	let name = key.name(size);
-	let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
-	let temp = dir.join(format!(".{name}.{}-{nanos}.tmp", std::process::id()));
-	let written = std::fs::File::create_new(&temp).and_then(|mut file| file.write_all(&bytes)).and_then(|()| std::fs::rename(&temp, dir.join(&name)));
-	if let Err(e) = written {
-		let _ = std::fs::remove_file(&temp);
-		return Err(e);
-	}
+	// A cache, so no sync.
+	toolkit::replace::replace_file_unsynced(&dir.join(&name), &bytes)?;
 	prune(dir, limit, SystemTime::now());
 	Ok(true)
 }

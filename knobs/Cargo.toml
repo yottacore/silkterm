@@ -2,10 +2,13 @@
 name = "knobs"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.88"
 description = "Settings declared in shcl, and what a change to one does to the others"
 license = "MIT"
 publish = false
+
+# Shared by SilkTerm and tukzmon, each with its own copy. A fix goes into the
+# shared copy first, then out to both.
 
 # Its docs have no examples, and the doc test run makes a temp folder of its own,
 # outside the test run's folder.
@@ -15,5 +18,16 @@ doctest = false
 [dependencies]
 shcl = "3.0.0-beta1"
 
-[lints]
-workspace = true
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+float_cmp = "allow"
+collapsible_if = "allow"
+too_many_lines = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+mem_forget = "warn"

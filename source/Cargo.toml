@@ -84,6 +84,7 @@ anyhow = "1"
 # layer needs no hand-rolled error recovery of its own.
 shcl = "3.0.0-beta1"
 knobs = { path = "../knobs" }
+toolkit = { path = "../toolkit" }
 copypasta = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # X11 per-pixel transparency: wgpu's GLES surface can't bind the window's ARGB

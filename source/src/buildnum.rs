@@ -6,13 +6,7 @@
 // minute it was built. A copy's file date can't be trusted for that, since every
 // tool stamps it differently.
 //
-// build.rs include!s this file, so the binary's number and the tests below use
-// the same code. That's why there's no `use` line here, and why the module is in
-// the crate only under cfg(test). At run time the number is config::BUILD_ID.
-
-// Crockford's alphabet, lowercase. No i, l, o, or u, so nothing in a build number
-// copied out of a bug report can be read back as a digit or as another letter.
-const CROCKFORD_LOWER: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+// build.rs include!s this file for BUILD_INPUTS, and the toolkit's buildnum.rs for the number, so the binary's number and the tests below use the same code. That's why there's no `use` line up here, and why the module is in the crate only under cfg(test). At run time the number is config::BUILD_ID.
 
 // What a binary is built from besides the compiler, relative to this crate. A
 // change to any of them makes a new binary, so it has to make a new number. Only
@@ -26,37 +20,13 @@ const BUILD_INPUTS: &[&str] = &[
 	"../Cargo.lock",
 	"../shell-integration.md",
 	"../usage.md",
+	"../toolkit",
 ];
-
-// 2000-01-01T00:00:00Z, as unix time.
-const EPOCH_2000_UNIX: u64 = 946_684_800;
-
-fn crockford32(value: u64) -> String {
-	if value == 0 {
-		return "0".to_string();
-	}
-	let mut digits = Vec::new();
-	let mut left = value;
-	while left > 0 {
-		digits.push(CROCKFORD_LOWER[(left % 32) as usize] as char);
-		left /= 32;
-	}
-	digits.iter().rev().collect()
-}
-
-// Whole elapsed minutes, so the number only ever goes up. A clock set before 2000
-// gives 0 instead of wrapping.
-fn minutes_since_2000(unix_secs: u64) -> u64 {
-	unix_secs.saturating_sub(EPOCH_2000_UNIX) / 60
-}
 
 #[cfg(test)]
 mod tests {
-	use super::*;
-
-	fn build_number_at(unix_secs: u64) -> String {
-		crockford32(minutes_since_2000(unix_secs))
-	}
+	use super::BUILD_INPUTS;
+	use toolkit::buildnum::{CROCKFORD_LOWER, EPOCH_2000_UNIX, build_minutes, crockford32};
 
 	// Test ID: dbsdc
 	#[test]
@@ -103,21 +73,21 @@ mod tests {
 	// Test ID: dbsdf
 	#[test]
 	fn the_epoch_is_the_start_of_2000_and_the_count_is_whole_minutes() {
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX), 0);
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX + 59), 0); // part of a minute doesn't count
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX + 60), 1);
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX + 61), 1);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX), 0);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX + 59), 0); // part of a minute doesn't count
+		assert_eq!(build_minutes(EPOCH_2000_UNIX + 60), 1);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX + 61), 1);
 		// A day, and a non-leap year.
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX + 86_400), 1_440);
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX + 365 * 86_400), 525_600);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX + 86_400), 1_440);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX + 365 * 86_400), 525_600);
 	}
 
 	// Test ID: dbsdg
 	#[test]
 	fn a_clock_behind_the_epoch_gives_zero_rather_than_wrapping() {
-		assert_eq!(minutes_since_2000(0), 0);
-		assert_eq!(minutes_since_2000(EPOCH_2000_UNIX - 1), 0);
-		assert_eq!(build_number_at(0), "0");
+		assert_eq!(build_minutes(0), 0);
+		assert_eq!(build_minutes(EPOCH_2000_UNIX - 1), 0);
+		assert_eq!(toolkit::buildnum::build_number(0), "0");
 	}
 
 	// Test ID: dbsdh
@@ -125,11 +95,11 @@ mod tests {
 	fn a_later_build_always_sorts_after_an_earlier_one() {
 		// Same length means plain string order works; the length only grows, so
 		// it holds across a rollover too.
-		let earlier = build_number_at(EPOCH_2000_UNIX + 14_000_000 * 60);
-		let later = build_number_at(EPOCH_2000_UNIX + 14_000_001 * 60);
+		let earlier = toolkit::buildnum::build_number(EPOCH_2000_UNIX + 14_000_000 * 60);
+		let later = toolkit::buildnum::build_number(EPOCH_2000_UNIX + 14_000_001 * 60);
 		assert!(earlier < later, "{earlier} should sort before {later}");
 		assert_eq!(earlier.len(), later.len());
-		assert!(build_number_at(EPOCH_2000_UNIX) < build_number_at(EPOCH_2000_UNIX + 60));
+		assert!(toolkit::buildnum::build_number(EPOCH_2000_UNIX) < toolkit::buildnum::build_number(EPOCH_2000_UNIX + 60));
 	}
 
 	// Test ID: dbsdj
@@ -139,8 +109,8 @@ mod tests {
 		// characters, which is what the About panel and the release notes assume.
 		let year_2026 = EPOCH_2000_UNIX + 26 * 365 * 86_400;
 		let year_2060 = EPOCH_2000_UNIX + 60 * 365 * 86_400;
-		assert_eq!(build_number_at(year_2026).len(), 5);
-		assert_eq!(build_number_at(year_2060).len(), 5);
+		assert_eq!(toolkit::buildnum::build_number(year_2026).len(), 5);
+		assert_eq!(toolkit::buildnum::build_number(year_2060).len(), 5);
 	}
 
 	// Every file the code pulls in with include_bytes! or include_str! sits under
