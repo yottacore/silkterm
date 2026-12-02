@@ -23,12 +23,19 @@ files="$(git diff --cached --name-only --diff-filter=ACM -- '*.rs')"
 root="$(git rev-parse --show-toplevel)"
 # The staged copy is formatted outside the tree, so the config is named explicitly.
 # Otherwise rustfmt walks up from the file and finds nothing.
-fmtcfg=""
-if [ -f "${root}/rustfmt.toml" ]; then
-	fmtcfg="${root}/rustfmt.toml"
-elif [ -f "${root}/.rustfmt.toml" ]; then
-	fmtcfg="${root}/.rustfmt.toml"
-fi
+# The nearest one up from the file, as cargo fmt finds it, since a copied crate keeps its own.
+fFmtConfig(){
+	fmtDir="$(dirname -- "${1}")"
+	while :; do
+		fmtAt="${root}/${fmtDir}"
+		if [ "${fmtDir}" = "." ]; then fmtAt="${root}"; fi
+		if [ -f "${fmtAt}/rustfmt.toml" ]; then echo "${fmtAt}/rustfmt.toml"; return 0; fi
+		if [ -f "${fmtAt}/.rustfmt.toml" ]; then echo "${fmtAt}/.rustfmt.toml"; return 0; fi
+		fmtUp="$(dirname -- "${fmtDir}")"
+		if [ "${fmtDir}" = "." ] || [ "${fmtUp}" = "${fmtDir}" ]; then return 0; fi
+		fmtDir="${fmtUp}"
+	done
+}
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT INT TERM
@@ -47,6 +54,7 @@ for f in ${files}; do
 	if git diff --quiet -- "${f}"; then whole=1; else whole=0; fi
 	# Through stdin: given a file, rustfmt follows its `mod` lines, which name
 	# files that aren't beside the copy, so a crate root couldn't commit.
+	fmtcfg="$(fFmtConfig "${f}")"
 	if [ -n "${fmtcfg}" ]; then
 		rustfmt --edition 2024 --config-path "${fmtcfg}" <"${tmp}" >"${tmp}.fmt"
 	else

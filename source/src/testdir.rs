@@ -11,198 +11,31 @@
 //! unless there's nothing in it but its marks. One named by
 //! `SILKTERM_TEST_DIR` is never removed.
 
-use std::cell::Cell;
-use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 
-const OWNER_FILE: &str = ".test_silkterm_owner";
-const PID_FILE: &str = "run.pid";
-static PANICKED: AtomicBool = AtomicBool::new(false);
-static OWNED: OnceLock<Owned> = OnceLock::new();
-
-thread_local! {
-	static EXPECTING_PANIC: Cell<bool> = const { Cell::new(false) };
-}
-
-#[derive(Debug)]
-struct Owned {
-	dir: PathBuf,
-	token: String,
-}
-
-#[derive(Debug)]
-enum Removal {
-	Removed,
-	NotOurs(&'static str),
-	Failed(io::Error),
-}
-
-unsafe extern "C" {
-	fn atexit(callback: extern "C" fn()) -> std::ffi::c_int;
-}
+pub use toolkit::testdir::catch_expected_panic;
 
 /// The run's test folder: made once per process, shared by every test in it.
 pub fn run_dir() -> &'static Path {
-	static RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
-	RUN_DIR.get_or_init(|| {
-		let given = std::env::var_os("SILKTERM_TEST_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from);
-		let adopted = given.is_some();
-		let dir = make_run_dir(&run_base(), given, local_stamp).expect("test run folder");
-		if adopted {
-			return dir;
-		}
-		let token = mark_owned(&dir).expect("test run folder");
-		// Cloned so the exit handler never reads the path back from anywhere a
-		// test could change.
-		let _ = OWNED.set(Owned { dir: dir.clone(), token });
-		// A failing test stops before its own cleanup, so its files are the
-		// record of what it wrote. Any panic keeps the folder, except one a test
-		// caught on purpose through catch_expected_panic.
-		let previous = std::panic::take_hook();
-		std::panic::set_hook(Box::new(move |info| {
-			if !EXPECTING_PANIC.try_with(Cell::get).unwrap_or(false) {
-				PANICKED.store(true, Ordering::Relaxed);
-			}
-			previous(info);
-		}));
-		// The test harness has no end-of-run hook. A pass returns from main and
-		// the C runtime's exit runs this. A failed registration only leaves the
-		// folder behind.
-		// SAFETY: atexit only stores the function pointer.
-		let _ = unsafe { atexit(remove_at_exit) };
-		dir
-	})
-}
-
-/// `catch_unwind` for a test that panics on purpose. The panic hook runs
-/// before anything catches, so it can't tell a caught panic from a failed
-/// test, and a bare `catch_unwind` in a test keeps a passing run's folder.
-pub fn catch_expected_panic<R>(body: impl FnOnce() -> R + std::panic::UnwindSafe) -> std::thread::Result<R> {
-	let outer = EXPECTING_PANIC.replace(true);
-	let caught = std::panic::catch_unwind(body);
-	EXPECTING_PANIC.set(outer);
-	caught
-}
-
-// HOST_TEMP/silkterm, as cicd.bash puts its runs.
-fn run_base() -> PathBuf {
-	std::env::var_os("HOST_TEMP").filter(|dir| !dir.is_empty()).map_or_else(std::env::temp_dir, PathBuf::from).join("silkterm")
-}
-
-// The token proves the folder is ours at the end. run.pid tells the
-// pipeline's stale sweep whether the run is still going.
-fn mark_owned(dir: &Path) -> io::Result<String> {
-	let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-	let pid = std::process::id();
-	let token = format!("{pid}-{nanos}");
-	let mut marker = std::fs::File::create_new(dir.join(OWNER_FILE))?;
-	writeln!(marker, "{token}")?;
-	writeln!(std::fs::File::create_new(dir.join(PID_FILE))?, "{pid}")?;
-	Ok(token)
-}
-
-// Only the folder this process made and marked. remove_dir_all removes a link
-// inside as a link and never follows it.
-fn remove_if_owned(dir: &Path, token: &str) -> Removal {
-	let Ok(meta) = std::fs::symlink_metadata(dir) else {
-		return Removal::NotOurs("it is gone");
-	};
-	if meta.file_type().is_symlink() {
-		return Removal::NotOurs("it is a link");
-	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::fs::MetadataExt;
-		use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-		if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return Removal::NotOurs("it is a link");
-		}
-	}
-	if !meta.is_dir() {
-		return Removal::NotOurs("not a folder");
-	}
-	let marker = dir.join(OWNER_FILE);
-	if !std::fs::symlink_metadata(&marker).is_ok_and(|meta| meta.is_file()) {
-		return Removal::NotOurs("no owner mark");
-	}
-	let Ok(text) = std::fs::read_to_string(&marker) else {
-		return Removal::NotOurs("owner mark unreadable");
-	};
-	if text.lines().next().map(str::trim) != Some(token) {
-		return Removal::NotOurs("another run's owner mark");
-	}
-	match std::fs::remove_dir_all(dir) {
-		Ok(()) => Removal::Removed,
-		Err(e) => Removal::Failed(e),
-	}
-}
-
-// Nothing in the folder but the owner mark and run.pid, so a failed run has
-// nothing there to look at.
-fn only_marks(dir: &Path) -> bool {
-	std::fs::read_dir(dir).is_ok_and(|entries| entries.into_iter().all(|entry| entry.is_ok_and(|entry| entry.file_name() == OWNER_FILE || entry.file_name() == PID_FILE)))
-}
-
-// Never eprintln! or unwrap here: a panic in an extern "C" function aborts.
-extern "C" fn remove_at_exit() {
-	let Some(owned) = OWNED.get() else {
-		return;
-	};
-	let mut stderr = io::stderr();
-	if PANICKED.load(Ordering::Relaxed) && !only_marks(&owned.dir) {
-		let _ = writeln!(stderr, "test files kept in {}", owned.dir.display());
-		return;
-	}
-	match remove_if_owned(&owned.dir, &owned.token) {
-		Removal::Removed => {}
-		Removal::NotOurs(reason) => {
-			let _ = writeln!(stderr, "test run folder: left {} in place: {reason}", owned.dir.display());
-		}
-		Removal::Failed(e) => {
-			let _ = writeln!(stderr, "test run folder: could not remove {}: {e}", owned.dir.display());
-		}
-	}
-}
-
-fn make_run_dir(base: &Path, given: Option<PathBuf>, clock: impl FnOnce() -> String) -> io::Result<PathBuf> {
-	if let Some(given) = given {
-		std::fs::create_dir_all(&given)?;
-		return Ok(given);
-	}
-	std::fs::create_dir_all(base)?;
-	// Never create_dir_all for the run's own folder: a folder or symlink planted
-	// at a guessable name would be adopted. A taken name counts up.
-	#[cfg(unix)]
-	let builder = {
-		use std::os::unix::fs::DirBuilderExt;
-		let mut builder = std::fs::DirBuilder::new();
-		builder.mode(0o700);
-		builder
-	};
-	#[cfg(not(unix))]
-	let builder = std::fs::DirBuilder::new();
-	let stamp = clock();
-	let mut counter = 1;
-	loop {
-		let path = base.join(format!("{stamp}_{counter:03}"));
-		match builder.create(&path) {
-			Ok(()) => return Ok(path),
-			Err(e) if e.kind() == ErrorKind::AlreadyExists && counter < 999 => counter += 1,
-			Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
-		}
-	}
-}
-
-// Local time, like every other stamp the project writes by hand.
-fn local_stamp() -> String {
-	crate::config::local_stamp().0
+	toolkit::testdir::run_dir(&toolkit::testdir::host_temp_base("silkterm"), "silkterm")
 }
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use super::{catch_expected_panic, run_dir};
+	use std::io::ErrorKind;
+	use std::path::{Path, PathBuf};
+	use toolkit::testdir::{Removal, make_run_folder, mark_owned, only_marks, remove_if_owned, run_failed};
+
+	// The marks' names, which cicd's _testdir scripts use too. The toolkit
+	// doesn't make its run.pid name pub.
+	const OWNER_FILE: &str = ".test_silkterm_owner";
+	const PID_FILE: &str = "run.pid";
+
+	// The stamp the toolkit's run_dir names the folder with.
+	fn local_stamp() -> String {
+		toolkit::time::local_stamp(toolkit::time::unix_now())
+	}
 
 	// A clean base of the test's own under the run folder.
 	fn base_for(what: &str) -> PathBuf {
@@ -216,7 +49,7 @@ mod tests {
 	#[test]
 	fn a_run_folder_is_made_fresh_under_the_temp_base() {
 		let base = base_for("fresh");
-		let got = make_run_dir(&base, None, || "20260101-000000".to_string()).unwrap();
+		let got = make_run_folder(&base, "20260101-000000").unwrap();
 		assert_eq!(got, base.join("20260101-000000_001"));
 		assert!(got.is_dir());
 		#[cfg(unix)]
@@ -246,7 +79,7 @@ mod tests {
 			assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
 		}
 		assert!(std::fs::symlink_metadata(&linked).is_ok(), "nothing planted at {}", linked.display());
-		let got = make_run_dir(&base, None, || "20260101-000000".to_string()).unwrap();
+		let got = make_run_folder(&base, "20260101-000000").unwrap();
 		assert_eq!(got, base.join("20260101-000000_003"));
 		let planted_entries: Vec<_> = std::fs::read_dir(&planted).unwrap().map(|entry| entry.unwrap().file_name()).collect();
 		assert_eq!(planted_entries, ["marker"]);
@@ -262,7 +95,7 @@ mod tests {
 		for counter in 1..=999 {
 			std::fs::create_dir(base.join(format!("20260101-000000_{counter:03}"))).unwrap();
 		}
-		let got = make_run_dir(&base, None, || "20260101-000000".to_string());
+		let got = make_run_folder(&base, "20260101-000000");
 		let err = got.unwrap_err();
 		assert_eq!(err.kind(), ErrorKind::AlreadyExists);
 		assert!(err.to_string().contains("20260101-000000_999"), "{err}");
@@ -276,16 +109,17 @@ mod tests {
 		std::fs::remove_dir_all(&base).unwrap();
 	}
 
-	// Test ID: ddazv
-	#[test]
-	fn a_run_folder_the_runner_gives_is_used() {
-		let base = base_for("given");
-		let given = base.join("a").join("b");
-		let got = make_run_dir(&base, Some(given.clone()), || -> String { unreachable!("no stamp when a folder is given") }).unwrap();
-		assert_eq!(got, given);
-		assert!(given.is_dir());
-		std::fs::remove_dir_all(&base).unwrap();
-	}
+	// Commented out 20261201: toolkit::testdir::run_dir takes a handed-down folder inside itself, once a process, with no function to call.
+	// // Test ID: ddazv
+	// #[test]
+	// fn a_run_folder_the_runner_gives_is_used() {
+	// 	let base = base_for("given");
+	// 	let given = base.join("a").join("b");
+	// 	let got = make_run_dir(&base, Some(given.clone()), || -> String { unreachable!("no stamp when a folder is given") }).unwrap();
+	// 	assert_eq!(got, given);
+	// 	assert!(given.is_dir());
+	// 	std::fs::remove_dir_all(&base).unwrap();
+	// }
 
 	fn clock_minute() -> String {
 		#[cfg(unix)]
@@ -322,8 +156,8 @@ mod tests {
 	// A marked run folder under a base of the test's own.
 	fn marked_folder(what: &str) -> (PathBuf, PathBuf, String) {
 		let base = base_for(what);
-		let dir = make_run_dir(&base, None, || "20260101-000000".to_string()).unwrap();
-		let token = mark_owned(&dir).unwrap();
+		let dir = make_run_folder(&base, "20260101-000000").unwrap();
+		let token = mark_owned(&dir, "silkterm").unwrap();
 		(base, dir, token)
 	}
 
@@ -351,13 +185,13 @@ mod tests {
 	#[test]
 	fn a_run_folder_with_nothing_but_its_marks_has_nothing_to_keep() {
 		let (base, dir, _) = marked_folder("marks");
-		assert!(only_marks(&dir));
+		assert!(only_marks(&dir, "silkterm"));
 		std::fs::write(dir.join("left.log"), "x").unwrap();
-		assert!(!only_marks(&dir));
+		assert!(!only_marks(&dir, "silkterm"));
 		std::fs::remove_file(dir.join("left.log")).unwrap();
 		std::fs::create_dir(dir.join("silkterm-x")).unwrap();
-		assert!(!only_marks(&dir));
-		assert!(!only_marks(&base.join("not-there")));
+		assert!(!only_marks(&dir, "silkterm"));
+		assert!(!only_marks(&base.join("not-there"), "silkterm"));
 		std::fs::remove_dir_all(&base).unwrap();
 	}
 
@@ -372,7 +206,7 @@ mod tests {
 		let mut permissions = std::fs::metadata(&read_only).unwrap().permissions();
 		permissions.set_readonly(true);
 		std::fs::set_permissions(&read_only, permissions).unwrap();
-		let got = remove_if_owned(&dir, &token);
+		let got = remove_if_owned(&dir, "silkterm", &token);
 		assert!(matches!(got, Removal::Removed), "{got:?}");
 		assert!(std::fs::symlink_metadata(&dir).is_err());
 		std::fs::remove_dir_all(&base).unwrap();
@@ -384,11 +218,11 @@ mod tests {
 		let (base, dir, token) = marked_folder("unmarked");
 		std::fs::write(dir.join("file"), "x").unwrap();
 		std::fs::remove_file(dir.join(OWNER_FILE)).unwrap();
-		let got = remove_if_owned(&dir, &token);
+		let got = remove_if_owned(&dir, "silkterm", &token);
 		assert!(matches!(got, Removal::NotOurs(_)), "{got:?}");
 		assert!(dir.join("file").is_file());
 		std::fs::write(dir.join(OWNER_FILE), "1-2\n").unwrap();
-		let got = remove_if_owned(&dir, &token);
+		let got = remove_if_owned(&dir, "silkterm", &token);
 		assert!(matches!(got, Removal::NotOurs(_)), "{got:?}");
 		assert!(dir.join("file").is_file());
 		std::fs::remove_dir_all(&base).unwrap();
@@ -405,7 +239,7 @@ mod tests {
 		std::fs::write(target.join("file"), "x").unwrap();
 		std::fs::remove_dir_all(&dir).unwrap();
 		link_folder(&target, &dir);
-		let got = remove_if_owned(&dir, &token);
+		let got = remove_if_owned(&dir, "silkterm", &token);
 		assert!(matches!(got, Removal::NotOurs(_)), "{got:?}");
 		assert!(target.join("file").is_file());
 		assert!(target.join(OWNER_FILE).is_file());
@@ -420,7 +254,7 @@ mod tests {
 		std::fs::create_dir(&outside).unwrap();
 		std::fs::write(outside.join("file"), "x").unwrap();
 		link_folder(&outside, &dir.join("link"));
-		let got = remove_if_owned(&dir, &token);
+		let got = remove_if_owned(&dir, "silkterm", &token);
 		assert!(matches!(got, Removal::Removed), "{got:?}");
 		assert!(outside.join("file").is_file());
 		std::fs::remove_dir_all(&base).unwrap();
@@ -444,13 +278,14 @@ mod tests {
 	#[test]
 	fn a_panic_a_test_expects_does_not_keep_the_folder() {
 		run_dir();
-		if PANICKED.load(Ordering::Relaxed) {
+		if run_failed() {
 			return;
 		}
 		let caught = catch_expected_panic(|| panic!("expected"));
 		assert!(caught.is_err());
-		assert!(!PANICKED.load(Ordering::Relaxed), "a caught panic marked the run as failed");
-		assert!(!EXPECTING_PANIC.get());
+		assert!(!run_failed(), "a caught panic marked the run as failed");
+		// Commented out 20261201: EXPECTING_PANIC is private to toolkit::testdir.
+		// assert!(!EXPECTING_PANIC.get());
 	}
 
 	// Every panic a passing test makes on purpose goes through

@@ -5,6 +5,9 @@ use anyhow::Context as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
+use toolkit::env::env_path;
+
+pub use toolkit::paths::home_dir;
 
 /// Display name (window title, default tab title). The Cargo package / binary
 /// name lives in Cargo.toml.
@@ -34,8 +37,9 @@ pub fn build_label() -> String {
 	build_label_for(BUILD_ID, env!("SILK_RELEASE_BUILD") == "1", built, local_date)
 }
 
+// Kept for debfb and debfc. The kit does the work.
 fn build_label_for(id: &str, release: bool, built_unix: u64, date: impl Fn(u64) -> String) -> String {
-	if release { id.to_string() } else { format!("{id} ({})", date(built_unix)) }
+	toolkit::version::build_label_with(id, Some(built_unix), release, date)
 }
 
 /// A dogfood copy is installed as `slktrmdf_<stamp>_<tag>`, and the pool has
@@ -2136,66 +2140,14 @@ fn no_free_name() -> std::io::Error {
 
 /// The local time to the second, `YYYYmmDD-HHMMSS`, and the hundredths past it.
 /// Local, as the test folders and the pipeline's log names are.
-#[cfg(unix)]
 pub(crate) fn local_stamp() -> (String, u32) {
 	let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-	let seconds = libc::time_t::try_from(now.as_secs()).unwrap_or(libc::time_t::MAX);
-	// SAFETY: tm is plain data, so all zeros is a valid value, and localtime_r
-	// only writes the tm it is handed.
-	let fields = unsafe {
-		let mut fields: libc::tm = std::mem::zeroed();
-		libc::localtime_r(&raw const seconds, &raw mut fields);
-		fields
-	};
-	(format!("{:04}{:02}{:02}-{:02}{:02}{:02}", fields.tm_year + 1900, fields.tm_mon + 1, fields.tm_mday, fields.tm_hour, fields.tm_min, fields.tm_sec), now.subsec_millis() / 10)
-}
-
-#[cfg(windows)]
-pub(crate) fn local_stamp() -> (String, u32) {
-	use windows_sys::Win32::Foundation::SYSTEMTIME;
-	use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-	// SAFETY: SYSTEMTIME is plain data, so all zeros is a valid value, and
-	// GetLocalTime only fills the struct it is handed.
-	let now = unsafe {
-		let mut now: SYSTEMTIME = std::mem::zeroed();
-		GetLocalTime(&raw mut now);
-		now
-	};
-	(format!("{:04}{:02}{:02}-{:02}{:02}{:02}", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond), u32::from(now.wMilliseconds / 10))
+	(toolkit::time::local_stamp(i64::try_from(now.as_secs()).unwrap_or(i64::MAX)), now.subsec_millis() / 10)
 }
 
 /// `YYYY-mm-DD` of a unix time, in the local zone of whoever is running this.
-#[cfg(unix)]
 pub(crate) fn local_date(unix_secs: u64) -> String {
-	let seconds = libc::time_t::try_from(unix_secs).unwrap_or(libc::time_t::MAX);
-	// SAFETY: tm is plain data, so all zeros is a valid value, and localtime_r
-	// only writes the tm it is handed.
-	let fields = unsafe {
-		let mut fields: libc::tm = std::mem::zeroed();
-		libc::localtime_r(&raw const seconds, &raw mut fields);
-		fields
-	};
-	format!("{:04}-{:02}-{:02}", fields.tm_year + 1900, fields.tm_mon + 1, fields.tm_mday)
-}
-
-#[cfg(windows)]
-pub(crate) fn local_date(unix_secs: u64) -> String {
-	use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-	use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-	// FILETIME counts 100 ns from 1601, which is 11_644_473_600 s before 1970.
-	let ticks = (unix_secs + 11_644_473_600) * 10_000_000;
-	let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
-	// SAFETY: SYSTEMTIME is plain data, so all zeros is a valid value, and both
-	// calls only fill the structs they are handed.
-	let (utc, local) = unsafe {
-		let mut utc: SYSTEMTIME = std::mem::zeroed();
-		let mut local: SYSTEMTIME = std::mem::zeroed();
-		FileTimeToSystemTime(&raw const file, &raw mut utc);
-		SystemTimeToTzSpecificLocalTime(std::ptr::null(), &raw const utc, &raw mut local);
-		(utc, local)
-	};
-	let shown = if local.wYear == 0 { utc } else { local };
-	format!("{:04}-{:02}-{:02}", shown.wYear, shown.wMonth, shown.wDay)
+	toolkit::time::local_date(i64::try_from(unix_secs).unwrap_or(i64::MAX))
 }
 
 // Writes the text where the file was, only while nothing is at that name. The
@@ -6483,16 +6435,6 @@ fn host_layout() -> Layout {
 	} else {
 		Layout::Xdg
 	}
-}
-
-// An environment variable as a path, treating empty as unset, since an exported
-// but empty HOME isn't a home directory.
-fn env_path(name: &str) -> Option<PathBuf> {
-	std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
-}
-
-pub fn home_dir() -> Option<PathBuf> {
-	env_path("HOME").or_else(|| env_path("USERPROFILE"))
 }
 
 // Where settings go, by platform convention.

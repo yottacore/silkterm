@@ -3236,6 +3236,73 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Since 20261129 ddkre counts these frames per tick, apart from the tip's other frames, with a limit of 620 over the frame at rest. Before that, one mean over every frame went from 40 to 111 on a loaded box and failed a `--long` run.
 
+- A change to knobs alone can keep the old build number
+	- ID: 2026120123113896
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261201-231138
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `BUILD_INPUTS` in `source/src/buildnum.rs` lists `../toolkit` but not `../knobs`, though knobs is built into the binary. After a change only under `knobs/`, build.rs doesn't run again, and the new binary keeps the old build number.
+	- Expected behavior: `BUILD_INPUTS` lists `../knobs` too.
+	- Reproduced: No. Read from the code.
+	- Origin: Found in the review of the shared toolkit change on branch `toolkit-move`, which added `../toolkit` to the list. The knobs gap is older than that change. Confirmed by reading.
+	- Sweep: Any other path dependency in `source/Cargo.toml`. The test that checks the list looks only at the Cargo files and included files, not at path dependencies.
+	- Notes:
+		- Code review 20261201.
+
+- A wallpaper cache file written again keeps its old mode
+	- ID: 2026120123113898
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261201-231138
+	- Opened by: CC
+	- Target OS: Linux, macOS
+	- Target version: rc.2
+	- Incorrect behavior: `wpcache::store` now writes through the shared toolkit's file replace, which gives the new file an existing file's mode. Before, a cache file written again got the umask default. They differ only when a cache file's mode was changed by hand, or the umask changed between runs.
+	- Expected behavior: A cache file written again gets the same mode as a new one. Keeping the old mode may be fine for a cache, and then this closes as Works as intended.
+	- Reproduced: Yes, by a side-by-side check of the old and new write, 20261201.
+	- Origin: The shared toolkit change on branch `toolkit-move`. Confirmed.
+	- Notes:
+		- Code review 20261201.
+
+- The time zone test changes TZ while other tests can read it
+	- ID: 2026120123113900
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261201-231139
+	- Opened by: CC
+	- Target OS: Linux, macOS
+	- Target version: rc.2
+	- Incorrect behavior: debfd sets `TZ` and calls `tzset` while other tests run on other threads. The shared toolkit's local time now calls `tzset` on every local stamp and date, and `tzset` reads `TZ` from the environment. So a config backup, a tmux session name or the run folder stamped at that moment reads `TZ` while it's being written. debfd's safety note says no other test touches `TZ`, which no longer covers that. On glibc, `localtime_r` alone read `TZ` only the first time.
+	- Expected behavior: debfd changes `TZ` only where no other thread reads it, such as in a child process of its own.
+	- Reproduced: No. Read from the code.
+	- Origin: The shared toolkit change on branch `toolkit-move`, through the `tzset` call in the shared toolkit's `time.rs`. Plausible.
+	- Notes:
+		- Code review 20261201.
+		- If the fix goes in the shared toolkit rather than in debfd, it goes in the shared copy first.
+
+- ddwhp fails on a desktop whose monospace font isn't in the built-in list
+	- ID: 2026120123113902
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261201-231139
+	- Opened by: CC
+	- Related IDs: 2026100913394946
+	- Target OS: Linux
+	- Target version: rc.2
+	- Incorrect behavior: ddwhp starts from the default settings, which ask the desktop for its monospace font. On b23 the answer is "Monospace", which goes ahead of the built-in list. The family is then no longer the default, so it's stored, and the test fails.
+	- Expected behavior: The test hands in the desktop's font itself, so it passes whatever the desktop is set to.
+	- Reproduced: Yes, in a run of the test suite on b23, 20261201. It fails the same way on `dev`.
+	- Origin: Seen in the gates for the shared toolkit change on branch `toolkit-move`. It's older than that change. Confirmed.
+	- Notes:
+		- Code review 20261201.
+
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953
 	- Type: Enhancement
@@ -3421,6 +3488,39 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code fixup 20261119.
 		- Detail: `detail_backlog.md`, under this ID.
+
+- Drop the unused `Win32_System_Time` feature of windows-sys
+	- ID: 2026120123113905
+	- Type: Task
+	- Status: Queued
+	- Priority: Low
+	- Opened: 20261201-231139
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.2
+	- Requirements:
+		- Nothing uses windows-sys's `Win32_System_Time` feature in `source/Cargo.toml` since the local stamp moved to the shared toolkit. It's harmless, and can be dropped.
+	- Origin: The shared toolkit change on branch `toolkit-move`. Confirmed by reading.
+	- Notes:
+		- Code review 20261201.
+
+- Run the Windows local stamp and dde3p's read-only file case on a Windows box
+	- ID: 2026120123113907
+	- Type: Task
+	- Status: Queued
+	- Needs external testing: A Windows box.
+	- Priority: Low
+	- Opened: 20261201-231139
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.2
+	- Requirements:
+		- The local stamp on Windows now comes from the shared toolkit. Only the cross-target lint has covered it.
+		- The shared toolkit removes a run folder one file at a time with `remove_file`, where SilkTerm used `remove_dir_all`. So a read-only file may fail to delete on Windows. dde3p covers that case, and hasn't run there.
+		- Run both on a Windows box. If the read-only file stays, the fix goes in the shared toolkit first.
+	- Origin: The shared toolkit change on branch `toolkit-move`. Plausible.
+	- Notes:
+		- Code review 20261201.
 
 - The window doesn't paint while the GPU is busy or short on memory, and stays blank after the load ends
 	- ID: 2026100312470535

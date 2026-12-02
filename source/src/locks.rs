@@ -9,23 +9,12 @@
 //! shouldn't fail every test after it. The engine's term lock is a `FairMutex`,
 //! which has no poison, and isn't taken through here (G2).
 
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-
-pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-	mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-pub fn read<T: ?Sized>(rw: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-	rw.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-pub fn write<T: ?Sized>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-	rw.write().unwrap_or_else(PoisonError::into_inner)
-}
+pub use toolkit::locks::{lock, read, write};
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use std::sync::{Mutex, RwLock};
 
 	// A holder that panicked leaves its last whole write behind, and the next
 	// taker gets it rather than a second panic.

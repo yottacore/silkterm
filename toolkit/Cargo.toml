@@ -1,0 +1,25 @@
+[package]
+name = "toolkit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Small helpers, copied into each project that uses them"
+license = "MIT"
+publish = false
+
+# A copy, shared with other projects. A fix goes into the shared copy first,
+# then out to every repo that has it. Its tests live with the shared copy, not
+# here.
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# Calendar and byte math casts on purpose.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+float_cmp = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+mem_forget = "warn"

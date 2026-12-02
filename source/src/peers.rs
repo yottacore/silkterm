@@ -24,7 +24,7 @@ pub fn runtime_dir() -> PathBuf {
 	#[cfg(test)]
 	return crate::testdir::run_dir().to_path_buf();
 	#[cfg(not(test))]
-	std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()).map_or_else(std::env::temp_dir, PathBuf::from)
+	toolkit::paths::xdg_runtime_dir().unwrap_or_else(std::env::temp_dir)
 }
 
 /// The settings file as a short name. Different spellings of one file get one
