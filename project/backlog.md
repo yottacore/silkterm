@@ -3236,23 +3236,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Since 20261129 ddkre counts these frames per tick, apart from the tip's other frames, with a limit of 620 over the frame at rest. Before that, one mean over every frame went from 40 to 111 on a loaded box and failed a `--long` run.
 
-- A change to knobs alone can keep the old build number
-	- ID: 2026120123113896
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261201-231138
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: `BUILD_INPUTS` in `source/src/buildnum.rs` lists `../toolkit` but not `../knobs`, though knobs is built into the binary. After a change only under `knobs/`, build.rs doesn't run again, and the new binary keeps the old build number.
-	- Expected behavior: `BUILD_INPUTS` lists `../knobs` too.
-	- Reproduced: No. Read from the code.
-	- Origin: Found in the review of the shared toolkit change on branch `toolkit-move`, which added `../toolkit` to the list. The knobs gap is older than that change. Confirmed by reading.
-	- Sweep: Any other path dependency in `source/Cargo.toml`. The test that checks the list looks only at the Cargo files and included files, not at path dependencies.
-	- Notes:
-		- Code review 20261201.
-
 - A wallpaper cache file written again keeps its old mode
 	- ID: 2026120123113898
 	- Type: Bug
@@ -6254,6 +6237,78 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Acceptance signoff: Self-closed: the numbers are in the design doc and nothing is left to judge.
 	- Closed: 20261004-194634
 	- Closed reason: Done
+
+- Bring the knobs copy up to tukzmon's
+	- ID: 2026120307181801
+	- Type: Task
+	- Status: Closed
+	- Closed reason: Done
+	- Priority: Avg
+	- Opened: 20261203-071818
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- `knobs/src/lib.rs` matches tukzmon's again, with tukzmon's rounds of 2026-11-29 and 2026-12-02.
+		- 2026-11-29: a value typed below a short slider's range no longer gives a NaN slider position, a program preset's pick is trimmed, a setting or group id used twice is refused, and `PresetCache` builds each program preset once per refresh.
+		- 2026-12-02: a preset's "*" mark goes with its last change, so a reset, or setting a value back to the preset's own, drops it, and a save and load give back the same marks. Before, a color change made after a revert could be lost at Apply.
+	- Progress log:
+		- Verified: the knobs tests pass, with the 6 new ones dg4hg to dg4hn.
+	- Decisions:
+		- 20261203: SilkTerm's dialog doesn't use `PresetCache` yet. It needs no change to keep working, since `Env::preset_shared` has a default.
+	- Branch: knobs-sync
+	- Test case: dg4hg, dg4hh, dg4hj, dg4hk, dg4hm, dg4hn
+	- Closed: 20261203-0730
+
+- A change to knobs alone can keep the old build number
+	- ID: 2026120123113896
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Severity: Low
+	- Opened: 20261201-231138
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `BUILD_INPUTS` in `source/src/buildnum.rs` lists `../toolkit` but not `../knobs`, though knobs is built into the binary. After a change only under `knobs/`, build.rs doesn't run again, and the new binary keeps the old build number.
+	- Expected behavior: `BUILD_INPUTS` lists `../knobs` too.
+	- Reproduced: No. Read from the code.
+	- Origin: Found in the review of the shared toolkit change on branch `toolkit-move`, which added `../toolkit` to the list. The knobs gap is older than that change. Confirmed by reading.
+	- Sweep: Any other path dependency in `source/Cargo.toml`. The test that checks the list looks only at the Cargo files and included files, not at path dependencies.
+	- Notes:
+		- Code review 20261201.
+	- Actual cause: `../knobs` was never added to `BUILD_INPUTS`.
+	- Actual fix: `BUILD_INPUTS` lists `../knobs`, and dcq7f now checks every path dependency in `source/Cargo.toml`.
+	- Progress log:
+		- Verified: dcq7f failed with "the path dependency ../knobs is not watched" before the fix, and passes now.
+	- Branch: knobs-sync
+	- Test case: dcq7f
+	- Closed: 20261203-0730
+
+- `curl | bash` with no terminal reads its answer from the script itself, and exits 0 having done nothing
+	- ID: 2026120307181800
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Severity: Low
+	- Opened: 20261203-071818
+	- Opened by: CC
+	- Target OS: Linux, macOS
+	- Target version: rc.2
+	- Steps to reproduce: `setsid -w bash < install.bash`, with no `--yes`.
+	- Incorrect behavior: the question reads the script's next line as its answer, prints "Canceled. Nothing was changed." and exits 0.
+	- Expected behavior: it says there's no terminal to ask on and to run it with `--yes`, and exits 1.
+	- Reproduced: Yes, 20261203, under bash 5 and bash 3.2, with the stand-in release in `cicd/tests/install/run.bash`.
+	- Origin: tukzmon's code review 20261201 found it in tukzmon's copy of the installer, and noted SilkTerm's has it too.
+	- Actual cause: with no terminal, the question read stdin, which held the rest of the script.
+	- Actual fix: `install.bash` notes when bash reads the script from stdin, by `s` in `$-` on bash 4 and later, or an empty `BASH_SOURCE` with no `c` on bash 3.2. Then the question has nobody to ask. Installers 1.3.4.
+	- Progress log:
+		- Verified: the new stdin checks in dcbdz failed on the old script, under bash 5 and bash 3.2, and pass now. `bash -s -- --yes` with the script on stdin still installs.
+		- Verified: a relative TMPDIR was the other installer fault in tukzmon's review. SilkTerm's installer never changes folder, so it installs and cleans up with one. dcbdz checks that now.
+	- Sweep: `fConfirm` is the one question in `install.bash`. `install.ps1` reads no script from stdin.
+	- Branch: knobs-sync
+	- Test case: dcbdz
+	- Closed: 20261203-0730
 
 - Resources are restored when coming back to the XFCE4 desktop that holds a SilkTerm, with no focus and no pointer over it
 	- ID: 2026111010491300
