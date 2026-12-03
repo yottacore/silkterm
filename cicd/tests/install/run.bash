@@ -385,6 +385,46 @@ for opt in --release --target; do
 	fCheck "bash: and names the option" fSaid "${h}" "${opt} needs a value"
 done
 
+## install.bash read from stdin, as with curl | bash, and no terminal. $1 is the
+## home, $2 bash or bash32, and the rest go to bash, such as -s -- --yes. setsid
+## takes the terminal away, and docker gives none without -t.
+fStdin() {
+	local home="${1}" kind="${2}"; shift 2
+	local -a run=(setsid -w bash)
+	if [[ "${kind}" = "bash32" ]]; then
+		run=(docker run --rm -i --network none --memory 512m --memory-swap 512m --oom-score-adj 1000
+			--label silkterm-test=install -u "$(id -u):$(id -g)" -v "${work}:${work}"
+			-e HOME="${home}" -e TMPDIR="${home}/.tmp" -e PATH="${stubDir}:/usr/local/bin:/usr/bin:/bin"
+			-e STUB_DIR="${relDir}" -e STUB_API_CODE=200 -e STUB_LOG="${home}/.tmp/calls.log" "${bash32Image}" bash)
+	fi
+	mkdir -p "${home}/.tmp"
+	env -i PATH="${stubDir}:/usr/bin:/bin" HOME="${home}" TMPDIR="${home}/.tmp" STUB_DIR="${relDir}" STUB_API_CODE=200 \
+		STUB_LOG="${home}/.tmp/calls.log" "${run[@]}" "${@}" <"${root}/install.bash" >"${home}/out.log" 2>&1
+}
+## Without --yes the question used to read its answer from the script's next
+## line, say it was canceled, and exit 0.
+stdinKinds=(bash)
+if command -v docker >/dev/null 2>&1 && docker image inspect "${bash32Image}" >/dev/null 2>&1; then stdinKinds+=(bash32); fi
+for kind in "${stdinKinds[@]}"; do
+	h="${work}/${kind}-stdin"
+	rc=0; fStdin "${h}" "${kind}" || rc=$?
+	fCheck "${kind}: the script on stdin with no terminal fails" test "${rc}" -ne 0
+	fCheck "${kind}: and asks for --yes" fSaid "${h}" "Re-run with --yes"
+	fCheck "${kind}: and installs nothing" test ! -e "${h}/.local/bin/silkterm"
+	h="${work}/${kind}-stdin-yes"
+	fStdin "${h}" "${kind}" -s -- --yes || true
+	fCheck "${kind}: the script on stdin with --yes installs" fInstalled "${h}" 9.9.9
+done
+
+## A relative TMPDIR, read from the folder the installer runs in. Its temp
+## folder still goes at the end.
+h="${work}/bash-relative-tmp"
+mkdir -p "${h}/reltmp"
+( cd "${h}" && env -i PATH="${stubDir}:/usr/bin:/bin" HOME="${h}" TMPDIR=reltmp STUB_DIR="${relDir}" STUB_API_CODE=200 \
+	STUB_LOG="${h}/calls.log" bash "${root}/install.bash" --yes >"${h}/out.log" 2>&1 ) || true
+fCheck "bash: a relative TMPDIR installs" fInstalled "${h}" 9.9.9
+fCheck "bash: and leaves nothing in it" test -z "$(ls -A "${h}/reltmp")"
+
 ## install.ps1 without -Yes, where it can't ask. It used to say it was canceled
 ## and succeed. Read-Host throws under -NonInteractive, and with a terminal on stdin
 ## nothing else gives it away, so that case runs under a pty.

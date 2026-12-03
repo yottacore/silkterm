@@ -426,6 +426,19 @@ fn slider_scales_and_detents() {
 	assert_eq!(idle.snap_t(hour + 0.1, 0.02), hour + 0.1);
 }
 
+// Test ID: dg4hg
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn handle_at_the_end_past_its_range() {
+	let m = demo();
+	for id in ["ease_in", "ramp_down", "blur", "idle_min", "line_height"] {
+		let s = m.spec.at(id);
+		for (v, want) in [(s.min - 1000.0, 0.0), (s.min - 1.5, 0.0), (s.max + 1.5, 1.0), (s.max + 1000.0, 1.0)] {
+			assert_eq!(s.to_t(v), want, "{id} {:?} at {v}", s.scale);
+		}
+	}
+}
+
 // Test ID: ddqq9
 #[test]
 #[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -554,6 +567,67 @@ fn code_spec_checked() {
 	let errs = broken.finish().err().unwrap_or_default().join("\n");
 	assert!(errs.contains("gate nothing"), "{errs}");
 	assert!(errs.contains("no presets"), "{errs}");
+}
+
+// Test ID: dg4hh
+#[test]
+fn program_pick_trimmed() {
+	let mut m = shop();
+	let dark = Shop { dark: true };
+	m.set("theme", &text(" amber\t"), &dark);
+	assert_eq!(m.value("theme", &dark), text("amber"));
+	assert_eq!(m.shown_choice("theme", &dark), "Amber");
+	assert_eq!(m.value("bg", &dark), text("#201000"));
+	assert!(m.spec.valid(m.spec.at("theme"), &text("  ")).is_err(), "blank isn't a pick");
+}
+
+// Test ID: dg4hj
+#[test]
+fn one_id_twice_refused() {
+	let mut twice = (*shop().spec).clone();
+	twice.settings.push(plain("opener", Kind::Text, "links.other", text("")));
+	twice.groups.push(twice.groups[0].clone());
+	let errs = twice.finish().err().unwrap_or_default().join("\n");
+	assert!(errs.contains("opener: that id is another setting's too"), "{errs}");
+	assert!(errs.contains("group theme: that id is another group's too"), "{errs}");
+}
+
+// A program whose presets are counted as they're built.
+struct Counted {
+	shop: Shop,
+	builds: std::cell::Cell<usize>,
+}
+
+impl Env for Counted {
+	fn rule(&self, name: &str) -> Option<Value> {
+		self.shop.rule(name)
+	}
+	fn preset(&self, group: &str, key: &str) -> Option<Preset> {
+		self.builds.set(self.builds.get() + 1);
+		self.shop.preset(group, key)
+	}
+}
+
+// Test ID: dg4hk
+#[test]
+fn program_preset_built_once() {
+	let mut m = shop();
+	let bare = Counted { shop: Shop { dark: true }, builds: 0.into() };
+	m.set("bg", &text("#123456"), &bare);
+	m.fill_custom("theme", &bare);
+	bare.builds.set(0);
+	let cache = PresetCache::new(&bare);
+	for _ in 0..4 {
+		for id in ["theme", "bg", "opener"] {
+			let _ = (m.value(id, &cache), m.source(id, &cache), m.can_reset(id, &cache), m.shown_choice(id, &cache));
+		}
+	}
+	assert_eq!(bare.builds.get(), 1, "one key asked for");
+	assert_eq!(m.value("bg", &cache), m.value("bg", &bare), "the same answer");
+	assert_eq!(cache.preset("theme", "silk").map(|p| p.label), Some("SilkTerm".into()));
+	bare.builds.set(0);
+	let _ = m.dump(&bare);
+	assert_eq!(bare.builds.get(), 1, "a dump builds each preset once");
 }
 
 // Test ID: dfek0
@@ -761,4 +835,96 @@ fn default_value_not_stored() {
 	m.set("profile", &text(CUSTOM), &DESK);
 	m.set("strength", &int(50), &DESK);
 	assert_eq!(m.values.own.get("strength"), Some(&int(50)));
+}
+
+// A preset's "*" mark goes with its last change, however the change went, so
+// a save and a load give back the same marks.
+// Test ID: dg4hm
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+fn star_mark_goes_with_last_change() {
+	let mut m = demo();
+	m.set("strength", &int(80), &DESK);
+	assert_eq!(m.values.changed_on.get("perf").map(String::as_str), Some("high"));
+	m.reset("strength", &DESK);
+	assert_eq!(m.values.changed_on.get("perf"), None, "the reset arrow");
+	m.set("strength", &int(80), &DESK);
+	m.set("strength", &int(50), &DESK);
+	assert_eq!(m.values.changed_on.get("perf"), None, "set back to High's own value");
+	m.set("bg", &text("#101014"), &DESK);
+	assert_eq!(m.values.changed_on.get("theme"), None, "set to Dark's own value");
+	// a reset under a temporary preset leaves the other changes it hides
+	m.set("strength", &int(80), &DESK);
+	m.set("radius", &int(9), &DESK);
+	m.set("profile", &text("remote"), &DESK);
+	m.reset("strength", &DESK);
+	m.temporary("perf", None);
+	assert_eq!(m.changed("perf", &DESK), ["radius"]);
+	// a kept block none of whose values can be read marks nothing
+	let back = Model::load(m.spec.clone(), "kept:\n\tchanges:\n\t\tperf:\n\t\t\tpreset: high\n\t\t\tvalues:\n\t\t\t\ttext:\n\t\t\t\t\tscrim:\n\t\t\t\t\t\tstrength: 400\n", "");
+	assert_eq!(back.values.changed_on.get("perf"), None, "{:?}", back.values);
+}
+
+// Over random edits, a group is marked as changed on a preset only while it
+// has a change, and a save reads back with the same changes and marks.
+// Test ID: dg4hn
+#[test]
+#[cfg_attr(miri, ignore = "too slow under Miri")]
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_wrap, reason = "a die roll picks a value inside a setting's range")]
+fn star_marks_round_trip() {
+	let spec = demo().spec;
+	let groups: Vec<(String, String, Vec<String>)> = spec.groups.iter().map(|g| (g.id.clone(), g.chooser.clone(), g.members.clone())).collect();
+	for seed in 0..256u64 {
+		let mut state = seed;
+		let mut dice = |n: usize| {
+			// splitmix64
+			state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+			let mut z = state;
+			z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+			z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+			((z ^ (z >> 31)) % n as u64) as usize
+		};
+		let mut m = Model::new(Arc::clone(&spec));
+		let mut log = Vec::new();
+		for _ in 0..24 {
+			let (_, chooser, members) = &groups[dice(groups.len())];
+			let id = &members[dice(members.len())];
+			let s = spec.at(id);
+			match dice(5) {
+				0 => {
+					let options = &spec.at(chooser).options;
+					let key = &options[dice(options.len())].0;
+					log.push(format!("pick {key}"));
+					m.set(chooser, &text(key), &DESK);
+				}
+				1 => {
+					log.push(format!("reset {id}"));
+					m.reset(id, &DESK);
+				}
+				2 => {
+					log.push(format!("same {id}"));
+					let v = m.value(id, &DESK);
+					m.set(id, &v, &DESK);
+				}
+				_ => {
+					let v = match s.kind {
+						Kind::Bool => Value::Bool(dice(2) == 0),
+						Kind::Int | Kind::Float => int(s.min as i64 + dice((s.max - s.min) as usize + 1) as i64),
+						Kind::Color => text(&format!("#{:06x}", dice(0x100_0000))),
+						_ => m.value(id, &DESK),
+					};
+					log.push(format!("set {id} {v:?}"));
+					m.set(id, &v, &DESK);
+				}
+			}
+			for (g, _, members) in &groups {
+				let marked = m.values.changed_on.contains_key(g);
+				let changed = members.iter().any(|x| m.values.changes.contains_key(x));
+				assert!(!marked || changed, "seed {seed}: {g} marked with no change, after {log:?}");
+			}
+		}
+		let (config, state) = m.save(&DESK);
+		let back = Model::load(Arc::clone(&spec), &config, &state);
+		assert_eq!((&back.values.changes, &back.values.changed_on), (&m.values.changes, &m.values.changed_on), "seed {seed}, after {log:?}\n{config}");
+	}
 }

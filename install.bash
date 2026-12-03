@@ -23,7 +23,7 @@
 
 ##	•••••••••••••••••••  Per-project settings - edit only these  ••••••••••••••••••
 
-installerVersion="1.3.3"
+installerVersion="1.3.4"
 ownerRepo="yottacore/silkterm"
 appName="SilkTerm"
 exeName="silkterm"
@@ -356,12 +356,16 @@ function fCleanup() {
 ##	0 = yes, 1 = no, 2 = couldn't ask at all.
 ##	The terminal is read first because the `curl ... | bash` form leaves the
 ##	script itself on stdin, and reading the answer from there would eat it. The
-##	stdin fallback keeps a piped `echo y | ...` working.
+##	stdin fallback keeps a piped `echo y | ...` working, and is skipped when
+##	bash reads the script from stdin, or the answer would be its next line.
+scriptOnStdin=0
 function fConfirm() {
 	local answer=""
 	printf "%s [y/N]: " "${1}"
 	if { : </dev/tty; } 2>/dev/null; then
 		read -r answer </dev/tty || { echo; return 2; }
+	elif [[ "${scriptOnStdin}" = "1" ]]; then
+		echo; return 2
 	else
 		read -r answer || { echo; return 2; }
 	fi
@@ -644,6 +648,9 @@ function fMain() {
 set -u -e -E -o pipefail
 shopt -s inherit_errexit 2>/dev/null || true
 if [[ "${BASH_SOURCE[0]:-}" = "${0}" ]] || [[ -z "${BASH_SOURCE[0]:-}" ]]; then
+	##	Whether bash reads the script from stdin, as with curl | bash. bash 4 and
+	##	later put s in $-, and 3.2 only leaves BASH_SOURCE empty, as bash -c does too.
+	case "$-" in *s*) scriptOnStdin=1 ;; *c*|*i*) ;; *) [[ -n "${BASH_SOURCE[0]:-}" ]] || scriptOnStdin=1 ;; esac
 	##	"$@" with no arguments is an unbound-variable error under `set -u` on
 	##	bash 3.2 (the macOS system bash), so only pass it when there is one.
 	if [[ "$#" -gt 0 ]]; then fMain "${@}"; else fMain; fi
@@ -667,3 +674,5 @@ fi
 ##		- 20261119: Versions compare without a subshell per field.
 ##		- 20261120 JC: A launcher that wraps the program in sh -c, or names it bare,
 ##		  is kept on upgrade.
+##		- 20261203: With the script on stdin and no terminal, it doesn't read its
+##		  answer from the script.

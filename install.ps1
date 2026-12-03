@@ -55,7 +55,7 @@ param(
 
 ##	===================  Per-project settings - edit only these  ==================
 
-$installerVersion = '1.3.3'
+$installerVersion = '1.3.4'
 $ownerRepo        = 'yottacore/silkterm'
 $appName          = 'SilkTerm'
 $exeName          = 'silkterm'
@@ -966,3 +966,4 @@ if ($state.failed -and $runningAsScriptFile) { exit 1 }
 ##		- 20261120 JC: A launcher that wraps the program in sh -c, or names it bare,
 ##		  is kept on upgrade.
 
+##		- 20261203: Version kept in step with install.bash.

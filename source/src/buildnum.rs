@@ -21,6 +21,7 @@ const BUILD_INPUTS: &[&str] = &[
 	"../shell-integration.md",
 	"../usage.md",
 	"../toolkit",
+	"../knobs",
 ];
 
 #[cfg(test)]
@@ -114,7 +115,8 @@ mod tests {
 	}
 
 	// Every file the code pulls in with include_bytes! or include_str! sits under
-	// one of the inputs, and so do the lock file and both manifests.
+	// one of the inputs, and so do the lock file, both manifests and every path
+	// dependency.
 	// Test ID: dcq7f
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -125,6 +127,13 @@ mod tests {
 		let covered = |file: &std::path::Path| inputs.iter().any(|input| file.starts_with(input));
 		for needed in ["Cargo.toml", "../Cargo.toml", "../Cargo.lock"] {
 			assert!(covered(&real(&crate_dir.join(needed))), "{needed} is not watched");
+		}
+		let manifest = std::fs::read_to_string(crate_dir.join("Cargo.toml")).unwrap();
+		let needle = "{ path = \"";
+		for (at, _) in manifest.match_indices(needle) {
+			let rest = &manifest[at + needle.len()..];
+			let dep = &rest[..rest.find('"').unwrap()];
+			assert!(covered(&real(&crate_dir.join(dep))), "the path dependency {dep} is not watched");
 		}
 		let mut dirs = vec![crate_dir.join("src")];
 		let mut seen = 0;
