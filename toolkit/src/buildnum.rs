@@ -103,16 +103,31 @@ pub fn tree_is_clean(dir: &std::path::Path, paths: &[&str]) -> Option<bool> {
 }
 
 /// Prints the `cargo:rerun-if-changed` lines that make cargo run build.rs again
-/// after a commit or a checkout. The paths come from git, so a worktree works.
+/// after a commit or a checkout.
 pub fn rerun_on_head(dir: &std::path::Path) {
-	for name in ["HEAD", "packed-refs"] {
-		if let Some(path) = git_path(dir, name) {
-			println!("cargo:rerun-if-changed={path}");
-		}
+	for path in head_watch_paths(dir) {
+		println!("cargo:rerun-if-changed={}", path.display());
 	}
-	if let Some(path) = git_output(dir, &["symbolic-ref", "-q", "HEAD"]).and_then(|branch| git_path(dir, &branch)) {
-		println!("cargo:rerun-if-changed={path}");
-	}
+}
+
+/// What `rerun_on_head` watches for HEAD, packed-refs, and the branch's loose
+/// ref. The paths come from git, so a worktree works.
+#[must_use]
+pub fn head_watch_paths(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+	let Some(top) = git_output(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).map(std::path::PathBuf::from) else {
+		return Vec::new();
+	};
+	let branch = git_output(dir, &["symbolic-ref", "-q", "HEAD"]);
+	// Cargo reruns build.rs on every build while a watched path is missing, and
+	// packed-refs or a loose ref often is. So a missing one is watched through
+	// the nearest folder above it, but never the git dir, which cargo would scan
+	// in full.
+	["HEAD", "packed-refs"]
+		.into_iter()
+		.chain(branch.as_deref())
+		.filter_map(|name| git_path(dir, name))
+		.filter_map(|path| std::path::Path::new(&path).ancestors().take_while(|p| p.starts_with(&top) && *p != top).find(|p| p.exists()).map(std::path::Path::to_path_buf))
+		.collect()
 }
 
 fn git_path(dir: &std::path::Path, name: &str) -> Option<String> {

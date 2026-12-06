@@ -39,6 +39,35 @@ pub fn replace_file_unsynced(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	replace(path, bytes, false)
 }
 
+/// Removes the temp files [`replace_file`] left in `dir` when its process died between the write and the rename, once they're older than `age`. Each write takes a new temp name, so nothing else reuses or clears them. A temp file younger than `age` may be a write still going. Links and folders are left alone.
+pub fn sweep_stale(dir: &Path, age: std::time::Duration) {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return;
+	};
+	let now = std::time::SystemTime::now();
+	for entry in entries.flatten() {
+		if !entry.file_name().to_str().is_some_and(is_temp_name) {
+			continue;
+		}
+		let Ok(meta) = entry.metadata() else {
+			continue;
+		};
+		let stale = meta.modified().ok().and_then(|at| now.duration_since(at).ok()).is_some_and(|old| old >= age);
+		if meta.is_file() && stale {
+			let _ = fs::remove_file(entry.path());
+		}
+	}
+}
+
+// The `.<name>.<pid>-<n>.tmp` that create_temp makes.
+fn is_temp_name(name: &str) -> bool {
+	let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+	name.strip_suffix(".tmp")
+		.and_then(|stem| stem.strip_prefix('.'))
+		.and_then(|rest| rest.rsplit_once('.'))
+		.is_some_and(|(file, tag)| !file.is_empty() && tag.split_once('-').is_some_and(|(pid, n)| digits(pid) && digits(n)))
+}
+
 fn replace(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
 	let Some(name) = path.file_name() else {
 		return Err(io::Error::new(ErrorKind::InvalidInput, format!("{} names no file", path.display())));

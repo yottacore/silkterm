@@ -144,6 +144,26 @@ pub fn utc_offset_secs(unix_secs: i64) -> i64 {
 }
 
 #[cfg(all(unix, target_pointer_width = "64", not(miri)))]
+static READ_ZONE: std::sync::Once = std::sync::Once::new();
+
+/// Reads `TZ` again, for a test that changed it. Otherwise the zone is read once
+/// a process, at the first local time. Call it on the thread that set `TZ`,
+/// after setting it. Where local time doesn't come from the C library, such as
+/// on Windows or under Miri, it does nothing.
+pub fn reread_time_zone() {
+	#[cfg(all(unix, target_pointer_width = "64", not(miri)))]
+	{
+		unsafe extern "C" {
+			fn tzset();
+		}
+		// SAFETY: tzset takes nothing. It reads TZ, which only the calling test
+		// changes, and the C library locks its zone state against localtime_r on
+		// other threads.
+		unsafe { tzset() };
+	}
+}
+
+#[cfg(all(unix, target_pointer_width = "64", not(miri)))]
 fn zone_offset(unix_secs: i64) -> Option<i64> {
 	// The 9 POSIX fields, then tm_gmtoff and tm_zone, which glibc, musl, macOS
 	// and the BSDs all have, in this order. Every 64-bit unix has a 64-bit
@@ -164,9 +184,11 @@ fn zone_offset(unix_secs: i64) -> Option<i64> {
 		zone: *const std::ffi::c_char,
 	}
 	unsafe extern "C" {
-		fn tzset();
 		fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
 	}
+	// tzset reads TZ through getenv, which races a test that sets TZ while other
+	// threads make stamps, so it runs once a process unless a test asks again.
+	READ_ZONE.call_once(reread_time_zone);
 	let mut tm = Tm {
 		sec: 0,
 		min: 0,
@@ -180,13 +202,9 @@ fn zone_offset(unix_secs: i64) -> Option<i64> {
 		gmtoff: 0,
 		zone: std::ptr::null(),
 	};
-	// SAFETY: tzset takes nothing and only rereads TZ, so a changed zone counts.
-	// localtime_r reads the one time it's handed and writes only into tm, a live
-	// local with the C library's layout.
-	let filled = unsafe {
-		tzset();
-		!localtime_r(&raw const unix_secs, &raw mut tm).is_null()
-	};
+	// SAFETY: localtime_r reads the one time it's handed and writes only into tm,
+	// a live local with the C library's layout.
+	let filled = unsafe { !localtime_r(&raw const unix_secs, &raw mut tm).is_null() };
 	// a field out of range means the layout guess was wrong
 	(filled && (0..=11).contains(&tm.mon) && (1..=31).contains(&tm.mday)).then_some(tm.gmtoff)
 }

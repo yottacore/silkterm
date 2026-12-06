@@ -16288,19 +16288,17 @@ mod peer_tests {
 		// enough east it is already the 16th.
 		#[cfg(unix)]
 		{
-			unsafe extern "C" {
-				fn tzset();
-			}
 			let noon = 1_781_524_800;
 			let read = |zone: Option<&str>| {
-				// SAFETY: no other test touches TZ, and tzset only rereads it.
+				// SAFETY: no other test touches TZ.
 				unsafe {
 					match zone {
 						Some(zone) => std::env::set_var("TZ", zone),
 						None => std::env::remove_var("TZ"),
 					}
-					tzset();
 				}
+				// the kit reads TZ once a process otherwise
+				toolkit::time::reread_time_zone();
 				local_date(noon)
 			};
 			assert_eq!(read(Some("UTC")), "2026-06-15");
