@@ -3265,6 +3265,8 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Expected behavior: debfd changes `TZ` only where no other thread reads it, such as in a child process of its own.
 	- Reproduced: No. Read from the code.
 	- Origin: The shared toolkit change on branch `toolkit-move`, through the `tzset` call in the shared toolkit's `time.rs`. Plausible.
+	- Progress log:
+		- 20261205: Since the shared toolkit change on branch `kit-sync2`, the toolkit calls `tzset` once a process, at the first local time, and debfd calls the toolkit's `reread_time_zone` after it sets `TZ`. With glibc, a race is left only when another test asks for its first local time while debfd is changing `TZ`. On macOS, `localtime_r` reads `TZ` on every call, so the race there is the same as before. debfd's safety note now says only that no other test touches `TZ`, but other tests still read it through local time. Plausible.
 	- Notes:
 		- Code review 20261201.
 		- If the fix goes in the shared toolkit rather than in debfd, it goes in the shared copy first.
@@ -3285,6 +3287,39 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Origin: Seen in the gates for the shared toolkit change on branch `toolkit-move`. It's older than that change. Confirmed.
 	- Notes:
 		- Code review 20261201.
+
+- SilkTerm's own settings, state, and cache folders take a relative XDG value, which the shared toolkit now ignores
+	- ID: 2026120523013440
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261205-230134
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: SilkTerm reads `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME` itself, and a relative value puts its files under whatever folder it was started in. The shared toolkit's `home_dir` and XDG folders now ignore a relative value, as the XDG spec says. So a relative `HOME` counts as unset, but a relative `XDG_CONFIG_HOME` still moves the settings file.
+	- Expected behavior: SilkTerm ignores a relative XDG value, the same as the shared toolkit, and uses the folder it would use without one.
+	- Reproduced: No. Read from the code.
+	- Origin: Older than the shared toolkit change on branch `kit-sync2`. Since that change, the toolkit ignores a relative value, and SilkTerm's own reads are as they were. Plausible.
+	- Sweep: `env_config_path`, `data_dir`, `native_data_dir`, `state_dir`, `cache_dir`, and the test-only `may_write` in `source/src/config.rs`. `vramdbg` in `source/src/app/vt.rs` reads `HOME` directly.
+	- Notes:
+		- Code review 20261205.
+
+- The script test helpers ignore a `TMPDIR` inside `<HOST_TEMP>/silkterm`, which the Rust test helper now uses as its base
+	- ID: 2026120523013442
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261205-230134
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: When `TMPDIR` is a folder inside `<HOST_TEMP>/silkterm`, the Rust tests now make their run folder in it, so the pipeline's cleanup of its own run folder also cleans up theirs. `_testdir.bash`, `_testdir.py`, and `_testdir.ps1` still make theirs right under `<HOST_TEMP>/silkterm`. They differ only when `SILKTERM_TEST_DIR` isn't handed down, and SilkTerm's pipeline always hands it down.
+	- Expected behavior: The 3 script helpers take a `TMPDIR` inside `<HOST_TEMP>/silkterm` as their base, with its links resolved, as the Rust helper does.
+	- Reproduced: Yes, for the bash and Python helpers, 20261205. With `TMPDIR` set to a folder inside `<HOST_TEMP>/silkterm`, each one made its run folder beside that folder rather than in it.
+	- Origin: The shared toolkit change on branch `kit-sync2`. Only the Rust helper was changed there. Confirmed.
+	- Notes:
+		- Code review 20261205.
 
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953
@@ -3504,6 +3539,22 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Origin: The shared toolkit change on branch `toolkit-move`. Plausible.
 	- Notes:
 		- Code review 20261201.
+
+- The comment on `same_to_save` describes a knobs behavior that's gone
+	- ID: 2026120523013444
+	- Type: Task
+	- Status: Queued
+	- Priority: Low
+	- Opened: 20261205-230134
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- The comment on `same_to_save` in `source/src/settings_ui.rs` says knobs keeps the preset a group's changes were made on after the last of them is put back. Since the knobs sync of 20261203, knobs drops that preset mark when the last change is put back, and dg4hm pins it. The case the comment explains no longer comes up, so the clone it describes is harmless but isn't needed.
+		- Bring the comment up to date, and drop the clone if nothing else needs it.
+	- Origin: Older than the shared toolkit change on branch `kit-sync2`. The comment went stale with the knobs sync in 3c896f45, 20261203, which is already on `dev`. Confirmed by dg4hm.
+	- Notes:
+		- Code review 20261205.
 
 - The window doesn't paint while the GPU is busy or short on memory, and stays blank after the load ends
 	- ID: 2026100312470535
