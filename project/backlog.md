@@ -73,6 +73,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
+- Linux: windows on another desktop keep their GPU memory, and take it back whenever their shell prints
+	- ID: 2026120815261697
+	- Type: Bug
+	- Status: Started
+	- Severity: Critical
+	- Opened: 20261208-152616
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: Several running instances, unfocused behind other windows and not on the current virtual desktop for over 2 minutes, don't give up resources. Some pop in and out of high GPU memory use and back to low.
+	- Expected behavior: If the window isn't visible, however that can be determined, including minimized, desktop visibility, and-or desktop locked, take its memory back using the lower of the two timers. X11 can't tell if a window is merely fully obscured. If necessary, be smarter about tmux, if that's part of the problem.
+	- Reproduced: 20261208 on b23, X11 and xfwm4, 11 dogfood instances all on other desktops. The 4 still holding about 93 MiB each were each reading about 1.5 KB/s of output from a busy program in tmux. The 7 quiet ones had let go.
+	- Actual cause: winit reports occlusion on X11 only from VisibilityNotify, which X never sends for a window that is unmapped, as xfwm4 does to windows on other desktops. So a window on another desktop counted as shown. It waited "Minutes otherwise", and any output started the wait over, or took a released device straight back. tmux isn't part of it.
+
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
 	- Type: Feature
