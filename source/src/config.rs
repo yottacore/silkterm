@@ -744,7 +744,7 @@ pub struct Settings {
 	pub tab_text: String,               // what a tab says, as a template (tabtitle, template)
 	pub title_shows_tab: bool,          // let the window title fall back to what the tab says
 	pub idle_release: bool,             // let the GPU device go after a long idle (app/idle.rs, release_gpu)
-	pub idle_release_hidden_min: usize, // ...after this long minimized or covered
+	pub idle_release_hidden_min: usize, // ...after this long out of sight, or idle_release_min if shorter
 	pub idle_release_min: usize,        // ...or this long merely unfocused and quiet
 	pub software_rendering: bool,       // draw on the CPU even with a graphics card (gfx::wanted)
 	pub tab_regular_pct: f32,           // a tab's ordinary width, as a % of the window's width
@@ -7247,7 +7247,7 @@ window:
 
 	## Let go of graphics memory while the window sits idle, and grab it back
 	## when it's used. Waits are in minutes, first for a hidden window, second
-	## for an unfocused quiet one.
+	## for an unfocused quiet one. A hidden window takes the shorter of the 2.
 	# idle_release: true  ## Default
 	# idle_release_hidden_min: 1  ## Default
 	# idle_release_min: 240  ## Default

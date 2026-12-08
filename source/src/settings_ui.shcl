@@ -1085,7 +1085,7 @@ rows:
 		whole: true
 		setting: window.idle_release_hidden_min
 		gate: IdleRelease
-		help: "How long a minimized or covered window waits before freeing memory. On Windows, getting it back can take about a second."
+		help: "How long a window that can't be seen waits before freeing memory: minimized, on another desktop, covered, or behind a locked screen. Minutes otherwise is used instead when it's shorter. On Windows, getting it back can take about a second."
 
 	IdleMin:
 		label: Minutes otherwise
