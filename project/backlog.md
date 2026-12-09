@@ -2400,6 +2400,29 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It covers the left half only now. alacritty, kitty and wezterm draw it 2 cells wide.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- Build for FreeBSD
+	- ID: 2026120817080374
+	- Type: Feature
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261208-170803
+	- Opened by: JC
+	- Assigned to: CC
+	- Related IDs: 2026120816594834
+	- Target OS: FreeBSD
+	- Target version: rc.2
+	- Requirements:
+		- Cross-build silkterm for FreeBSD x86_64 from the Linux box.
+		- Launch it on vmFreeBSD.
+		- If both work, add FreeBSD to the build matrix, and a FreeBSD row to the release notes table.
+		- If the link fails, say why here, and replace the old reason in design.md.
+	- Notes:
+		- design.md defers BSD for want of a FreeBSD sysroot. That's stale: zig 0.16 links a C test program for FreeBSD 14 without one, and the Rust target is installed.
+		- Clippy for FreeBSD has passed once. silkterm itself hasn't been linked for it yet.
+		- About 160 Linux-only code paths would be left out. One known gap is a window manager's fullscreen not being seen, since the X11 monitor code is Linux-only.
+		- The installers refuse BSD now, since there's no published build.
+		- Still to decide: a plain binary or a `.pkg`.
+
 - A launch's messages name a line one above where the file has it, after a refused save
 	- ID: 2026112612350000
 	- Type: Bug
