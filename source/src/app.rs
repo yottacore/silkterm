@@ -3653,6 +3653,9 @@ impl ApplicationHandler<UserEvent> for App {
 			// Visible again after a console return or a compositor remap, so probe
 			// now too, since a console switch doesn't always give the focus back.
 			WindowEvent::Occluded(occluded) => {
+				if occluded != state.occluded {
+					idledbg(if occluded { "occluded, as the desktop says" } else { "no longer occluded" });
+				}
 				state.occluded = occluded;
 				if !occluded {
 					// nothing was drawn while hidden, so catch up in one frame

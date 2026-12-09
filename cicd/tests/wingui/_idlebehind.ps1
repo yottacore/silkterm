@@ -150,9 +150,9 @@ foreach ($arm in $idleArms) {
 		$shown = $false
 		for ($i = 0; $i -lt 20 -and -not $shown; $i++) {
 			Start-Sleep -Milliseconds 250
-			$shown = (fLog $err) -match 'not covered'
+			$shown = (fLog $err) -match 'seen again'
 		}
-		[void](fCheck "$arm shown again once the other window moves off it" ($shown -and -not ((fLog $err) -match 'not covered: focused')))
+		[void](fCheck "$arm shown again once the other window moves off it, without the focus" ($shown -and -not (fForegroundIsOurs $h)))
 		fNote "$arm moved off, foreground ours: $(fForegroundIsOurs $h)"
 		if ($seethru -and $released) {
 			$back = $false
@@ -167,14 +167,14 @@ foreach ($arm in $idleArms) {
 		##	makes one and moves to it, and switching back to it and closing it
 		##	ends up back here.
 		$log = fLog $err
-		$hid = ([regex]::Matches($log, 'covered by other windows')).Count
-		$showed = ([regex]::Matches($log, 'not covered')).Count
+		$hid = ([regex]::Matches($log, 'cloaked, as on another virtual desktop')).Count
+		$showed = ([regex]::Matches($log, 'seen again')).Count
 		fPress "ctrl+win+d"
 		Start-Sleep -Seconds 3
-		$away = ([regex]::Matches((fLog $err), 'covered by other windows')).Count -gt $hid
+		$away = ([regex]::Matches((fLog $err), 'cloaked, as on another virtual desktop')).Count -gt $hid
 		fPress "ctrl+win+left"
 		Start-Sleep -Seconds 3
-		$back = ([regex]::Matches((fLog $err), 'not covered')).Count -gt $showed
+		$back = ([regex]::Matches((fLog $err), 'seen again')).Count -gt $showed
 		fPress "ctrl+win+right"
 		Start-Sleep -Seconds 1
 		fPress "ctrl+win+f4"
@@ -206,3 +206,4 @@ foreach ($arm in $idleArms) {
 ##	History:
 ##		- 20261125 JC: Created, from idlebehind.ps1, with all covered arms.
 ##		- 20261125 JC: Transparency on, partly in view: lets go of all but its device and swapchain, and keeps its last frame up.
+##		- 20261208: The log's new words for shown again and for another virtual desktop.

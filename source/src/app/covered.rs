@@ -332,10 +332,12 @@ mod win {
 	use std::cell::{Cell, RefCell};
 	use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 	use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-	use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn};
-	use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+	use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn, MONITOR_DEFAULTTONULL, MonitorFromRect};
+	use windows_sys::Win32::System::RemoteDesktop::{WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSActive, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
+	use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, DESKTOP_READOBJECTS, GetThreadDesktop, GetUserObjectInformationW, HDESK, OpenInputDesktop, UOI_NAME};
+	use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 	use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-	use windows_sys::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP};
+	use windows_sys::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP};
 	use winit::event_loop::EventLoopProxy;
 	use winit::window::Window;
 
@@ -355,13 +357,13 @@ mod win {
 	const RANGES: [(u32, u32); 4] = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER), (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_STATECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
 
 	unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
-		// a top-level window itself, not a caret, a cursor, or a control
-		if hwnd.is_null() || object != OBJID_WINDOW || child != CHILDID_SELF as i32 {
+		// a top-level window itself, not a caret, a cursor, or a control, or a switch of desktop object, as a lock or unlock makes
+		if event != EVENT_SYSTEM_DESKTOPSWITCH && (hwnd.is_null() || object != OBJID_WINDOW || child != CHILDID_SELF as i32) {
 			return;
 		}
 		// SAFETY: any handle may be asked about; a stale one gives null, which
 		// a closed window's handle already is
-		if event != EVENT_OBJECT_DESTROY && unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+		if event != EVENT_OBJECT_DESTROY && event != EVENT_SYSTEM_DESKTOPSWITCH && unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
 			return;
 		}
 		if !STALE.replace(true) {
@@ -384,8 +386,10 @@ mod win {
 
 	#[derive(Debug)]
 	pub(in crate::app) struct Cover {
-		covered: bool,
+		why: Option<&'static str>,
 		stale: bool,
+		// desktop switches, and our own windows shown and hidden, kept while focused too, since a lock or a desktop manager can put away a focused window
+		always: Vec<HWINEVENTHOOK>,
 		hooks: Vec<HWINEVENTHOOK>,
 		// location changes, only from the processes whose windows cover this one
 		follow: Vec<(u32, HWINEVENTHOOK)>,
@@ -394,7 +398,7 @@ mod win {
 	impl Cover {
 		pub(in crate::app) fn new(proxy: &EventLoopProxy<UserEvent>) -> Self {
 			WAKE.with_borrow_mut(|wake| *wake = Some(proxy.clone()));
-			Cover { covered: false, stale: true, hooks: Vec::new(), follow: Vec::new() }
+			Cover { why: None, stale: true, always: Vec::new(), hooks: Vec::new(), follow: Vec::new() }
 		}
 
 		/// Something about this window moved: look again on the next check.
@@ -411,31 +415,34 @@ mod win {
 		/// Whether the window is all covered, or on another virtual desktop.
 		/// Looks again only after a hook or `touch` said something changed.
 		pub(in crate::app) fn check(&mut self, window: &Window, focused: bool) -> bool {
-			if focused {
-				if !self.hooks.is_empty() || !self.follow.is_empty() {
-					self.unhook();
-				}
-				if self.covered {
-					super::super::idle::idledbg("not covered: focused");
-				}
-				self.covered = false;
+			if self.always.is_empty() {
+				// SAFETY: plain call
+				let own = unsafe { GetCurrentProcessId() };
+				self.always = [(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, 0), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, own)].iter().filter_map(|&(min, max, pid)| hook(min, max, pid)).collect();
 				self.stale = true;
-				return false;
 			}
-			if self.hooks.is_empty() {
+			if focused && (!self.hooks.is_empty() || !self.follow.is_empty()) {
+				self.unhook_cover();
+				self.stale = true;
+			} else if !focused && self.hooks.is_empty() {
 				self.hooks = RANGES.iter().filter_map(|&(min, max)| hook(min, max, 0)).collect();
 				self.stale = true;
 			}
 			if !(STALE.replace(false) | std::mem::take(&mut self.stale)) {
-				return self.covered;
+				return self.why.is_some();
 			}
-			let (covered, pids) = hwnd_of(window).map_or((false, Vec::new()), look);
-			if covered != self.covered {
-				super::super::idle::idledbg(if covered { "covered by other windows" } else { "not covered" });
+			// a focused window isn't covered, but can still be locked away
+			let (why, pids) = match hwnd_of(window) {
+				Some(me) if focused => (away(me), Vec::new()),
+				Some(me) => look(me),
+				None => (None, Vec::new()),
+			};
+			if why != self.why {
+				super::super::idle::idledbg(why.unwrap_or("seen again"));
 			}
-			self.covered = covered;
+			self.why = why;
 			self.follow_only(&pids);
-			covered
+			why.is_some()
 		}
 
 		// Location changes from exactly these processes.
@@ -456,7 +463,7 @@ mod win {
 			}
 		}
 
-		fn unhook(&mut self) {
+		fn unhook_cover(&mut self) {
 			for h in self.hooks.drain(..) {
 				unhook(h);
 			}
@@ -468,7 +475,10 @@ mod win {
 
 	impl Drop for Cover {
 		fn drop(&mut self) {
-			self.unhook();
+			self.unhook_cover();
+			for h in self.always.drain(..) {
+				unhook(h);
+			}
 		}
 	}
 
@@ -568,14 +578,84 @@ mod win {
 		1
 	}
 
-	// Covered, and the processes whose windows cover it. On another virtual
-	// desktop it's hidden with nothing to follow: coming back uncloaks it.
-	fn look(me: HWND) -> (bool, Vec<u32>) {
+	// Out of sight whatever is above it. Virtual desktops cloak a window, and third-party ones hide it or park it off every monitor. A lock, a disconnected remote session, or another desktop object, as Sysinternals Desktops makes, leave nothing of it on the screen.
+	fn away(me: HWND) -> Option<&'static str> {
 		if cloaked(me) {
-			return (true, Vec::new());
+			return Some("cloaked, as on another virtual desktop");
+		}
+		// SAFETY: the live window's own handle
+		if unsafe { IsWindowVisible(me) } == 0 {
+			return Some("hidden, as a desktop manager does on another desktop");
+		}
+		if let Some(at) = client_on_screen(me) {
+			let r = RECT { left: at.l, top: at.t, right: at.r, bottom: at.b };
+			// SAFETY: a plain rectangle
+			if unsafe { MonitorFromRect(&raw const r, MONITOR_DEFAULTTONULL) }.is_null() {
+				return Some("off every monitor, as a desktop manager parks it");
+			}
+		}
+		if let Some(why) = session_away() {
+			return Some(why);
+		}
+		if !on_input_desktop() {
+			return Some("another desktop object has the screen");
+		}
+		None
+	}
+
+	fn session_away() -> Option<&'static str> {
+		let mut buf: *mut u16 = std::ptr::null_mut();
+		let mut len = 0u32;
+		// SAFETY: plain out values; the buffer is the system's, read only if it's a whole WTSINFOEXW, and freed with its own call
+		unsafe {
+			if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &raw mut buf, &raw mut len) == 0 || buf.is_null() {
+				return None;
+			}
+			let info = (len as usize >= size_of::<WTSINFOEXW>()).then(|| buf.cast::<WTSINFOEXW>().read_unaligned());
+			WTSFreeMemory(buf.cast());
+			let level = info.filter(|i| i.Level == 1)?.Data.WTSInfoExLevel1;
+			if level.SessionState != WTSActive {
+				Some("the session is disconnected")
+			} else if level.SessionFlags == WTS_SESSIONSTATE_LOCK as i32 {
+				Some("the session is locked")
+			} else {
+				None
+			}
+		}
+	}
+
+	// False only when the desktop object taking input is known and isn't this thread's. One that can't be opened, such as the secure desktop, is left to the session check.
+	fn on_input_desktop() -> bool {
+		fn name(desk: HDESK) -> Option<Vec<u16>> {
+			let mut buf = [0u16; 256];
+			let mut needed = 0u32;
+			// SAFETY: a desktop handle and a buffer whose size is given
+			let ok = unsafe { GetUserObjectInformationW(desk, UOI_NAME, buf.as_mut_ptr().cast(), size_of_val(&buf) as u32, &raw mut needed) } != 0;
+			ok.then(|| buf.iter().copied().take_while(|&c| c != 0).collect())
+		}
+		// SAFETY: plain calls; the thread's desktop isn't closed, the opened one is
+		unsafe {
+			let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+			if input.is_null() {
+				return true;
+			}
+			let mine = GetThreadDesktop(GetCurrentThreadId());
+			let same = match (name(input), name(mine)) {
+				(Some(a), Some(b)) => a == b,
+				_ => true,
+			};
+			CloseDesktop(input);
+			same
+		}
+	}
+
+	// Covered, and the processes whose windows cover it. Away with nothing to follow: coming back raises an event of its own.
+	fn look(me: HWND) -> (Option<&'static str>, Vec<u32>) {
+		if let Some(why) = away(me) {
+			return (Some(why), Vec::new());
 		}
 		let Some(target) = client_on_screen(me) else {
-			return (false, Vec::new());
+			return (None, Vec::new());
 		};
 		// SAFETY: plain call
 		let own_pid = unsafe { GetCurrentProcessId() };
@@ -584,10 +664,9 @@ mod win {
 		// come from the top of the z-order down, and it stops at this one.
 		unsafe { EnumWindows(Some(each), &raw mut walk as LPARAM) };
 		if !walk.found {
-			return (false, Vec::new());
+			return (None, Vec::new());
 		}
-		let covered = all_under(target, walk.above.iter().copied());
-		(covered, if covered { walk.pids } else { Vec::new() })
+		if all_under(target, walk.above.iter().copied()) { (Some("covered by other windows"), walk.pids) } else { (None, Vec::new()) }
 	}
 }
 
