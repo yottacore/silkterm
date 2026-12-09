@@ -835,6 +835,34 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261117-164510
 	- Closed reason: Done
 
+- Release notes: downloads table at the bottom, with a row per OS and Linux flavor
+	- ID: 2026120816594834
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-165948
+	- Opened by: JC
+	- Assigned to: CC
+	- Related IDs: 2026100408214205
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Note going forward: Add a table at the bottom of the release notes:
+			- Rows: OS and flavor (e.g. Windows, macOS, Linux - Debian/Ubuntu flavor, Linux - Redhat/Fedora flavor, Linux - any, etc.)
+			- Columns: Architecture
+	- Decisions:
+		- 20261208: This brings back the macOS row that the 20261004 item left out. It says "Not available" until a Mac build is uploaded. A universal Mac binary goes in both columns.
+		- 20261208: The table has a "Downloads" heading, so it doesn't read as part of the changelog's last section.
+	- Progress log:
+		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, macOS, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
+	- Branch: relnotes
+	- Commit: e6353b7
+	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline.
+	- Acceptance signoff: Self-closed: the test checks the table, and a by-hand check needs a real release.
+	- Closed: 20261208-165948
+	- Closed reason: Done
+
 - CICD: build ARM64 only under `--long`, and when backlog work needs it
 	- ID: 2026120816441000
 	- Type: Task
