@@ -73,22 +73,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
-- Linux: windows on another desktop keep their GPU memory, and take it back whenever their shell prints
-	- ID: 2026120815261697
-	- Type: Bug
-	- Status: Started
-	- Severity: Critical
-	- Opened: 20261208-152616
-	- Opened by: JC
-	- Assigned to: CC
+- Wayland: check a hidden window lets go on GNOME and KDE
+	- ID: 2026120816385516
+	- Type: Task
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261208-163855
+	- Opened by: CC
+	- Parent ID: 2026120815261697
 	- Target OS: Linux
 	- Target version: rc.1
-	- Incorrect behavior: Several running instances, unfocused behind other windows and not on the current virtual desktop for over 2 minutes, don't give up resources. Some pop in and out of high GPU memory use and back to low.
-	- Expected behavior: If the window isn't visible, however that can be determined, including minimized, desktop visibility, and-or desktop locked, take its memory back using the lower of the two timers. X11 can't tell if a window is merely fully obscured. If necessary, be smarter about tmux, if that's part of the problem.
 	- Requirements:
-		- Windows and macOS also have multiple virtual desktops. On Windows I even use a third-party one, that behaves more like XFCE's multi desktop manager. Also needs to work with other desktop managers, including gnome, Compiz, wayland desktops, etc.
-	- Reproduced: 20261208 on b23, X11 and xfwm4, 11 dogfood instances all on other desktops. The 4 still holding about 93 MiB each were each reading about 1.5 KB/s of output from a busy program in tmux. The 7 quiet ones had let go.
-	- Actual cause: winit reports occlusion on X11 only from VisibilityNotify, which X never sends for a window that is unmapped, as xfwm4 does to windows on other desktops. So a window on another desktop counted as shown. It waited "Minutes otherwise", and any output started the wait over, or took a released device straight back. tmux isn't part of it.
+		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
+	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
 
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
@@ -103,6 +100,38 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Focus moves and value changes are announced.
 		- The terminal itself is left for later.
 	- Note: 20261128, the settings parity work with tukzmon, SlodWorld II, and nemo-anywhere left this out. Those 3 get names from their toolkits, but SilkTerm draws its own controls, so the names have to come from an accessibility layer such as AccessKit.
+
+- Windows out of sight keep their GPU memory, and take it back whenever their shell prints
+	- ID: 2026120815261697
+	- Type: Bug
+	- Status: Closed
+	- Severity: Critical
+	- Opened: 20261208-152616
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: All
+	- Test environment: b23 (X11, xfwm4), vm925w (Windows 11, VirtuaWin), headless sway 1.10.1
+	- Target version: rc.1
+	- Incorrect behavior: Several running instances, unfocused behind other windows and not on the current virtual desktop for over 2 minutes, don't give up resources. Some pop in and out of high GPU memory use and back to low.
+	- Expected behavior: If the window isn't visible, however that can be determined, including minimized, desktop visibility, and-or desktop locked, take its memory back using the lower of the two timers. X11 can't tell if a window is merely fully obscured. If necessary, be smarter about tmux, if that's part of the problem.
+	- Requirements:
+		- Windows and macOS also have multiple virtual desktops. On Windows I even use a third-party one, that behaves more like XFCE's multi desktop manager. Also needs to work with other desktop managers, including gnome, Compiz, wayland desktops, etc.
+	- Reproduced: 20261208 on b23 under X11 and xfwm4, with 11 dogfood instances all on other desktops. The 4 still holding about 93 MiB each were each reading about 1.5 KB/s of output from a busy program in tmux. The 7 quiet ones had let go.
+	- Actual cause: winit reports occlusion on X11 only from VisibilityNotify, which X never sends for a window that is unmapped, as xfwm4 does to windows on other desktops. So a window on another desktop counted as shown. It waited "Minutes otherwise", and any output started the wait over, or took a released device straight back. tmux isn't part of it. On Windows a window hidden or parked by a desktop manager, or behind a locked screen, also counted as shown, and winit drops Wayland's suspended state.
+	- Decisions:
+		- 20261208: A hidden window waits the shorter of the 2 waits, so a short "Minutes otherwise" also cuts a hidden window's wait.
+		- 20261208: On X11 only override-redirect windows count as covering, since a managed window may be see-through under a compositor. That catches screen lockers, which draw one per monitor.
+		- 20261208: A focused window is checked too, since a lock or a desktop manager can put away a window that is never told it lost focus. On Windows 2 hooks stay on while focused, for desktop switches and for our own windows shown or hidden. On X11 the check runs on its own thread, and wakes the window only when the answer changes.
+		- 20261208: On X11 a released window shown again takes its device back for one frame, since X drops an unmapped window's pixels, and its own redraw request comes while it still counts as hidden.
+		- 20261208: Wayland goes through a winit fork branch, occluded-suspended-0.30.13. A compositor without xdg-shell 6, such as sway 1.10, never sends suspended, so a window there still waits "Minutes otherwise". "Minutes when hidden" is no longer grayed on Wayland.
+		- 20261208: tmux isn't part of it, so nothing changed there.
+	- Actual fix: Each platform now says when a window can't be seen, and a hidden window waits the shorter of the 2 times. On X11 a window counts as hidden when it's unmapped, minimized, on another desktop, off the screen as on a Compiz viewport, or under a screen locker. On Windows it's hidden or parked off every monitor by a desktop manager, the session is locked or disconnected, or another desktop object has the screen, along with the cloaked and covered checks from before. On Wayland it's the compositor's suspended state. macOS already reported it through winit.
+	- Verified: 20261208. On b23's private display under xfwm4, printing windows on another desktop, minimized, and focused under an override-redirect window each let go at 60 s. So did one with the shorter wait, a window on screen kept its device, and one brought back took it back. A dogfood build from 11-30 failed 4 of those checks. deskswitch and idleother pass. On vm925w, windows hidden as VirtuaWin does and parked off every monitor while focused each let go at 60 s while printing, and came back. Covered windows and Windows' own virtual desktops pass as before. A locked session was seen within half a second on a focused window, which let go at 61 s and came back after the unlock. The unit suite and clippy on Linux and Windows pass, and the arm64 Linux, arm64 Windows, and macOS builds check.
+	- Branch: hidden-gpu
+	- Test case: dgc25 `cicd/tests/idlehidden/run.bash`, new, in the full run. dgc2s and dgc2t, new unit tests. dgc3d `cicd/tests/wingui/idleaway.ps1`, new, by hand on vm925w, since it takes about 3 minutes. dcr6f now checks the shorter wait. dfsmp and dfskh read the new log words. The lock was checked by hand.
+	- Acceptance signoff: Self-closed: every platform that changed passed a check except Wayland, which is left on 2026120816385516. macOS changed nothing, and still owes a look on b26.
+	- Closed: 20261208-163855
+	- Closed reason: Done
 
 - Windows: a window with Transparency on that is partly behind other windows never frees resources
 	- ID: 2026112512414281
