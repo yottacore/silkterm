@@ -76,7 +76,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
 	- ID: 2026120816532870
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Avg
 	- Opened: 20261208-165328
 	- Opened by: CC
@@ -88,11 +88,16 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
 	- Expected behavior: The scripts area passes.
 	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
+	- Actual fix: The 5 calls name their arguments.
+	- Commit: 0506fea6
+	- Acceptance signoff: Self-closed: the scripts area and the quick run pass.
+	- Closed: 20261208-191800
+	- Closed reason: Done
 
 - Docs check fails on 2 plain comments in `covered.rs`
 	- ID: 2026120817235401
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Avg
 	- Opened: 20261208-172354
 	- Opened by: CC
@@ -104,6 +109,11 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
 	- Expected behavior: The docs area passes.
 	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
+	- Actual fix: Both are doc comments now.
+	- Commit: a62c5157
+	- Acceptance signoff: Self-closed: the docs area and the quick run pass.
+	- Closed: 20261208-191800
+	- Closed reason: Done
 
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
