@@ -73,6 +73,113 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
+- X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
+	- ID: 2026120908410001
+	- Type: Bug
+	- Status: Queued
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: The hidden check compares the window's desktop number with the current one before it looks at whether the window is mapped and on the screen. Window managers with a workspace per monitor, such as i3, awesome, bspwm, herbstluftwm, qtile, and xmonad with EwmhDesktops, set the current desktop to the focused monitor's workspace and keep every shown workspace mapped. A SilkTerm on the other monitor then counts as hidden once focus leaves it. Its frames are skipped, so output stops drawing, and after "Minutes when hidden" it lets go of the GPU.
+	- Expected behavior: A window that is mapped and has some of it on the screen keeps drawing. `covered.rs` says a window wrongly taken as covered must never stop drawing, and 2026120815261697 asks for other desktop managers to work.
+	- Reproduced: 20261209, on a private X display with no window manager and SILK_IDLEDBG=1. With the window mapped and on screen, setting the current desktop to 0 and the window's to 1 logged "on another desktop". Setting it back logged "seen again". How those window managers set the 2 properties is from their docs.
+	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
+	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
+	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing.
+	- Notes:
+		- Code review 20261209 item 1.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- X11: an invisible or see-through override-redirect window counts as covering the windows under it
+	- ID: 2026120908410003
+	- Type: Bug
+	- Status: Queued
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: Any mapped override-redirect window counts as covering. An InputOnly window draws nothing, yet one over SilkTerm makes it stop drawing. Tools that share a keyboard and mouse between computers are thought to map one over the whole screen while the pointer is on the other computer. A window with a 32-bit visual under a compositor, or one cut to a shape, can be seen through too.
+	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The Windows check already leaves out click-through, layered, and shaped windows.
+	- Reproduced: 20261209, on a private X display with SILK_IDLEDBG=1. A full-screen override-redirect InputOnly window logged "under a full-screen window, as a screen locker's", then "seen again" once it was unmapped. The 32-bit and shaped cases weren't run.
+	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
+	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
+	- Sweep: Windows' `opaque()`, which has the matching filters.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
+	- Notes:
+		- Code review 20261209 item 3.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
+	- ID: 2026120908410002
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030005
+	- Incorrect behavior: When the shell list gains or loses an entry, the save takes every entry out of the file and writes it again. The comments above and inside each entry go with it, and so do keys typed by hand. The launch scan adds a newly installed shell by itself, so installing a shell is enough.
+	- Expected behavior: Only the entry added or removed changes. design.md says a save keeps the user's comments. The Swept row on 2026112016030005 says the list is rewritten whole only for a reorder.
+	- Reproduced: No. Traced with a file of 2 shells, each with a comment, and a third found by the launch scan.
+	- Possible cause: `write_shells` compares the keys in order, so a list of a different length counts as a reorder.
+	- Origin: 9ab0ea11 or earlier. A gap in the sweep of 2026112016030005, which named the shell list as handled. Confirmed by trace.
+	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+	- Notes:
+		- Code review 20261209 item 2.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Setting a value back to its default in Settings drops the comment at the end of its line
+	- ID: 2026120908410005
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A value set to its default stores nothing now, and the save puts the template's line in place of the user's. A note after the value, such as `margin: 12.0  # wide for the projector`, is gone.
+	- Expected behavior: design.md says user comments survive a save. Before the knobs update the value was set in place, which kept the note.
+	- Reproduced: No. Traced through `put_own`, `write_model`, and `reverted_text`. `shcl set` on a copy keeps the note, as the old path did.
+	- Origin: 470e76eb, 20261128. Not seen by an earlier round. The revert arrow already did this, and the knobs update spread it to every edit. Confirmed by trace.
+	- Sweep: `disabled_text` comments the line out and keeps the note.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+	- Notes:
+		- Code review 20261209 item 5.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A new shell whose key the settings file already has replaces that entry
+	- ID: 2026120908410006
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030006
+	- Incorrect behavior: Another window saves a new shell after this one loaded. This one then adds a shell that gets the same key, and its save writes over the other window's entry. A hand-typed entry that didn't load, such as one with no command, is merged into and loses its comment.
+	- Expected behavior: By the decision on 2026112016030006 for themes, a new entry takes a key that's free in the file at save time. The `shells_to_save` comment says another window's new entry stays.
+	- Reproduced: No. Traced with 2 windows that each add a "Python" shell.
+	- Possible cause: `shells_to_save` treats an entry found in the file, but not in what was loaded, as the same entry.
+	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
+	- Decisions:
+		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
+	- Notes:
+		- Code review 20261209 item 6.
+		- Detail: `detail_backlog.md`, under this ID.
+
 - PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
 	- ID: 2026120816532870
 	- Type: Bug
@@ -2386,6 +2493,64 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261120 item 15.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- Windows: a window made see-through with blur-behind counts as covering SilkTerm
+	- ID: 2026120908410004
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.2
+	- Related IDs: 2026112512414302
+	- Incorrect behavior: A window with blur-behind and an empty region is fully see-through, but passes every test in `opaque()`. winit makes a transparent window this way unless told not to. SilkTerm behind such a window counts as covered and its output stops drawing. With Transparency on, it can go blank once it lets go.
+	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The list of windows that never count, from 2026112512414302, leaves this kind out and doesn't say why.
+	- Reproduced: No. Read in `opaque()` and in the winit fork's setup of a transparent window.
+	- Origin: 2a2a3061, 20261125. Not seen by an earlier round. Plausible.
+	- Sweep: Another SilkTerm with Transparency on asks for no redirection bitmap, which `opaque()` already skips.
+	- Notes:
+		- Code review 20261209 item 4.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A scroll slider stepped or typed back to the number it showed keeps a different value, so Apply stays on
+	- ID: 2026120908410007
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: The scroll sliders on a log scale, such as ease in and ramp up, round the value through the slider position. Ease in at its default of 82 ms shows as 50. Stepping to 51 and back, or typing 50 over it, stores 81.882. Apply stays lit, the revert arrow shows, a preset gets a `*`, and a save writes the new number.
+	- Expected behavior: The settings dialog design doc says putting every change back turns Apply off again. dfxxx says typing the old number back undoes a change, but tries only Margin.
+	- Reproduced: 20261209, with a copy of the slider math. A saved 60 comes back as 59.126, and ramp up's 96 as 95.978.
+	- Possible cause: `falling_slider` and `falling_value` don't give back the stored value for the position it came from.
+	- Origin: The round trip is older. 0066af58, 20261128, made Apply depend on it. Not seen by an earlier round. Confirmed with a copy of the code.
+	- Sweep: All 5 log-scale sliders. Percent, linear, and whole number sliders come back exactly.
+	- Notes:
+		- Code review 20261209 item 7.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
+	- ID: 2026120908410009
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: The run folder removal checks the folder by path, then walks the same path to delete it. Another local user can own the folder above it when HOST_TEMP is unset and the base is a shared temp folder. They can then swap the folder for a link after the check, and the walk deletes the link target's files. The call reports a failed cleanup.
+	- Expected behavior: The toolkit's test folder code says nothing is removed unless it can only be ours, with no link on the way. The code before the toolkit move used `remove_dir_all`, which doesn't follow a link swapped in this way.
+	- Reproduced: 20261209, with a copy of the removal and the swap made between the check and the walk. The target's file was deleted.
+	- Origin: 131c0181, 20261201. A regression from the toolkit move. Not seen by an earlier round. Confirmed with a copy of the code.
+	- Sweep: `safe_remove`, `Scratch::drop`, and `sweep` check and then walk by path the same way. `make_listable` follows a link too.
+	- Decisions:
+		- 20261209: rc.2, since it touches only test runs and needs another local user working against it.
+	- Notes:
+		- Code review 20261209 item 9.
+		- Detail: `detail_backlog.md`, under this ID.
+
 - Create input method support for CJK and other composed input
 	- ID: 2026112016030041
 	- Type: Feature
@@ -3496,6 +3661,118 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code review 20261205.
 
+- A scrollbar thumb let go while output arrives jumps back, then eases forward
+	- ID: 2026120908410010
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Related IDs: 2026112016030002, 2026112017124593
+	- Incorrect behavior: The view is parked and the text is still easing toward where the thumb was let go. New output moves the target. The hold that keeps the thumb on the target compares against the spot where it was let go, so it ends early. The thumb and the minimap marker jump back to where the text is, then crawl forward.
+	- Expected behavior: The thumb stays on the target until the text gets there, as fixed earlier for the minimap, with tests dcwxh and dcwxj. The decision on 2026112017124593 says output moving a parked view is a shift, not a new gesture.
+	- Reproduced: 20261209, with a copy of the scroll code. Let go at 600 with the text at 480, then 5 lines of output, and the thumb drops to 485.
+	- Origin: 734e1786, 20261120, which made output move a parked target. 87a88806 swept the 2 drag paths and missed this one. A regression of the minimap spring-back fix. Confirmed with a copy of the code.
+	- Notes:
+		- Code review 20261209 item 10.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- With changes held while another window saves, putting them back turns Apply off, and Settings keeps showing the old file
+	- ID: 2026120908410011
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: While a change is held, a save from another window is set aside. Putting the change back turns Apply off, so nothing brings in the other window's values until OK.
+	- Expected behavior: design.md says the other window's value shows after Apply, and here Apply can't be pressed.
+	- Reproduced: No. Traced through `follow_file`, `apply_on`, and the dialog's apply.
+	- Origin: 0066af58, 20261128. Not seen by an earlier round. Plausible.
+	- Notes:
+		- Code review 20261209 item 11.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- CODEQL_RAM_MB set on the host never reaches the CodeQL step
+	- ID: 2026120908410012
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.2
+	- Related IDs: 2026112911200000
+	- Incorrect behavior: CodeQL runs only in the container, and the container gets only the variables on its list. CODEQL_RAM_MB isn't on it, so the override that 2026112911200000 describes does nothing.
+	- Expected behavior: The override reaches `codeql.bash`.
+	- Reproduced: No. Read in `fContainerRun` and `fRunCodeql`.
+	- Origin: c342fcbf, 20261129. Not seen by an earlier round. Confirmed by reading.
+	- Sweep: CODEQL_SUITE is read on the host. Nothing else in `codeql.bash` reads the environment.
+	- Notes:
+		- Code review 20261209 item 12.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- The CodeQL speedup has no check that would catch it coming back
+	- ID: 2026120908410013
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.2
+	- Related IDs: 2026112911200000
+	- Incorrect behavior: 2026112911200000 cut the CodeQL step from 3 or 4 hours to 4503 s, and closed with no test. Nothing warns or fails if it grows back, and the memory rule has no test. The rule reads only the cgroup v2 limit. On a cgroup v1 host it takes half the free memory, which can be more than the step's 48 GB cap, and the step is then killed with exit 137.
+	- Expected behavior: A performance fix has a number its gate can fail on, such as a warning past twice the 4503 s.
+	- Reproduced: No. Read in `codeql.bash`.
+	- Origin: c342fcbf, 20261129. Closed without a test row. Confirmed by reading.
+	- Notes:
+		- Code review 20261209 item 13.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- cicd-win.ps1 with -Quick and -Arm builds ARM64 for Linux but not for Windows
+	- ID: 2026120908410014
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.2
+	- Related IDs: 2026120816441000
+	- Incorrect behavior: The Linux half gets `--quick` and then `--arm`, and the last one wins, so it builds ARM64. The Windows plan checks -Quick first, so it doesn't.
+	- Expected behavior: 2026120816441000 says cicd-win.ps1 does the same as cicd.bash. PowerShell switches have no order, so both halves should agree, or the pair should be refused.
+	- Reproduced: No. Traced through `fWslArgs` and `fPlanSteps`.
+	- Origin: 61e36972, 20261208. Not seen by an earlier round. Confirmed by trace.
+	- Notes:
+		- Code review 20261209 item 14.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Docs and comments still describe behavior that changed since 11-20
+	- ID: 2026120908410015
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior:
+		- uiux-style-guide.md and glossary.md say grouped rows stay live, a grayed row says nothing, and one revert control sits at the right edge of a line. Rows are grayed with a tip now, and each field has its own arrow. settings_ui.shcl and some settings_ui.rs comments say the same.
+		- The settings dialog design doc, a `same_to_save` comment, and a dfxxx comment say a preset's note stays after the last change is put back. knobs drops it now.
+		- The smooth scrolling design doc says a dragged thumb follows the pointer exactly. It says nothing of a parked view keeping its text while output arrives.
+		- install.md says a plain cicd run builds ARM64.
+		- In menus.rs the sentence case test's comment sits above the new chord test.
+		- The `Restacked` comment in term.rs says Windows only.
+	- Expected behavior: The docs and comments match the code.
+	- Origin: 951533d8, c0a14185, 3c896f45, 87a88806, 734e1786, 61e36972, 329164c2, and c5210e8c. Confirmed by reading.
+	- Notes:
+		- Code review 20261209 item 15.
+		- Detail: `detail_backlog.md`, under this ID.
+
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953
 	- Type: Enhancement
@@ -3730,6 +4007,40 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Origin: Older than the shared toolkit change on branch `kit-sync2`. The comment went stale with the knobs sync in 3c896f45, 20261203, which is already on `dev`. Confirmed by dg4hm.
 	- Notes:
 		- Code review 20261205.
+
+- Settings, Keyboard tab: a chord that matches another hotkey only through Shift doesn't come off that hotkey
+	- ID: 2026120908410016
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- On a layout where a hotkey's key needs Shift, such as 0 on French AZERTY or + on Swiss German, a Shift chord set on another hotkey takes the press from the first. Neither row says so.
+		- The rule that a chord comes off the hotkey that had it uses the same match as the key handler, not only an exact one.
+	- Origin: 234a43e0, 20261125, which compares chords exactly. The looser match in the key handler is older. Plausible: it rests on how winit reports Ctrl+Shift+a-grave on AZERTY, which wasn't run.
+	- Notes:
+		- Code review 20261209 item 16.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Config conversion tests have no settings file saved by beta4
+	- ID: 2026120908410017
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- Add a file saved by beta4 with a user theme, a preset change, and a value set back to its default, on its own route in dfhf5.
+		- beta4's saves are the only ones with both the 11-20 theme blocks and the knobs from before 470e76eb.
+	- Origin: 55e33e2c, 20261128. Confirmed by reading.
+	- Notes:
+		- Code review 20261209 item 17.
+		- Detail: `detail_backlog.md`, under this ID.
 
 - The window doesn't paint while the GPU is busy or short on memory, and stays blank after the load ends
 	- ID: 2026100312470535
@@ -20237,6 +20548,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Opened: 20260707-022408
 
 ### Canceled
+
+- 🚫 Code review 20261209: observations not filed.
+	- Decided against: FreeBSD X11 has no hidden window watcher, since its X11 code is Linux-only. BSD support is deferred in design.md.
+	- Decided against: A root window resize alone isn't heard, so a window brought back on screen that way waits for the next desktop event. Reopen on a report.
+	- Decided against: The X11 watcher looks again on every desktop event, even while focused. That's the decision of 20261208 on 2026120815261697.
+	- Decided against: The toolkit's file replace writes the data before it copies the old file's mode, doesn't keep ownership, and doesn't sync the folder after the rename. Its only caller is the wallpaper cache. Reopen when a settings or user file goes through it.
+	- Decided against: On Windows the toolkit's tree removal can't delete a read-only folder. No test leaves one. Reopen with the fix for 2026120123113907.
+	- Decided against: The test folder base is worked out again on each call. It's test code only, and small.
+	- Decided against: A scrollback clear during a thumb drag pins the thumb at the top until it's let go. Letting go and grabbing again recovers.
+	- Decided against: A program that enters and leaves the alt screen in a hidden tab, with a full scrollback, loses the engine's count of pushed lines, so a parked view slides. It's a limit of the engine. Reopen on a report.
+	- Decided against: dfjtj and dfjwf test the helpers rather than the call sites in `PaneManager::split` and `bar_drag_to`. Reopen if either call site changes.
+	- Decided against: A save in another window that gives a hotkey its chord back can show the "set for" note twice on one row. It's rare and only looks wrong.
+	- Decided against: The knobs allocation test's message says no list of changes is made, which a fixed-size list would also pass. Wording only.
+	- Decided against: install.bash removes its own temp folders with a plain recursive remove. It runs on users' machines and only on folders it made with mktemp.
+	- Decided against: The wingui settle wait has no unit test and can add up to 5 minutes under the host lock. Timing is what that fix is for.
 
 - 🚫 Code review 20261120: observations not filed.
 	- Decided against: A launch resize that comes after the first frame could count as the user's and unpin a size from the command line. monwl and dpirand's pinned-size seeds pass. Reopen if a SILK_MONDBG trace on X11 shows a resize after the first frame and a later move takes a size.
