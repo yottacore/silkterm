@@ -548,6 +548,9 @@ impl State {
 	pub(super) fn note_shown(&mut self) {
 		if self.goes_blank() {
 			self.note_active("shown");
+		} else if self.cover.loses_pixels() {
+			// the desktop's own redraw request came while the window still counted as hidden, and was dropped
+			self.note_repaint();
 		}
 	}
 

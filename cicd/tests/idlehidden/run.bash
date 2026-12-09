@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 
 ##	- Purpose:
-##		Launches 5 windows of the real program on the private display under xfwm4 with 2 desktops, all unfocused behind another window, and each printing 5 lines a second. "Minutes when hidden" is 1 and "Minutes otherwise" 240, except where said.
+##		Launches 5 windows of the real program on the private display under xfwm4 with 2 desktops, each printing 5 lines a second. All but one are unfocused. "Minutes when hidden" is 1 and "Minutes otherwise" 240, except where said.
 ##			- One moved to the other desktop lets its device go after about a minute, though it never stops printing.
 ##			- So does one minimized.
-##			- So does one under an override-redirect window, as a screen locker's.
+##			- So does the focused one, under an override-redirect window, as a screen locker's.
 ##			- One on the other desktop with "Minutes when hidden" at 5 and "Minutes otherwise" at 1 lets go after about a minute too, the shorter of the 2.
 ##			- One left on screen keeps its device.
 ##		Then the first comes back to this desktop.
@@ -145,6 +145,12 @@ for _ in {1..20}; do
 	active="$(fX xdotool getactivewindow 2>/dev/null || true)"
 	if [[ -n "${active}" && "${active}" == "${logo}" ]]; then unfocused=1; break; fi
 done
+## The one the locker comes up over has the focus, since a locker can come up over a window that is never told it lost it.
+lockFocused=0
+if [[ -n "${win[lock]:-}" ]]; then
+	fX xdotool windowactivate --sync "${win[lock]}" 2>/dev/null || true
+	[[ "$(fX xdotool getactivewindow 2>/dev/null || true)" == "${win[lock]}" ]] && lockFocused=1
+fi
 fX xdotool mousemove 1600 1000 2>/dev/null || true
 sleep 1
 
@@ -179,9 +185,10 @@ fi
 fInTime(){ [[ -n "${releasedAt[${1}]:-}" ]] && ((releasedAt[${1}] >= 45 && releasedAt[${1}] <= 90)); }
 fCheck "all 5 windows came up" test "${up}" = "${#names[@]}"
 fCheck "another window took the focus" test "${unfocused}" = 1
+fCheck "then the one under the locker took it" test "${lockFocused}" = 1
 fCheck "on the other desktop, it lets go after about a minute while printing (${releasedAt[desk]:-never} s)" fInTime desk
 fCheck "minimized, the same (${releasedAt[mini]:-never} s)" fInTime mini
-fCheck "under an override-redirect window, the same (${releasedAt[lock]:-never} s)" fInTime lock
+fCheck "focused, under an override-redirect window, the same (${releasedAt[lock]:-never} s)" fInTime lock
 fCheck "hidden with Minutes otherwise the shorter, it takes that (${releasedAt[short]:-never} s)" fInTime short
 fCheck "the one left on screen keeps its device" test "${shownKept}" = 1
 fCheck "back on this desktop, it takes its device back on its own" test "${backOnReturn}" = 1

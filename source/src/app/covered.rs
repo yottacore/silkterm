@@ -104,6 +104,10 @@ mod other {
 			false
 		}
 
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			false
+		}
+
 		pub(in crate::app) fn touch(&mut self) {}
 	}
 }
@@ -161,20 +165,17 @@ mod x11 {
 	use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, MapState, WindowClass};
 	use x11rb::rust_connection::RustConnection;
 
-	/// Whether the window can be seen at all. winit reports X11 occlusion only from `VisibilityNotify`, which never comes for an unmapped window, and xfwm4 and others unmap windows on other desktops. A thread on its own connection follows map, desktop and stacking changes while the window is unfocused, and wakes the loop when the answer changes.
+	/// Whether the window can be seen at all. winit reports X11 occlusion only from `VisibilityNotify`, which never comes for an unmapped window, and xfwm4 and others unmap windows on other desktops. A thread on its own connection follows map, desktop and stacking changes, and wakes the loop only when the answer changes. It watches a focused window too, since a screen locker can come up over one that is never told it lost focus.
 	#[derive(Debug)]
 	pub(in crate::app) struct Cover {
 		proxy: EventLoopProxy<UserEvent>,
 		watch: Option<Watch>,
 		tried: bool,
-		focused: Option<bool>,
 	}
 
 	#[derive(Debug)]
 	struct Watch {
 		conn: Arc<RustConnection>,
-		me: u32,
-		root: u32,
 		poke: u32,
 		shared: Arc<Shared>,
 	}
@@ -182,7 +183,6 @@ mod x11 {
 	#[derive(Debug, Default)]
 	struct Shared {
 		hidden: AtomicBool,
-		focused: AtomicBool,
 		stop: AtomicBool,
 	}
 
@@ -195,20 +195,20 @@ mod x11 {
 
 	impl Cover {
 		pub(in crate::app) fn new(proxy: &EventLoopProxy<UserEvent>) -> Self {
-			Cover { proxy: proxy.clone(), watch: None, tried: false, focused: None }
+			Cover { proxy: proxy.clone(), watch: None, tried: false }
 		}
 
-		pub(in crate::app) fn check(&mut self, window: &Window, focused: bool) -> bool {
+		pub(in crate::app) fn check(&mut self, window: &Window, _focused: bool) -> bool {
 			if !self.tried {
 				self.tried = true;
 				self.watch = Watch::start(window, self.proxy.clone());
 			}
-			let Some(watch) = &self.watch else { return false };
-			if self.focused != Some(focused) {
-				self.focused = Some(focused);
-				watch.follow(!focused);
-			}
-			!focused && watch.shared.hidden.load(Ordering::Relaxed)
+			self.watch.as_ref().is_some_and(|watch| watch.shared.hidden.load(Ordering::Relaxed))
+		}
+
+		/// X11 drops what a window showed once it's unmapped or covered, so one shown again needs a frame.
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			self.watch.is_some()
 		}
 
 		// the watcher hears moves and resizes itself
@@ -244,21 +244,16 @@ mod x11 {
 			// a window of our own to send the thread a wake to
 			let poke = conn.generate_id().ok()?;
 			conn.create_window(0, poke, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).ok()?;
-			conn.change_window_attributes(me, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY)).ok()?.check().ok()?;
+			conn.change_window_attributes(me, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE)).ok()?.check().ok()?;
+			conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE)).ok()?.check().ok()?;
 			let conn = Arc::new(conn);
 			let shared = Arc::new(Shared::default());
 			let (c, sh) = (Arc::clone(&conn), Arc::clone(&shared));
 			std::thread::Builder::new().name("x11-cover".into()).spawn(move || listen(&c, me, root, &atoms, &sh, &proxy)).ok()?;
-			Some(Watch { conn, me, root, poke, shared })
-		}
-
-		// Hear what can hide the window only while it's unfocused, so a focused window isn't woken by the rest of the desktop.
-		fn follow(&self, on: bool) {
-			self.shared.focused.store(!on, Ordering::Relaxed);
-			let (mine, root) = if on { (EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE, EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE) } else { (EventMask::STRUCTURE_NOTIFY, EventMask::NO_EVENT) };
-			let _ = self.conn.change_window_attributes(self.me, &ChangeWindowAttributesAux::new().event_mask(mine));
-			let _ = self.conn.change_window_attributes(self.root, &ChangeWindowAttributesAux::new().event_mask(root));
-			self.wake();
+			let watch = Watch { conn, poke, shared };
+			// the first look
+			watch.wake();
+			Some(watch)
 		}
 
 		fn wake(&self) {
@@ -278,7 +273,7 @@ mod x11 {
 			if gone || shared.stop.load(Ordering::Relaxed) {
 				return;
 			}
-			let why = if shared.focused.load(Ordering::Relaxed) { None } else { look(conn, me, root, atoms).ok().flatten() };
+			let why = look(conn, me, root, atoms).ok().flatten();
 			if shared.hidden.swap(why.is_some(), Ordering::Relaxed) != why.is_some() {
 				super::super::idle::idledbg(why.unwrap_or("seen again"));
 				let _ = proxy.send_event(UserEvent::Restacked);
@@ -405,6 +400,12 @@ mod win {
 		/// Something about this window moved: look again on the next check.
 		pub(in crate::app) fn touch(&mut self) {
 			self.stale = true;
+		}
+
+		// DWM keeps a cloaked or covered window's last frame
+		#[allow(clippy::unused_self, reason = "the same calls as the X11 one")]
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			false
 		}
 
 		/// Whether the window is all covered, or on another virtual desktop.
