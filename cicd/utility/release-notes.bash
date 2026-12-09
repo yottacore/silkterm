@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 
 ##	Purpose:
-##		- The release notes. The version's changelog section goes first, then the
-##		  downloads in a table, with target OS in rows and CPU architecture in
-##		  columns. The table is built from the files being uploaded, so a
-##		  build that is missing leaves its cell marked rather than a dead link.
+##		- The release notes. The version's changelog section goes first, and the downloads table goes last, with OS and Linux flavor in rows and CPU architecture in columns.
+##		- The table is built from the files being uploaded, so a build that is missing leaves its cell marked rather than a dead link.
 ##		- Sourced by release.bash. No network and no gh, so a test can run it on
 ##		  made-up file names.
 ##	History: At bottom of file.
@@ -67,31 +65,32 @@ fReleaseNotes(){
 		uploaded[${name}]=1; order+=("${name}")
 	done
 
-	## "os|arch|suffix|label" in the order a cell lists them. Arch is as the
-	## file names have it; the column header is separate.
+	## "row|arch|file|label" in the order a cell lists them. File is the name after the prefix, and arch is the column. A universal Mac binary runs on both.
 	local -ra slots=(
-		"linux|x86_64||Binary"     "linux|x86_64|.deb|.deb"           "linux|x86_64|.rpm|.rpm"
-		"linux|arm64||Binary"      "linux|arm64|.deb|.deb"            "linux|arm64|.rpm|.rpm"
-		"windows|x86_64|-setup.exe|Installer" "windows|x86_64|.exe|Portable"
-		"windows|arm64|-setup.exe|Installer"  "windows|arm64|.exe|Portable"
+		"windows|x86_64|windows-x86_64-setup.exe|Installer" "windows|x86_64|windows-x86_64.exe|Portable"
+		"windows|arm64|windows-arm64-setup.exe|Installer"   "windows|arm64|windows-arm64.exe|Portable"
+		"macos|x86_64|macos-universal|Universal"            "macos|arm64|macos-universal|Universal"
+		"deb|x86_64|linux-x86_64.deb|.deb"                  "deb|arm64|linux-arm64.deb|.deb"
+		"rpm|x86_64|linux-x86_64.rpm|.rpm"                  "rpm|arm64|linux-arm64.rpm|.rpm"
+		"linux|x86_64|linux-x86_64|Binary"                  "linux|arm64|linux-arm64|Binary"
 	)
 	local -A cell=()
-	local slot os arch suffix label key
+	local slot row arch file label key
 	for slot in "${slots[@]}"; do
-		IFS='|' read -r os arch suffix label <<< "${slot}"
-		name="${prefix}${os}-${arch}${suffix}"
+		IFS='|' read -r row arch file label <<< "${slot}"
+		name="${prefix}${file}"
 		[[ -n "${uploaded[${name}]:-}" ]] || continue
 		used[${name}]=1
-		key="${os}|${arch}"
+		key="${row}|${arch}"
 		cell[${key}]+="${cell[${key}]:+, }[${label}](${base}/${name})"
 	done
 
-	local -ra rowNames=("OS" ":---" "Linux" "Windows")
-	local -ra rowKeys=("" "" "linux" "windows")
+	local -ra rowNames=("OS" ":---" "Windows" "macOS" "Linux - Debian/Ubuntu" "Linux - Red Hat/Fedora" "Linux - any")
+	local -ra rowKeys=("" "" "windows" "macos" "deb" "rpm" "linux")
 	local -ra colHeads=("x86_64" "ARM64")
 	local -ra colKeys=("x86_64" "arm64")
 	local -a grid=()
-	local row col value
+	local col value
 	for row in "${!rowNames[@]}"; do
 		grid+=("${rowNames[row]}")
 		for col in "${!colKeys[@]}"; do
@@ -118,16 +117,7 @@ fReleaseNotes(){
 		changes="$(fReleaseNotes_Changes "${version}" < "${RELEASE_CHANGELOG}")"
 	fi
 	[[ -z "${changes}" ]] || printf '%s\n\n' "${changes}"
-	printf '%s\n\n' "See the README for details."
-	local line=""
-	for i in "${!grid[@]}"; do
-		col=$(( i % cols ))
-		if (( col == cols - 1 )); then
-			printf '%s| %s\n' "${line}" "${grid[i]}"; line=""
-		else
-			printf -v line '%s| %-*s ' "${line}" "${width[col]}" "${grid[i]}"
-		fi
-	done
+	printf '%s\n' "See the README for details."
 
 	local -r sums="${prefix}sha256sums.txt"
 	local others=""
@@ -146,8 +136,21 @@ fReleaseNotes(){
 	if [[ -n "${buildId}" ]]; then
 		printf '\nBuild %s. Every download here is that build; %s says which one you are running.\n' "${buildId}" "\`${exeName} --version\`"
 	fi
+
+	## Last, under its own heading, so it doesn't read as part of the changelog's final section.
+	printf '\n%s\n\n' "### Downloads"
+	local line=""
+	for i in "${!grid[@]}"; do
+		col=$(( i % cols ))
+		if (( col == cols - 1 )); then
+			printf '%s| %s\n' "${line}" "${grid[i]}"; line=""
+		else
+			printf -v line '%s| %-*s ' "${line}" "${width[col]}" "${grid[i]}"
+		fi
+	done
 }
 
 ##	History:
 ##		- 20261004 JC: Created.
 ##		- 20261126 JC: The version's changelog section goes first.
+##		- 20261208 JC: Table goes last, with macOS and a row per Linux flavor.
