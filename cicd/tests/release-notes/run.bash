@@ -52,7 +52,7 @@ fNoTrailingPipe(){ ! grep -q '|[[:space:]]*$' <<< "${notes}"; }
 fNotesStart(){ [[ "${notes}" == "${1}"* ]]; }
 fTableLast(){ [[ "$(tail -n 1 <<< "${notes}")" == "| Linux - any "* ]]; }
 
-rows="OS,:---,Windows,macOS,Linux - Debian/Ubuntu,Linux - Red Hat/Fedora,Linux - any"
+rows="OS,:---,Windows,Linux - Debian/Ubuntu,Linux - Red Hat/Fedora,Linux - any"
 deb="Linux - Debian/Ubuntu"; rpm="Linux - Red Hat/Fedora"; any="Linux - any"
 
 ## Paths, as release.bash passes them; only the name may reach a link.
@@ -60,7 +60,7 @@ fNotes "Bxyz" "${all[@]/#//some/dir/}"
 echo "full set:"
 fCheck "header has OS, then x86_64, then ARM64" fLineIs OS "| OS | x86_64 | ARM64"
 fCheck "delimiter row is :---" fLineIs :--- "| :--- | :--- | :---"
-fCheck "rows: Windows, macOS, then each Linux flavor" fRowOrderIs "${rows}"
+fCheck "rows: Windows, then each Linux flavor" fRowOrderIs "${rows}"
 fCheck "the table is last, under its heading" fHas $'\n\n### Downloads\n\n| OS '
 fCheck "and nothing follows it" fTableLast
 fCheck "no trailing pipes" fNoTrailingPipe
@@ -68,7 +68,7 @@ fCheck "Windows x86_64 cell: installer, then portable" fCellIs Windows 1 \
 	"[Installer](${base}/${pre}windows-x86_64-setup.exe), [Portable](${base}/${pre}windows-x86_64.exe)"
 fCheck "Windows ARM64 cell" fCellIs Windows 2 \
 	"[Installer](${base}/${pre}windows-arm64-setup.exe), [Portable](${base}/${pre}windows-arm64.exe)"
-fCheck "macOS marked when there's no Mac build" fCellIs macOS 1 "Not available"
+fCheck "no macOS anywhere" fLacks "macOS"
 fCheck "Debian x86_64 cell" fCellIs "${deb}" 1 "[.deb](${base}/${pre}linux-x86_64.deb)"
 fCheck "Debian ARM64 cell" fCellIs "${deb}" 2 "[.deb](${base}/${pre}linux-arm64.deb)"
 fCheck "Red Hat x86_64 cell" fCellIs "${rpm}" 1 "[.rpm](${base}/${pre}linux-x86_64.rpm)"
@@ -106,12 +106,23 @@ fCheck "every cell is marked" fCellIs "${any}" 1 "Not available"
 fCheck "and every row is still there" fRowOrderIs "${rows}"
 fCheck "no download links at all" fLacks "${pre}linux"
 
-## A universal Mac binary goes in both columns.
-fNotes "" "${all[@]}" "${pre}macos-universal"
-echo "Mac build:"
-fCheck "macOS x86_64 cell" fCellIs macOS 1 "[Universal](${base}/${pre}macos-universal)"
-fCheck "macOS ARM64 cell" fCellIs macOS 2 "[Universal](${base}/${pre}macos-universal)"
-fCheck "not listed again under other downloads" fLacks "Other downloads"
+## A file given as a URL is linked there, and a caller can add a row with its own files.
+other="https://github.com/someone/other/releases/download/${tag}"
+saveRows=("${releaseNotesRows[@]}"); saveSlots=("${releaseNotesSlots[@]}")
+releaseNotesRows=("${releaseNotesRows[0]}" "extra|Extra" "${releaseNotesRows[@]:1}")
+releaseNotesSlots+=("extra|x86_64|extra-x86_64|Binary" "extra|arm64|extra-arm64|Binary")
+fNotes "" "${all[@]/#/${base}/}" "${pre}extra-x86_64" "${other}/${pre}extra-x86_64.txt"
+releaseNotesRows=("${saveRows[@]}"); releaseNotesSlots=("${saveSlots[@]}")
+echo "links elsewhere, and an added row:"
+fCheck "a URL is linked as given" fCellIs Windows 1 \
+	"[Installer](${base}/${pre}windows-x86_64-setup.exe), [Portable](${base}/${pre}windows-x86_64.exe)"
+fCheck "so are the checksums" fHas "SHA-256 checksums: [${pre}sha256sums.txt](${base}/${pre}sha256sums.txt)"
+fCheck "the added row goes where the caller put it" fRowOrderIs "OS,:---,Windows,Extra,Linux - Debian/Ubuntu,Linux - Red Hat/Fedora,Linux - any"
+fCheck "its file links under this release" fCellIs Extra 1 "[Binary](${base}/${pre}extra-x86_64)"
+fCheck "and its empty cell is marked" fCellIs Extra 2 "Not available"
+fCheck "an unplaced URL keeps its own address" fHas "Other downloads: [${pre}extra-x86_64.txt](${other}/${pre}extra-x86_64.txt)"
+fNotes "" "${all[@]}"
+fCheck "the rows are back after" fRowOrderIs "${rows}"
 
 ## The signature goes with the checksums, and a file the table has no place for
 ## is still linked rather than dropped.
@@ -120,7 +131,6 @@ echo "extra files:"
 fCheck "signature beside the checksums" fHas "${pre}sha256sums.txt), signed: [${pre}sha256sums.txt.sig](${base}/${pre}sha256sums.txt.sig)"
 fCheck "an unplaced file is listed under other downloads" fHas "Other downloads: [${pre}macos-universal.tar.gz](${base}/${pre}macos-universal.tar.gz)"
 fCheck "and is not a table row" fRowOrderIs "${rows}"
-fCheck "nor in the macOS cell" fCellIs macOS 1 "Not available"
 
 ## GitHub renames a '~' (Debian-style pre-release) to '.', and the link must use
 ## the name it ends up with.
@@ -160,4 +170,4 @@ echo "all passed"
 ##	History:
 ##		- 20261004 JC: Created.
 ##		- 20261126 JC: The changelog section.
-##		- 20261208 JC: Table last, with macOS and the Linux flavors.
+##		- 20261208 JC: Table last, with the Linux flavors. URL files, and rows a caller adds.

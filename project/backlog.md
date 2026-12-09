@@ -851,10 +851,11 @@ Going forward, new issues in the new template at the bottom of this file will go
 			- Rows: OS and flavor (e.g. Windows, macOS, Linux - Debian/Ubuntu flavor, Linux - Redhat/Fedora flavor, Linux - any, etc.)
 			- Columns: Architecture
 	- Decisions:
-		- 20261208: This brings back the macOS row that the 20261004 item left out. It says "Not available" until a Mac build is uploaded. A universal Mac binary goes in both columns.
+		- 20261208: No macOS row, the same as the 20261004 item. The release has no macOS download.
 		- 20261208: The table has a "Downloads" heading, so it doesn't read as part of the changelog's last section.
 	- Progress log:
-		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, macOS, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+		- 20261208: A file can be given as a URL, which is linked as it is, and a caller can add rows to the table.
 	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
 	- Branch: relnotes
 	- Commit: e6353b7
