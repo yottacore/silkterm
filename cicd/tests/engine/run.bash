@@ -106,14 +106,21 @@ rc=0; out="$(fParse --quick 2>&1)" || rc=$?
 fCheck "--quick is accepted" test "${rc}" -eq 0
 fCheck "and turns off the ARM64 builds, profiling, packages and fuzzing, but not the fast leak checks" \
 	test "${out}" = "quick=1 cross=1 arm=0 demo=1 gate=0 profile=0 package=0 fuzz=0 yes=0 sync=1 leak=1 inner=--quick"
-fCheck "with no options every stage is on, the leak checks too" \
-	test "$(fParse)" = "quick=0 cross=1 arm=1 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=1 inner="
+fCheck "with no options every stage but the ARM64 builds is on, the leak checks too" \
+	test "$(fParse)" = "quick=0 cross=1 arm=0 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=1 inner="
+fCheck "--arm adds the ARM64 builds, and goes into the container" bash -c '[[ "$1" == *" arm=1 "*" inner=--arm" ]]' _ "$(fParse --arm)"
+fCheck "--long and --slow add them too" bash -c '[[ "$1" == *" arm=1 "* && "$2" == *" arm=1 "* ]]' _ "$(fParse --long)" "$(fParse --slow)"
+fCheck "and so does a full run under --long, but not without it" \
+	bash -c '[[ "$1" == *" arm=1 "* && "$2" == *" arm=0 "* && "$3" == *" arm=0 "* ]]' _ "$(fParse --merge-gate --long)" "$(fParse --merge-gate)" "$(fParse --backlog-run-full)"
+fCheck "--no-arm drops them from --long" bash -c '[[ "$1" == *" arm=0 "* ]]' _ "$(fParse --long --no-arm)"
+fCheck "the last of --arm, --no-arm, and --quick wins" \
+	bash -c '[[ "$1" == *" arm=1 "* && "$2" == *" arm=0 "* && "$3" == *" arm=0 "* ]]' _ "$(fParse --quick --arm)" "$(fParse --arm --no-arm)" "$(fParse --arm --quick)"
 fCheck "--leakcheck adds the leak checks, and goes into the container with the run" \
-	test "$(fParse --leakcheck)" = "quick=0 cross=1 arm=1 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=1 inner=--leakcheck"
+	test "$(fParse --leakcheck)" = "quick=0 cross=1 arm=0 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=1 inner=--leakcheck"
 fCheck "and stays on under --quick" bash -c '[[ "$1" == "quick=1 "*" leak=1 "* ]]' _ "$(fParse --quick --leakcheck)"
 fCheck "whichever comes first" bash -c '[[ "$1" == "quick=1 "*" leak=1 inner=--leakcheck --quick" ]]' _ "$(fParse --leakcheck --quick)"
 fCheck "--no-leakcheck drops them from a full run, and goes into the container" \
-	test "$(fParse --no-leakcheck)" = "quick=0 cross=1 arm=1 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=0 inner=--no-leakcheck"
+	test "$(fParse --no-leakcheck)" = "quick=0 cross=1 arm=0 demo=1 gate=0 profile=1 package=1 fuzz=60 yes=0 sync=1 leak=0 inner=--no-leakcheck"
 fCheck "and from a quiet one" bash -c '[[ "$1" == *" yes=1 "*" leak=0 "* ]]' _ "$(fParse -q --no-leakcheck)"
 fCheck "the last of --leakcheck and --no-leakcheck wins" \
 	bash -c '[[ "$1" == *" leak=0 "* && "$2" == *" leak=1 "* ]]' _ "$(fParse --leakcheck --no-leakcheck)" "$(fParse --quick --no-leakcheck --leakcheck)"
@@ -845,6 +852,7 @@ if ((failures)); then echo "${failures} failed"; exit 1; fi
 echo "all passed"
 
 ##	History:
+##		- 20261208: --arm, and the ARM64 builds off without it or --long.
 ##		- 20261105: The dogfood copy and its start-of-run check: what fails the run,
 ##		            and what is passed over.
 ##		- 20261103: The options that each turn off one part of a full run.

@@ -379,7 +379,7 @@ finally { Pop-Location }
 ##	The run options. Each case starts from none set, as a bare run does, and
 ##	notes the refusal, the one-line notices and what the Linux half gets.
 $offNames = 'NoRustTests', 'NoClippy', 'NoScriptLint', 'NoScrub', 'NoDeny', 'NoScriptTests', 'NoDocs', 'NoScroll', 'NoWingui', 'NoRelease', 'NoCleanup'
-$flagNames = @('Gate', 'Ci', 'BacklogRunQuick', 'BacklogRunFull', 'MergeGate', 'Quick', 'Long', 'Leakcheck', 'NoLeakcheck', 'NoArm', 'NoPackage', 'NoRemote', 'NoContainer', 'KeepTemp', 'List', 'NoSync', 'NoDogfood', 'NoPublish', 'Unattended') + $offNames
+$flagNames = @('Gate', 'Ci', 'BacklogRunQuick', 'BacklogRunFull', 'MergeGate', 'Quick', 'Long', 'Leakcheck', 'NoLeakcheck', 'Arm', 'NoArm', 'NoPackage', 'NoRemote', 'NoContainer', 'KeepTemp', 'List', 'NoSync', 'NoDogfood', 'NoPublish', 'Unattended') + $offNames
 function fRun { param([hashtable]$Set = @{})
 	foreach ($n in $flagNames) { Set-Variable -Name $n -Value $false -Scope Script }
 	$script:Areas = @()
@@ -402,6 +402,8 @@ $r = fRun @{ Ci = $true }
 fCheck '-Ci says in one line that it is another name' ($r.Said -eq '-Ci is another name for -MergeGate')
 fCheck 'and is the merge gate, for the Linux half too' ($MergeGate -and $r.Why -eq '' -and $r.Wsl -eq "$plain --merge-gate")
 fCheck 'which never syncs, dogfoods, publishes or prompts, and only checks the format' ($NoSync -and $NoDogfood -and $NoPublish -and $Unattended -and $FmtCheck -and $FullRunName -eq '-MergeGate')
+$r = fRun @{ Arm = $true }
+fCheck '-Arm hands --arm to the Linux half' ($r.Why -eq '' -and $r.Wsl -eq "$plain --arm")
 $r = fRun @{ BacklogRunFull = $true; Long = $true }
 fCheck '-BacklogRunFull -Long hands on both' ($r.Why -eq '' -and $r.Wsl -eq "$plain --backlog-run-full --long" -and $NoPublish -and $FmtCheck)
 $r = fRun @{ Quick = $true }
@@ -494,19 +496,26 @@ fCheck 'and the areas not named as off' ($listed -contains '    - Tests (not nam
 ##	The steps a full run takes, and the ones it turns off with why.
 function fArmSkipReason { param($Target); return $null }
 function fPlan { param([hashtable]$Set)
-	$vars = @{ NoSync = $false; NoFmt = $false; NoArm = $false; Quick = $false; NoPackage = $false; Wsl = $false; NoDogfood = $false; NoPublish = $false; NoRelease = $false }
+	$vars = @{ NoSync = $false; NoFmt = $false; Long = $false; Arm = $false; NoArm = $false; Quick = $false; NoPackage = $false; Wsl = $false; NoDogfood = $false; NoPublish = $false; NoRelease = $false }
 	foreach ($k in $Set.Keys) { $vars[$k] = $Set[$k] }
 	foreach ($k in $vars.Keys) { Set-Variable -Name $k -Value $vars[$k] }
 	$script:FullRunName = if ($Set.ContainsKey('FullRunName')) { $Set.FullRunName } else { '' }
 	fPlanSteps
 }
 fPlan @{}
-fCheck 'a default run takes every step but the Linux half, in order' (($script:StepsOn -join ',') -eq 'Remote sync,Format,Debug build,Tests,Release build: windows-x86_64-msvc,Release build: windows-x86_64-gnu,Release build: windows-arm64-gnullvm,Release artifacts,Packages,Dogfood,Publish')
+fCheck 'a default run takes every step but the ARM64 build and the Linux half, in order' (($script:StepsOn -join ',') -eq 'Remote sync,Format,Debug build,Tests,Release build: windows-x86_64-msvc,Release build: windows-x86_64-gnu,Release artifacts,Packages,Dogfood,Publish')
+fCheck 'and says what adds the ARM64 build' (($script:StepsOff -join ',') -eq 'Release build: windows-arm64-gnullvm (-Long or -Arm adds it),Linux half (WSL2) (-Wsl adds it)')
+fPlan @{ Long = $true }
+fCheck '-Long takes the ARM64 build' ($script:StepsOn -contains 'Release build: windows-arm64-gnullvm')
+fPlan @{ Arm = $true }
+fCheck 'and so does -Arm' ($script:StepsOn -contains 'Release build: windows-arm64-gnullvm')
+fPlan @{ Long = $true; NoArm = $true }
+fCheck '-NoArm drops it from -Long, and says so' ($script:StepsOff -contains 'Release build: windows-arm64-gnullvm (-NoArm)')
 fPlan @{ Quick = $true; Wsl = $true }
 fCheck '-Quick turns off the ARM64 build and the packages, and says so' (($script:StepsOff -join ',') -eq 'Release build: windows-arm64-gnullvm (-Quick),Packages (-Quick)')
 fCheck 'and leaves them out of the count' ($script:StepsOn.Count -eq 10)
 fPlan @{ FullRunName = '-MergeGate'; NoSync = $true; NoDogfood = $true; NoPublish = $true }
-fCheck 'a full run names itself as what turned a step off' (($script:StepsOff -join ',') -eq 'Remote sync (-MergeGate),Linux half (WSL2) (-Wsl adds it),Dogfood (-MergeGate),Publish (-MergeGate)')
+fCheck 'a full run names itself as what turned a step off' (($script:StepsOff -join ',') -eq 'Remote sync (-MergeGate),Release build: windows-arm64-gnullvm (-Long or -Arm adds it),Linux half (WSL2) (-Wsl adds it),Dogfood (-MergeGate),Publish (-MergeGate)')
 fPlan @{ NoRelease = $true; NoArm = $true; Quick = $true }
 fCheck '-NoRelease turns off every release build, the artifacts, the packages and dogfood, and says so' (($script:StepsOff -join ',') -eq 'Release build: windows-x86_64-msvc (-NoRelease),Release build: windows-x86_64-gnu (-NoRelease),Release build: windows-arm64-gnullvm (-NoRelease),Release artifacts (-NoRelease),Packages (-NoRelease),Linux half (WSL2) (-Wsl adds it),Dogfood (-NoRelease)')
 fCheck 'and leaves the rest on' (($script:StepsOn -join ',') -eq 'Remote sync,Format,Debug build,Tests,Publish')
@@ -515,12 +524,12 @@ $listed.Clear()
 $null = fStepOpen 'Tests'; fEcho 'tested'; fStepClose
 $stamp = '\d{8}-\d{6}\.\d{2}'
 fCheck 'a step opens after a blank and a 79-wide rule' ($listed[0] -eq '' -and $listed[1] -eq ([string][char]0x2022) * 79)
-fCheck 'with its stamp, number and total' ($listed[2] -match "^\[ ${stamp}: Step 3 of 8; Starting Tests \]$")
-fCheck 'and closes with PASS' ($listed[4] -match "^\[ ${stamp}: Step 3 of 8; PASS Tests \]$")
+fCheck 'with its stamp, number and total' ($listed[2] -match "^\[ ${stamp}: Step 3 of 7; Starting Tests \]$")
+fCheck 'and closes with PASS' ($listed[4] -match "^\[ ${stamp}: Step 3 of 7; PASS Tests \]$")
 fCheck 'a step that is off is false, and prints nothing' (-not (fStepOpen 'Dogfood') -and $listed.Count -eq 6)
 $listed.Clear()
 $null = fStepOpen 'Format'; fStepClose FAIL
-fCheck 'one that failed closes with FAIL' ($listed[3] -match "^\[ ${stamp}: Step 1 of 8; FAIL Format \]$")
+fCheck 'one that failed closes with FAIL' ($listed[3] -match "^\[ ${stamp}: Step 1 of 7; FAIL Format \]$")
 
 ##	Stage 3's parts, each off with its option, with a skipped line in its place.
 ##	Stand-ins note what ran.

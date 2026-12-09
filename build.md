@@ -100,6 +100,8 @@ cargo zigbuild --release --target aarch64-pc-windows-gnullvm    # Windows ARM64
 
 There aren't any ARM64 system libraries needed at link time. X11, EGL, and Wayland are loaded at runtime with dlopen, so the link succeeds with only zig's bundled libc and CRT. Both ARM64 targets build cleanly, as a Linux ELF aarch64 binary and a Windows PE32+ ARM64 one.
 
+`cicd/cicd.bash` builds the 2 ARM64 targets only under `--long` or `--arm`, since they take a while and most runs don't need them. A release needs them, so `cicd/utility/release.bash` refuses one cut from a run without them.
+
 ## Windows (native, MSVC)
 
 If building on Windows with the MSVC toolchain instead:
