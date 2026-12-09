@@ -119,6 +119,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
 	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
 
+- Release notes: downloads table at the top, under `## Downloads`
+	- ID: 2026120818220132
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261208-182201
+	- Opened by: JC
+	- Related IDs: 2026120816594834
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
+
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
 	- Type: Feature
