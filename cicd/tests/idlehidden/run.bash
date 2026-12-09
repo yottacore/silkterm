@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 
 ##	- Purpose:
-##		Launches 5 windows of the real program on the private display under xfwm4 with 2 desktops, each printing 5 lines a second. All but one are unfocused. "Minutes when hidden" is 1 and "Minutes otherwise" 240, except where said.
+##		Launches 7 windows of the real program on the private display under xfwm4 with 2 desktops, each printing 5 lines a second. All but one are unfocused. "Minutes when hidden" is 1 and "Minutes otherwise" 240, except where said.
 ##			- One moved to the other desktop lets its device go after about a minute, though it never stops printing.
 ##			- So does one minimized.
 ##			- So does the focused one, under an override-redirect window, as a screen locker's.
 ##			- One on the other desktop with "Minutes when hidden" at 5 and "Minutes otherwise" at 1 lets go after about a minute too, the shorter of the 2.
 ##			- One left on screen keeps its device.
+##			- So does one left on screen whose desktop number isn't the current one, as a window manager with a workspace per monitor leaves the other monitor's windows.
+##			- So does one under override-redirect windows that draw nothing or might be seen through: InputOnly, a 32-bit visual, shaped, and half opaque.
 ##		Then the first comes back to this desktop.
 ##			- It takes its device back on its own, since what it printed while away is due.
 ##	- Syntax: run.bash [--bin PATH]   (default: the debug build, then release)
@@ -50,16 +52,18 @@ source "${meDir}/../_testdir.bash"; fTestDir_Use
 failures=0
 fCheck(){ local -r what="${1}"; shift; if "${@}"; then echo "  ok   ${what}"; else echo "  FAIL ${what}"; failures=$((failures + 1)); fi; }
 
-names=(desk mini lock short shown)
+names=(desk mini lock short shown wsmon ghost)
 work="$(mktemp -d "${SILKTERM_TEST_DIR}/idlehidden.XXXXXX")"
 declare -A pidOf=() win=() releasedAt=()
-logoPid=""; overPid=""; startedDisplay=0
+logoPid=""; overPid=""; ghostPids=(); startedDisplay=0
 fCleanup(){
 	local -r rc="${1}"
 	local name
 	for name in "${names[@]}"; do [[ -z "${pidOf[${name}]:-}" ]] || fStopOurs "${pidOf[${name}]}"; done
 	if [[ -n "${logoPid}" ]]; then kill "${logoPid}" 2>/dev/null || true; fi
 	if [[ -n "${overPid}" ]]; then kill "${overPid}" 2>/dev/null || true; fi
+	local pid
+	for pid in "${ghostPids[@]}"; do kill "${pid}" 2>/dev/null || true; done
 	if ((startedDisplay)); then "${headless}" stop >/dev/null 2>&1 || true; fi
 	if [[ "${rc}" == 0 ]]; then fTestDir_Rm "${work}" || true; fi
 	fTestDir_End "${rc}"
@@ -112,9 +116,11 @@ fLaunch mini 1 240
 fLaunch lock 1 240
 fLaunch short 5 1
 fLaunch shown 1 240
+fLaunch wsmon 1 240
+fLaunch ghost 1 240
 
 ## Laid out apart, so only the overlay covers the one under it.
-declare -A spot=([desk]="20 40" [mini]="520 40" [lock]="1020 40" [short]="20 500" [shown]="520 500")
+declare -A spot=([desk]="20 40" [mini]="520 40" [lock]="1020 40" [short]="20 500" [shown]="520 500" [wsmon]="20 780" [ghost]="1020 500")
 for _ in {1..60}; do
 	for name in "${names[@]}"; do
 		[[ -n "${win[${name}]:-}" ]] && continue
@@ -124,11 +130,18 @@ for _ in {1..60}; do
 	((up == ${#names[@]})) && break
 	sleep 0.25
 done
-## Moved once xfwm4 has placed them, since its placement undoes a move made at the map.
-sleep 1
-for name in "${names[@]}"; do
-	# shellcheck disable=SC2086 # two numbers, split on purpose
-	[[ -z "${win[${name}]:-}" ]] || fX xdotool windowmove --sync "${win[${name}]}" ${spot[${name}]} 2>/dev/null || true
+## Moved once xfwm4 has placed them, since its placement undoes a move made at the map. On a busy box a window can map after the move, so each is moved until it stays.
+fNear(){ local -r name="${1}"; local x y pos; read -r x y <<<"${spot[${name}]}"; pos="$(fX xdotool getwindowgeometry "${win[${name}]}" 2>/dev/null | sed -n 's/^ *Position: \([0-9-]*\),\([0-9-]*\).*/\1 \2/p' || true)"; [[ -n "${pos}" ]] && (( ${pos% *} >= x && ${pos% *} <= x + 40 && ${pos#* } >= y && ${pos#* } <= y + 60 )); }
+for _ in {1..10}; do
+	sleep 1
+	placed=0
+	for name in "${names[@]}"; do
+		[[ -z "${win[${name}]:-}" ]] && continue
+		if fNear "${name}"; then placed=$((placed + 1)); continue; fi
+		# shellcheck disable=SC2086 # two numbers, split on purpose
+		fX xdotool windowmove --sync "${win[${name}]}" ${spot[${name}]} 2>/dev/null || true
+	done
+	((placed == up)) && break
 done
 
 ## Another window takes the focus. xlogo sets no _NET_WM_PID, so it is found by its class.
@@ -160,6 +173,12 @@ sleep 1
 [[ -z "${win[mini]:-}" ]] || fX xdotool windowminimize "${win[mini]}" 2>/dev/null || true
 DISPLAY="${display}" XAUTHORITY="${auth}" python3 -I "${meDir}/_overlay.py" 980 0 520 400 120 >/dev/null 2>&1 &
 overPid=$!
+## Seen, each its own way. The window manager's own desktop stays 0, so the window stays mapped where it is, as one on another monitor's workspace.
+[[ -z "${win[wsmon]:-}" ]] || fX xprop -id "${win[wsmon]}" -f _NET_WM_DESKTOP 32c -set _NET_WM_DESKTOP 1 2>/dev/null || true
+for kind in inputonly argb shaped translucent; do
+	DISPLAY="${display}" XAUTHORITY="${auth}" python3 -I "${meDir}/_overlay.py" 1000 460 440 340 120 "${kind}" >"${work}/ghost-${kind}.up" 2>&1 &
+	ghostPids+=($!)
+done
 hiddenAt=${SECONDS}
 
 fReleased(){ [[ "$(fX xprop -id "${win[${1}]}" _NET_WM_NAME 2>/dev/null || true)" == *"(resource conservation mode)"* ]]; }
@@ -173,7 +192,15 @@ while ((SECONDS < giveUp)); do
 	((left == 0)) && break
 	sleep 0.5
 done
+## long enough past the minute that a window wrongly taken as hidden would have let go
+while ((SECONDS < hiddenAt + 80)); do sleep 0.5; done
 shownKept=0; [[ -n "${win[shown]:-}" ]] && ! fReleased shown && shownKept=1
+wsmonKept=0; [[ -n "${win[wsmon]:-}" ]] && ! fReleased wsmon && wsmonKept=1
+ghostKept=0; [[ -n "${win[ghost]:-}" ]] && ! fReleased ghost && ghostKept=1
+## what the 2 checks above stand on
+wsmonHeld=0
+if [[ -n "${win[wsmon]:-}" ]] && fX xwininfo -id "${win[wsmon]}" 2>/dev/null | grep -q 'IsViewable' && [[ "$(fX xprop -id "${win[wsmon]}" _NET_WM_DESKTOP 2>/dev/null || true)" == *"= 1" ]]; then wsmonHeld=1; fi
+ghostsUp=0; for kind in inputonly argb shaped translucent; do grep -qx up "${work}/ghost-${kind}.up" 2>/dev/null && ghostsUp=$((ghostsUp + 1)); done
 
 ## Back on this desktop, it should take its device back without being touched.
 backOnReturn=0
@@ -183,7 +210,8 @@ if [[ -n "${releasedAt[desk]:-}" ]]; then
 fi
 
 fInTime(){ [[ -n "${releasedAt[${1}]:-}" ]] && ((releasedAt[${1}] >= 45 && releasedAt[${1}] <= 90)); }
-fCheck "all 5 windows came up" test "${up}" = "${#names[@]}"
+fCheck "all ${#names[@]} windows came up" test "${up}" = "${#names[@]}"
+fCheck "each went where it was moved" test "${placed}" = "${up}"
 fCheck "another window took the focus" test "${unfocused}" = 1
 fCheck "then the one under the locker took it" test "${lockFocused}" = 1
 fCheck "on the other desktop, it lets go after about a minute while printing (${releasedAt[desk]:-never} s)" fInTime desk
@@ -191,15 +219,20 @@ fCheck "minimized, the same (${releasedAt[mini]:-never} s)" fInTime mini
 fCheck "focused, under an override-redirect window, the same (${releasedAt[lock]:-never} s)" fInTime lock
 fCheck "hidden with Minutes otherwise the shorter, it takes that (${releasedAt[short]:-never} s)" fInTime short
 fCheck "the one left on screen keeps its device" test "${shownKept}" = 1
+fCheck "one left mapped on screen with another desktop's number stayed that way" test "${wsmonHeld}" = 1
+fCheck "and keeps its device" test "${wsmonKept}" = 1
+fCheck "all 4 see-through override-redirect windows came up" test "${ghostsUp}" = 4
+fCheck "the one under them keeps its device" test "${ghostKept}" = 1
 fCheck "back on this desktop, it takes its device back on its own" test "${backOnReturn}" = 1
 
 if ((failures)); then
 	echo "  active ${active:-none}, xlogo ${logo:-none}, top of the stack:"
 	fX xwininfo -root -children 2>/dev/null | sed -n '/children:/,$p' | sed -n '2,8p' || true
-	for name in "${names[@]}"; do echo "  ${name} (${win[${name}]:-none}) said:"; sed 's/^/      /' "${work}/${name}.said" 2>/dev/null | tail -n 15 || true; done
+	for name in "${names[@]}"; do echo "  ${name} (${win[${name}]:-none}) at $(fX xwininfo -id "${win[${name}]:-0}" 2>/dev/null | sed -n 's/^ *-geometry //p' || true) said:"; sed 's/^/      /' "${work}/${name}.said" 2>/dev/null | tail -n 15 || true; done
 	echo "${failures} failed"; exit 1
 fi
 echo "all passed"
 
 ##	History:
 ##		- 20261208: Created.
+##		- 20261209: A window on screen with another desktop's number, and one under override-redirect windows that might be seen through.

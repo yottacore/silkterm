@@ -120,6 +120,8 @@ pub(super) struct Seen {
 	pub minimized: bool,
 	pub desktop: Option<u32>,
 	pub current: Option<u32>,
+	// the window manager keeps other desktops' windows mapped, and its desktops span every monitor, as KWin's do
+	pub keeps_mapped: bool,
 	pub client: Rect,
 	pub screen: Rect,
 	pub overlays: Vec<Rect>,
@@ -138,7 +140,8 @@ pub(super) fn unseen(s: &Seen) -> Option<&'static str> {
 	if s.minimized {
 		return Some("minimized");
 	}
-	if let (Some(mine), Some(cur)) = (s.desktop, s.current)
+	// Trusted only where desktops span every monitor. i3, awesome, bspwm and the like give each monitor a workspace, keep every shown one mapped, and make the focused monitor's the current desktop, so a window on the other monitor has a desktop that isn't current.
+	if let (true, Some(mine), Some(cur)) = (s.keeps_mapped, s.desktop, s.current)
 		&& mine != ALL_DESKTOPS
 		&& mine != cur
 	{
@@ -152,16 +155,23 @@ pub(super) fn unseen(s: &Seen) -> Option<&'static str> {
 	all_under(on, s.overlays.iter().copied()).then_some("under a full-screen window, as a screen locker's")
 }
 
+/// Whether a mapped override-redirect window hides what's under it. An input-only one draws nothing, as a keyboard and mouse sharing tool's over the whole screen, and one with an alpha channel, an opacity below full, or a shape may be seen through.
+#[cfg(any(target_os = "linux", test))]
+fn hides_under(input_output: bool, depth: u8, shaped: bool, opacity: Option<u32>) -> bool {
+	input_output && depth != 32 && !shaped && opacity.is_none_or(|o| o == u32::MAX)
+}
+
 #[cfg(target_os = "linux")]
 mod x11 {
-	use super::{Rect, Seen, unseen};
+	use super::{Rect, Seen, hides_under, unseen};
 	use crate::term::UserEvent;
 	use std::sync::Arc;
 	use std::sync::atomic::{AtomicBool, Ordering};
 	use winit::event_loop::EventLoopProxy;
 	use winit::window::Window;
-	use x11rb::connection::Connection;
+	use x11rb::connection::{Connection, RequestConnection as _};
 	use x11rb::protocol::Event;
+	use x11rb::protocol::shape::{self, ConnectionExt as _};
 	use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, MapState, WindowClass};
 	use x11rb::rust_connection::RustConnection;
 
@@ -191,6 +201,10 @@ mod x11 {
 		hidden: u32,
 		wm_desktop: u32,
 		current: u32,
+		wm_check: u32,
+		wm_name: u32,
+		utf8: u32,
+		opacity: u32,
 	}
 
 	impl Cover {
@@ -240,7 +254,7 @@ mod x11 {
 			let (conn, screen) = x11rb::connect(None).ok()?;
 			let root = conn.setup().roots.get(screen)?.root;
 			let atom = |name: &[u8]| conn.intern_atom(false, name).ok()?.reply().ok().map(|r| r.atom);
-			let atoms = Atoms { wm_state: atom(b"_NET_WM_STATE")?, hidden: atom(b"_NET_WM_STATE_HIDDEN")?, wm_desktop: atom(b"_NET_WM_DESKTOP")?, current: atom(b"_NET_CURRENT_DESKTOP")? };
+			let atoms = Atoms { wm_state: atom(b"_NET_WM_STATE")?, hidden: atom(b"_NET_WM_STATE_HIDDEN")?, wm_desktop: atom(b"_NET_WM_DESKTOP")?, current: atom(b"_NET_CURRENT_DESKTOP")?, wm_check: atom(b"_NET_SUPPORTING_WM_CHECK")?, wm_name: atom(b"_NET_WM_NAME")?, utf8: atom(b"UTF8_STRING")?, opacity: atom(b"_NET_WM_WINDOW_OPACITY")? };
 			// a window of our own to send the thread a wake to
 			let poke = conn.generate_id().ok()?;
 			conn.create_window(0, poke, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).ok()?;
@@ -290,15 +304,18 @@ mod x11 {
 		let at = conn.translate_coordinates(me, root, 0, 0)?.reply()?;
 		let screen = conn.get_geometry(root)?.reply()?;
 		let client = Rect { l: at.dst_x.into(), t: at.dst_y.into(), r: i32::from(at.dst_x) + i32::from(geo.width), b: i32::from(at.dst_y) + i32::from(geo.height) };
-		let mut seen = Seen { viewable: attrs.map_state == MapState::VIEWABLE, minimized: prop(me, atoms.wm_state, AtomEnum::ATOM, 32)?.contains(&atoms.hidden), desktop: prop(me, atoms.wm_desktop, AtomEnum::CARDINAL, 1)?.first().copied(), current: prop(root, atoms.current, AtomEnum::CARDINAL, 1)?.first().copied(), client, screen: Rect { l: 0, t: 0, r: screen.width.into(), b: screen.height.into() }, overlays: Vec::new() };
+		// KWin keeps other desktops' windows mapped, stacked under the rest, for their thumbnails
+		let wm = prop(root, atoms.wm_check, AtomEnum::WINDOW, 1)?.first().copied();
+		let keeps_mapped = wm.and_then(|w| conn.get_property(false, w, atoms.wm_name, atoms.utf8, 0, 16).ok()?.reply().ok()).is_some_and(|r| r.value == b"KWin");
+		let mut seen = Seen { viewable: attrs.map_state == MapState::VIEWABLE, minimized: prop(me, atoms.wm_state, AtomEnum::ATOM, 32)?.contains(&atoms.hidden), desktop: prop(me, atoms.wm_desktop, AtomEnum::CARDINAL, 1)?.first().copied(), current: prop(root, atoms.current, AtomEnum::CARDINAL, 1)?.first().copied(), keeps_mapped, client, screen: Rect { l: 0, t: 0, r: screen.width.into(), b: screen.height.into() }, overlays: Vec::new() };
 		if unseen(&seen).is_none() {
-			seen.overlays = overlays_above(conn, me, root)?;
+			seen.overlays = overlays_above(conn, me, root, atoms.opacity)?;
 		}
 		Ok(unseen(&seen))
 	}
 
-	// Where the mapped override-redirect windows above this one's frame draw, as a screen locker's do.
-	fn overlays_above(conn: &RustConnection, me: u32, root: u32) -> Res<Vec<Rect>> {
+	// Where the mapped override-redirect windows above this one's frame draw, as a screen locker's do, leaving out any that might be seen through.
+	fn overlays_above(conn: &RustConnection, me: u32, root: u32, opacity: u32) -> Res<Vec<Rect>> {
 		let mut top = me;
 		loop {
 			let parent = conn.query_tree(top)?.reply()?.parent;
@@ -312,16 +329,40 @@ mod x11 {
 		// bottom to top, so everything after the frame is above it; asked all at once, then read
 		let above = &kids[at + 1..];
 		let asks = above.iter().map(|&w| conn.get_window_attributes(w)).collect::<Result<Vec<_>, _>>()?;
-		let over: Vec<u32> = above.iter().zip(asks).filter_map(|(&w, ask)| ask.reply().ok().filter(|a| a.override_redirect && a.map_state == MapState::VIEWABLE).map(|_| w)).collect();
-		let asks = over.iter().map(|&w| conn.get_geometry(w)).collect::<Result<Vec<_>, _>>()?;
-		Ok(asks
-			.into_iter()
-			.filter_map(|ask| ask.reply().ok())
+		let over: Vec<(u32, bool)> = above.iter().zip(asks).filter_map(|(&w, ask)| ask.reply().ok().filter(|a| a.override_redirect && a.map_state == MapState::VIEWABLE).map(|a| (w, a.class == WindowClass::INPUT_OUTPUT))).collect();
+		let geos = over.iter().map(|&(w, _)| conn.get_geometry(w)).collect::<Result<Vec<_>, _>>()?;
+		let opacities = over.iter().map(|&(w, _)| conn.get_property(false, w, opacity, AtomEnum::CARDINAL, 0, 1)).collect::<Result<Vec<_>, _>>()?;
+		// no SHAPE, no shaped windows
+		let has_shape = conn.extension_information(shape::X11_EXTENSION_NAME).ok().flatten().is_some();
+		let shapes = over.iter().map(|&(w, _)| has_shape.then(|| conn.shape_query_extents(w).ok()).flatten()).collect::<Vec<_>>();
+		let found = over
+			.iter()
+			.zip(geos)
+			.zip(opacities)
+			.zip(shapes)
+			.filter_map(|(((&(w, input_output), geo), op), shape)| {
+				let g = geo.reply().ok()?;
+				// a window gone since is left out either way
+				let shaped = shape.is_some_and(|c| c.reply().map_or(true, |r| r.bounding_shaped));
+				let op = op.reply().ok().and_then(|r| r.value32().and_then(|mut v| v.next()));
+				if !hides_under(input_output, g.depth, shaped, op) {
+					return None;
+				}
+				// one that counts is heard if it fades or takes a shape later, so it stops counting
+				let _ = conn.change_window_attributes(w, &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE));
+				if has_shape {
+					let _ = conn.shape_select_input(w, true);
+				}
+				Some(g)
+			})
 			.map(|g| {
 				let (x, y, border) = (i32::from(g.x), i32::from(g.y), i32::from(g.border_width));
 				Rect { l: x, t: y, r: x + i32::from(g.width) + 2 * border, b: y + i32::from(g.height) + 2 * border }
 			})
-			.collect())
+			.collect();
+		// the selections above go out now, not with the next look
+		let _ = conn.flush();
+		Ok(found)
 	}
 }
 
@@ -702,7 +743,7 @@ mod tests {
 	}
 
 	fn seen() -> super::Seen {
-		super::Seen { viewable: true, minimized: false, desktop: Some(0), current: Some(0), client: r(100, 100, 500, 400), screen: r(0, 0, 1920, 1080), overlays: Vec::new() }
+		super::Seen { viewable: true, minimized: false, desktop: Some(0), current: Some(0), keeps_mapped: false, client: r(100, 100, 500, 400), screen: r(0, 0, 1920, 1080), overlays: Vec::new() }
 	}
 
 	// Each way an X11 window can be out of sight, as xfwm4, Compiz, KWin and the lockers leave it.
@@ -713,9 +754,9 @@ mod tests {
 		assert_eq!(unseen(&seen()), None);
 		assert!(unseen(&super::Seen { viewable: false, ..seen() }).is_some(), "unmapped, as xfwm4 leaves another desktop's windows");
 		assert!(unseen(&super::Seen { minimized: true, ..seen() }).is_some(), "minimized but still mapped, as KWin keeps them for thumbnails");
-		assert!(unseen(&super::Seen { desktop: Some(1), ..seen() }).is_some(), "mapped on another desktop");
-		assert_eq!(unseen(&super::Seen { desktop: Some(ALL_DESKTOPS), ..seen() }), None, "on every desktop");
-		assert_eq!(unseen(&super::Seen { desktop: None, current: None, ..seen() }), None, "no desktops known");
+		assert!(unseen(&super::Seen { desktop: Some(1), keeps_mapped: true, ..seen() }).is_some(), "mapped on another desktop");
+		assert_eq!(unseen(&super::Seen { desktop: Some(ALL_DESKTOPS), keeps_mapped: true, ..seen() }), None, "on every desktop");
+		assert_eq!(unseen(&super::Seen { desktop: None, current: None, keeps_mapped: true, ..seen() }), None, "no desktops known");
 		assert!(unseen(&super::Seen { client: r(2000, 100, 2400, 400), ..seen() }).is_some(), "off the screen, as on another Compiz viewport");
 		// a locker draws one window per monitor
 		let monitors = vec![r(0, 0, 960, 1080), r(960, 0, 1920, 1080)];
@@ -731,6 +772,29 @@ mod tests {
 		assert_eq!(unseen(&super::Seen { client: r(1800, 100, 2200, 400), ..seen() }), None, "partly off the screen");
 		// the part off the screen can't be seen, so a locker over the screen covers it
 		assert!(unseen(&super::Seen { client: r(1800, 100, 2200, 400), overlays: vec![r(0, 0, 1920, 1080)], ..seen() }).is_some());
+	}
+
+	// A workspace per monitor, as i3, awesome, bspwm, herbstluftwm, qtile and xmonad keep them: the focused monitor's is the current desktop, and the other monitor's windows stay mapped.
+	// Test ID: dgdey
+	#[test]
+	fn an_x11_window_on_another_monitors_workspace_is_seen() {
+		use super::unseen;
+		assert_eq!(unseen(&super::Seen { desktop: Some(1), ..seen() }), None, "mapped and on the screen, its workspace not the current one");
+		assert!(unseen(&super::Seen { desktop: Some(1), viewable: false, ..seen() }).is_some(), "a workspace no monitor shows is unmapped");
+		assert!(unseen(&super::Seen { desktop: Some(1), client: r(2000, 100, 2400, 400), ..seen() }).is_some(), "off the screen still counts");
+	}
+
+	// An override-redirect window counts as covering only when nothing under it can show through.
+	// Test ID: dgdez
+	#[test]
+	fn an_x11_overlay_that_might_be_seen_through_never_covers() {
+		use super::hides_under;
+		assert!(hides_under(true, 24, false, None), "a locker's plain window");
+		assert!(hides_under(true, 24, false, Some(u32::MAX)), "fully opaque");
+		assert!(!hides_under(false, 0, false, None), "InputOnly, as a keyboard and mouse sharing tool maps over the screen");
+		assert!(!hides_under(true, 32, false, None), "an alpha channel");
+		assert!(!hides_under(true, 24, true, None), "shaped");
+		assert!(!hides_under(true, 24, false, Some(0x8000_0000)), "half opaque");
 	}
 
 	// Thin slivers each leave pieces either side, and past the cap the answer

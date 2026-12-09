@@ -34,6 +34,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ## Issues
 
+- X11: check a window on another desktop lets go under KWin
+	- ID: 2026120915501138
+	- Type: Task
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261209-155011
+	- Opened by: CC
+	- Related IDs: 2026120908410001, 2026120815261697
+	- Target OS: Linux
+	- Target version: rc.1
+	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
+	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
+
 - Add a contributor license agreement, like nano-git-db's
 	- ID: 2026101906582193
 	- Type: Task
@@ -76,7 +89,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
 	- ID: 2026120908410001
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: High
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -89,16 +102,28 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
 	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
 	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
+	- Swept: minimized is `_NET_WM_STATE_HIDDEN`, which no window manager sets for a workspace on another monitor. Off the screen goes by the window's place, not its desktop. The override-redirect test is 2026120908410003's.
+	- Actual cause: The desktop number was taken as proof the window was out of sight, on every window manager. Only one whose desktops span every monitor and that keeps other desktops' windows mapped, as KWin does for thumbnails, needs it. The rest unmap them, which the map test already catches.
 	- Decisions:
 		- 20261209: rc.1, since a shown window stops drawing.
+		- 20261209: The desktop number still hides a mapped window on screen under KWin, found by the name its window manager check window gives. Dropping the test outright would have left KWin's other desktops on "Minutes otherwise". Any other window manager that keeps them mapped falls back to that wait, which is the safe way. KWin's side is read from its source, not seen, and is left on 2026120915501138.
+	- Actual fix: A window that's mapped and partly on the screen counts as seen whatever its desktop number, unless the window manager is KWin.
+	- Verified: 20261209. In idlehidden under xfwm4, a window left on screen with its `_NET_WM_DESKTOP` set to 1 while the current desktop stayed 0 kept its device past 80 s. The build from the round branch's head let it go at 60 s. The other arms pass on both. dgdey fails with the old rule put back and passes with the fix. The unit suite and the quick gate pass.
+	- Note: 20261209, dgc2s's "mapped on another desktop", "on every desktop" and "no desktops known" asserts now set `keeps_mapped: true`, the KWin case, since without it the desktop number no longer hides anything. What each checks is unchanged.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdey `an_x11_window_on_another_monitors_workspace_is_seen`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run.
+	- Acceptance signoff: Self-closed: reproduced by the new arm, which fails before the fix and passes after. KWin is left on its own task.
 	- Notes:
 		- Code review 20261209 item 1.
 		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
+	- Closed reason: Done
 
 - X11: an invisible or see-through override-redirect window counts as covering the windows under it
 	- ID: 2026120908410003
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: High
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -111,11 +136,24 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
 	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
 	- Sweep: Windows' `opaque()`, which has the matching filters.
+	- Swept: Windows' `opaque()` already leaves out layered, click-through, shaped and no-redirection windows, the X11 matches for opacity, InputOnly and shape. Its blur-behind gap is 2026120908410004. `overlays_above` is the only place X11 counts a covering window.
+	- Actual cause: `overlays_above` counted every mapped override-redirect window, without reading its class, depth, opacity or shape.
 	- Decisions:
 		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
+		- 20261209: `_NET_WM_WINDOW_OPACITY` below full counts as see-through too, as a layered window does on Windows, since compositors such as picom honor it on override-redirect windows.
+		- 20261209: A locker drawn with a 32-bit visual no longer counts as covering, so its windows wait "Minutes otherwise". A window wrongly taken as covered is the worse fault.
+		- 20261209: An overlay that counts is watched for property and shape changes, so one that fades or takes a shape after it's mapped stops counting at once rather than at the next restack.
+	- Actual fix: An override-redirect window counts as covering only when it's InputOutput, isn't 32-bit, isn't shaped, and isn't below full opacity.
+	- Verified: 20261209. In idlehidden under xfwm4, a window under an InputOnly, a 32-bit, a shaped and a half-opaque override-redirect window, each over all of it, kept its device past 80 s. The build from the round branch's head let it go at 60 s. On a private display, a full-screen override-redirect window that faded to half, or took a shape, 3 s after its map was seen through at once. Before the watch was flushed, that took until the window went away. dgdez fails with the filter taken out and passes with it.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdez `an_x11_overlay_that_might_be_seen_through_never_covers`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run. The fade and shape after a map aren't in it, since its overlays restack every half second, which hides the difference. `x11_overlay_fade_rig.bash` in the private tools folder checks them by hand.
+	- Acceptance signoff: Self-closed: each kind reproduced by the new arm, which fails before the fix and passes after.
 	- Notes:
 		- Code review 20261209 item 3.
 		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
+	- Closed reason: Done
 
 - Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
 	- ID: 2026120908410002
