@@ -211,7 +211,7 @@ mod x11 {
 			self.watch.is_some()
 		}
 
-		// the watcher hears moves and resizes itself
+		/// the watcher hears moves and resizes itself
 		#[allow(clippy::unused_self, reason = "the same calls as the Windows one")]
 		pub(in crate::app) fn touch(&mut self) {}
 	}
@@ -406,7 +406,7 @@ mod win {
 			self.stale = true;
 		}
 
-		// DWM keeps a cloaked or covered window's last frame
+		/// DWM keeps a cloaked or covered window's last frame
 		#[allow(clippy::unused_self, reason = "the same calls as the X11 one")]
 		pub(in crate::app) fn loses_pixels(&self) -> bool {
 			false
