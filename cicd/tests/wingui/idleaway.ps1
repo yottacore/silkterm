@@ -61,14 +61,14 @@ foreach ($arm in @("hide", "park")) {
 	$put = Get-Date
 	if ($arm -eq "hide") {
 		[void][Silk.Win]::ShowWindow($h, 0)   ## SW_HIDE
-		[void](fCheck "$arm taken as hidden" (fWaitLog $err 'hidden, as a desktop manager does' 5))
+		[void](fCheck "$arm taken as hidden" (fWaitLog -Path $err -Pattern 'hidden, as a desktop manager does' -Seconds 5))
 	} else {
 		##	SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE
 		[void][IdleAway.Win]::SetWindowPos($h, [IntPtr]::Zero, -20000, -20000, 0, 0, 0x15)
-		[void](fCheck "$arm taken as hidden" (fWaitLog $err 'off every monitor' 5))
+		[void](fCheck "$arm taken as hidden" (fWaitLog -Path $err -Pattern 'off every monitor' -Seconds 5))
 		fNote "$arm parked, foreground ours: $(fForegroundIsOurs $h)"
 	}
-	$released = fWaitLog $err 'device released' 80
+	$released = fWaitLog -Path $err -Pattern 'device released' -Seconds 80
 	fNote "$arm released: $released, $([int]((Get-Date) - $put).TotalSeconds) s after it was put away"
 	[void](fCheck "$arm let its device go within a minute and a quarter while printing" $released)
 
@@ -77,9 +77,9 @@ foreach ($arm in @("hide", "park")) {
 	} else {
 		[void][IdleAway.Win]::SetWindowPos($h, [IntPtr]::Zero, $r.x, $r.y, 0, 0, 0x15)
 	}
-	[void](fCheck "$arm taken as shown once put back" (fWaitLog $err 'seen again' 5))
+	[void](fCheck "$arm taken as shown once put back" (fWaitLog -Path $err -Pattern 'seen again' -Seconds 5))
 	[void](fFocus $h)
-	[void](fCheck "$arm takes its device back" (fWaitLog $err 'device rebuilt' 5))
+	[void](fCheck "$arm takes its device back" (fWaitLog -Path $err -Pattern 'device rebuilt' -Seconds 5))
 
 	fStop $p
 	Start-Sleep -Milliseconds 500
