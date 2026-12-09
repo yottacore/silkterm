@@ -1258,6 +1258,8 @@ fScriptTests(){
 	## binary, display, dash, xdotool, or xprop.
 	((quick)) || fRunTest_MaySkip cicd/tests/idleother/run.bash "idle release after Minutes otherwise"
 	((quick)) || fRunTest_MaySkip cicd/tests/deskswitch/run.bash "idle release through a desktop switch"
+	## A printing window on another desktop, minimized, or under a locker lets its device go after "Minutes when hidden", or "Minutes otherwise" if shorter, and one on screen keeps it. About 2 minutes. Exit 3 is a skip: no binary, display, xfwm4, dash, xdotool, xlogo, or python-xlib.
+	((quick)) || fRunTest_MaySkip cicd/tests/idlehidden/run.bash "idle release when out of sight"
 	## A window showing tmux lets go though its status line clock ticks, and
 	## one whose shell prints inside tmux holds on. About 90 s. Exit 3 is a
 	## skip: no binary, display, tmux, dash, xdotool, or xprop.

@@ -418,6 +418,7 @@ What a window already gives back while unused is described in the [Releasing res
 - The cost is the way back. Taking the card back takes about 25 ms on Linux, but 0.8 to 1.2 s on Windows with an RTX 2060. What a restored window shows on Windows in that second still needs to be checked.
 
 - The release code only knows "hidden", which includes minimized, covered, and a window without a size. Wayland doesn't report any of them, so a window there still waits "Minutes otherwise".
+	- 2026-12-08: A Wayland compositor with xdg-shell's suspended state reports all 3 now, and X11 reports another desktop and a screen locker (2026120815261697).
 
 - Built 2026-10-04 as a wait of its own for a minimized window, then taken back out on 2026-10-05 in favor of the shorter shared wait. See [Superseded](#superseded).
 
@@ -464,6 +465,7 @@ What a window already gives back while unused is described in the [Releasing res
 	- The idle switch's mark shows on every platform, because a driver anywhere can have trouble with it.
 	- Transparency keeps its one mark. In the Windows build the mark's tip adds that a window in view keeps its graphics memory. The `windows_warning` row field has the Windows text in place of `warning`.
 	- On Wayland "Minutes when hidden" is grayed, because Wayland never tells a window it's minimized or covered. Its tip says the other wait is the one used.
+		- 2026-12-08: No longer grayed, since a compositor with xdg-shell's suspended state does tell it (2026120815261697).
 	- "Always use software rendering" is left out of the macOS build, which can never use it. It was grayed there before.
 
 ## Alternative ideas

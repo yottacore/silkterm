@@ -44,7 +44,8 @@ What a window costs while it's in use is described in the [Reducing resources](2
 
 - "Free resources when idle" on the Window tab, on by default, lets an unused window give its GPU device back.
 	- A window counts as unused when there isn't any input, focus change, or output from any pane while it can be seen. A pane in a tab in the back can't be seen.
-	- It lets go after "Minutes when hidden", 1 by default, if minimized or covered, and after "Minutes otherwise", 240 by default, if only unfocused.
+	- It lets go after "Minutes when hidden", 1 by default, once it can't be seen, and after "Minutes otherwise", 240 by default, if only unfocused. A hidden window takes whichever of the 2 is shorter.
+	- It can't be seen when it's minimized, on another virtual desktop, put away by a desktop manager, behind a locked screen, or all covered by other windows. Each platform says what it can. X11 can't tell a window covered by other windows, only one under a screen locker. A Wayland compositor says so through xdg-shell's suspended state, and one too old to have it leaves the window on "Minutes otherwise" (2026120815261697).
 	- On Windows with Transparency on, a window in view keeps its device and swapchain when it lets go, because nothing would be left on screen without them. Everything else goes, such as the glyph atlases, the wallpaper, the scrim, and what the CPU held for them, so the last frame stays up. A resize or a sign of life brings the rest back. Once it's out of sight, it lets the device and swapchain go too, after "Minutes when hidden" (2026112512414281).
 	- Any sign of life takes the device back. That means a key, a click, a change of focus, or a shell printing in the tab in front while it can be seen. Being shown again counts only for a window that would be blank without its device.
 	- The pointer moving over a window starts the wait over while it has its device, but doesn't take a released device back.
@@ -221,6 +222,8 @@ So the switch is detected instead. A watcher notes the console the window starte
 - "Terminal is sometimes completely black after coming back from a long session" (Opened 20260630-110459)
 
 - "Epic 1n6fydv: Reduce CPU and GPU resource usage" (closed 20260731-111951)
+
+- "Linux: windows on another desktop keep their GPU memory, and take it back whenever their shell prints" (Opened 20261208-152616)
 
 ## Copyright and license
 

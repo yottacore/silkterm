@@ -514,11 +514,6 @@ pub(crate) fn slider_of(settings: &Settings, key: Key) -> f32 {
 		keys_of!(toggle | radio | color | text | hotkey | valueless | assoc) => 0.0,
 	}
 }
-// Why "Minutes when hidden" is grayed on a desktop that never says so.
-const fn hidden_wait_tip(sees_hidden: bool) -> Option<&'static str> {
-	if sees_hidden { None } else { Some("Wayland doesn't tell a window when it's hidden, so Minutes otherwise is used instead.") }
-}
-
 // Why the tmux rows are grayed where there's no tmux to run.
 const fn no_tmux_tip(found: bool) -> Option<&'static str> {
 	if found {
@@ -1048,9 +1043,6 @@ pub struct SettingsDialog {
 	row_tops: std::cell::RefCell<RowTops>,
 	// The monitor the window is on, for the automatic size's rule.
 	monitor: Option<String>,
-	// Whether the desktop says when a window is minimized or covered. Wayland
-	// doesn't, so the hidden wait never applies there.
-	sees_hidden: bool,
 	// Whether tmux can be run here, for the tmux rows. Read when the dialog
 	// opens, since the rows ask on every frame.
 	tmux_found: bool,
@@ -1361,7 +1353,6 @@ impl SettingsDialog {
 			mouse: (0.0, 0.0),
 			row_tops: std::cell::RefCell::default(),
 			monitor: None,
-			sees_hidden: true,
 			tmux_found: true,
 			assoc: crate::fileassoc::system(),
 			assoc_on: [false; 4],
@@ -1937,10 +1928,6 @@ impl SettingsDialog {
 	/// Whether another window saved while this one had changes, cleared.
 	pub fn take_behind(&mut self) -> bool {
 		std::mem::take(&mut self.behind)
-	}
-	/// Whether the desktop says when a window is minimized or covered.
-	pub fn set_sees_hidden(&mut self, sees: bool) {
-		self.sees_hidden = sees;
 	}
 	pub fn set_tmux_found(&mut self, found: bool) {
 		self.tmux_found = found;
@@ -2967,11 +2954,9 @@ impl SettingsDialog {
 		}
 	}
 	// Flyover text for a control the environment disables rather than another
-	// setting, saying why it's inert, such as the hidden wait where the desktop
-	// never says a window is hidden.
+	// setting, saying why it's inert, such as the tmux rows where there's no tmux.
 	fn disabled_tip(&self, key: Key) -> Option<&'static str> {
 		match key {
-			Key::IdleHiddenMin => hidden_wait_tip(self.sees_hidden),
 			Key::TmuxNewSession | Key::TmuxSessionName | Key::TmuxOnClose => no_tmux_tip(self.tmux_found),
 			_ => None,
 		}
@@ -7284,12 +7269,12 @@ mod tests {
 		assert!(!d.disabled(Key::BgContrastSize));
 		// a gate on another tab says which
 		assert_eq!(d.gate_why(radius, Key::BgEnabled), format!("Turn on Wallpaper, on the {} tab, to use this.", tab_titles()[d.specs[row(&d, Key::BgEnabled)].tab]));
-		// with the machine's reason too, the gate's comes first
+		// the hidden wait is gated by its switch alone, on every desktop
 		let hidden = row(&d, Key::IdleHiddenMin);
-		d.set_sees_hidden(false);
 		own(&mut d, &[(Key::IdleRelease, knobs::Value::Bool(false))]);
-		let tip = tip_text(d.row_tip(hidden, Key::IdleHiddenMin).unwrap());
-		assert!(tip.starts_with(&format!("Turn on Free resources when idle to use this.\n\n{}", super::hidden_wait_tip(false).unwrap())), "{tip}");
+		assert_eq!(tip_text(d.row_tip(hidden, Key::IdleHiddenMin).unwrap()).split("\n\n").next(), Some("Turn on Free resources when idle to use this."));
+		own(&mut d, &[(Key::IdleRelease, knobs::Value::Bool(true))]);
+		assert!(!d.disabled(Key::IdleHiddenMin));
 	}
 
 	// A row under a switch shows its rule's value with the switch on, with no
@@ -7622,9 +7607,9 @@ mod tests {
 	fn a_grayed_control_takes_no_click() {
 		let mut m = |s: &str| s.chars().count() as f32;
 		let mut d = mk_dialog(4000.0);
-		// Gray what still grays: the hidden wait on a desktop that never says.
+		// Gray what still grays: the tmux rows with no tmux to run.
 		// Nothing grays for a setting above it (the automatic settings design).
-		d.set_sees_hidden(false);
+		d.set_tmux_found(false);
 		// what every row shows, which is as good a snapshot as the values
 		let snapshot = |d: &SettingsDialog| -> Vec<(String, usize, bool)> { (0..d.specs.len()).map(|i| (d.edit_buf(i), d.get_radio(d.specs[i].key), d.get_toggle(d.specs[i].key))).collect() };
 		let before = snapshot(&d);
@@ -11137,29 +11122,6 @@ mod tests {
 		assert_eq!(tip(&d).as_deref(), super::no_tmux_tip(false));
 		d.mouse_down(bx.x + 2.0, bx.y + 2.0, &mut measure);
 		assert_eq!(d.get_toggle(Key::TmuxNewSession), before, "a grayed one doesn't");
-	}
-
-	// A desktop that never says a window is hidden grays "Minutes when hidden"
-	// and says why, since the other wait is the one that runs there. The switch
-	// and the other wait stay as they were.
-	// Test ID: ddkgx
-	#[test]
-	#[cfg_attr(miri, ignore = "too slow under Miri")]
-	fn the_hidden_wait_is_grayed_where_the_desktop_never_says() {
-		assert_eq!(super::hidden_wait_tip(true), None);
-		assert!(super::hidden_wait_tip(false).is_some_and(|tip| tip.contains("Wayland")));
-		let mut d = mk_dialog(4000.0);
-		d.edited.idle_release = true;
-		let i = d.specs.iter().position(|s| s.key == Key::IdleHiddenMin).unwrap();
-		d.tab = d.specs[i].tab;
-		assert!(!d.disabled(Key::IdleHiddenMin));
-		d.set_sees_hidden(false);
-		assert!(d.disabled(Key::IdleHiddenMin));
-		assert!(!d.disabled(Key::IdleMin));
-		assert!(!d.disabled(Key::IdleRelease));
-		let track = d.track(i);
-		let y = track.y + track.h / 2.0;
-		assert_eq!(d.hover_tip_dip(d.label_x(i) + 2.0, y).map(|(tip, _)| tip_text(tip)), super::hidden_wait_tip(false));
 	}
 
 	// A triangle's params.y is a count of quarter-turns, not a length, so the

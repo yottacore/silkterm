@@ -146,7 +146,7 @@ The dialog is declared in `settings_ui.shcl`, which is the file to edit when add
 
 - Row kinds are: heading, toggle, slider, color, text, radio, dropdown, pair, hotkey, buttons, and shells. The last 2 are one-offs. A `buttons` row doesn't have a value and acts on the row above it. `shells` is the Shell tab's grid, one declared row that draws a line per stored shell. A new kind needs a reason that no existing kind handles.
 	- A row or a whole group that only applies to one platform is declared with `windows: true` and left out of every other build. Rows aren't grayed for that, since a control that can never work there is noise.
-	- A row that can't work on the desktop it is running on is grayed instead, with a flyover saying why. "Minutes when hidden" is grayed on Wayland, which never tells a window it is hidden.
+	- A row that can't work on the desktop it is running on is grayed instead, with a flyover saying why. The tmux rows are grayed where tmux can't run.
 
 - A slider has a number field beside it, and the field is the way to enter an exact value.
 	- A slider whose range spans orders of magnitude, such as the 2 idle waits, has a log track, so each doubling gets the same travel.

@@ -78,6 +78,9 @@ glyphon = { git = "https://github.com/jim-collier/glyphon", branch = "text-srgb-
 # 4 KiB once a long sequence ends, with a test for both.
 vte = { git = "https://github.com/jim-collier/vte", branch = "osc-buffer-0.15.0" }
 
+# winit 0.30.13 on Wayland drops the xdg-shell "suspended" state, which is how a compositor says it isn't showing a window: minimized, on another workspace, or behind a lock screen. So a Wayland window never knew it was hidden, and kept its graphics memory while its shell printed. Our branch is the published 0.30.13 plus an Occluded event each time that state turns on or off, as the other backends send.
+winit = { git = "https://github.com/jim-collier/winit", branch = "occluded-suspended-0.30.13" }
+
 # silk_asan and silk_tsan are set by the sanitizer runs (cicd/config.bash), for
 # the few tests that can't mean anything under them.
 [workspace.lints.rust]

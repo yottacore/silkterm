@@ -242,7 +242,9 @@ fn idle_rule(cfg: &config::Settings) -> IdleRule {
 		return IdleRule { on: true, hidden: wait, otherwise: wait };
 	}
 	let minutes = |m: usize| Duration::from_secs(m as u64 * 60);
-	IdleRule { on: cfg.idle_release, hidden: minutes(cfg.idle_release_hidden_min), otherwise: minutes(cfg.idle_release_min) }
+	let otherwise = minutes(cfg.idle_release_min);
+	// A window out of sight never waits longer than one merely unfocused.
+	IdleRule { on: cfg.idle_release, hidden: minutes(cfg.idle_release_hidden_min).min(otherwise), otherwise }
 }
 
 // SILK_IDLE_SECS, read once, since every loop pass asks for the idle rule.
@@ -546,6 +548,9 @@ impl State {
 	pub(super) fn note_shown(&mut self) {
 		if self.goes_blank() {
 			self.note_active("shown");
+		} else if self.cover.loses_pixels() {
+			// the desktop's own redraw request came while the window still counted as hidden, and was dropped
+			self.note_repaint();
 		}
 	}
 
@@ -961,6 +966,13 @@ mod tests {
 		// minimized or covered with focus still nominally on it: out of sight is
 		// what counts
 		assert_eq!(release_deadline(&cfg, &idle(true, true)), Some(since + Duration::from_mins(30)));
+		// a hidden window takes the shorter wait, whichever setting holds it
+		cfg.idle_release_hidden_min = 5;
+		cfg.idle_release_min = 2;
+		assert_eq!(release_deadline(&cfg, &idle(false, true)), Some(since + Duration::from_mins(2)));
+		assert_eq!(release_deadline(&cfg, &idle(false, false)), Some(since + Duration::from_mins(2)));
+		cfg.idle_release_hidden_min = 30;
+		cfg.idle_release_min = 240;
 		let mut owed = idle(false, true);
 		owed.bench_busy = true;
 		assert!(release_deadline(&cfg, &owed).is_none(), "a rating in flight");

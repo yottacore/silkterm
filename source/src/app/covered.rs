@@ -14,7 +14,7 @@
 //! and its hooks are off, so nothing else on the desktop wakes it.
 
 /// A screen rectangle, right and bottom outside it.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Rect {
 	pub l: i32,
@@ -23,7 +23,7 @@ pub(super) struct Rect {
 	pub b: i32,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 impl Rect {
 	fn empty(self) -> bool {
 		self.l >= self.r || self.t >= self.b
@@ -47,12 +47,12 @@ impl Rect {
 
 // Past this many pieces the answer is "not covered". A desktop with that many
 // windows cutting this one up is better treated as showing it.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const MAX_PIECES: usize = 512;
 
 /// Whether `target` is all under the rectangles in `above`. An empty target
 /// isn't covered: a window without any area is the minimized check's.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub(super) fn all_under(target: Rect, above: impl IntoIterator<Item = Rect>) -> bool {
 	if target.empty() {
 		return false;
@@ -78,10 +78,13 @@ pub(super) fn all_under(target: Rect, above: impl IntoIterator<Item = Rect>) -> 
 #[cfg(windows)]
 pub(super) use win::Cover;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(super) use x11::Cover;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) use other::Cover;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod other {
 	use crate::term::UserEvent;
 	use winit::event_loop::EventLoopProxy;
@@ -101,7 +104,224 @@ mod other {
 			false
 		}
 
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			false
+		}
+
 		pub(in crate::app) fn touch(&mut self) {}
+	}
+}
+
+/// What an X11 window's own state and the windows above it say, read in one look.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug)]
+pub(super) struct Seen {
+	pub viewable: bool,
+	pub minimized: bool,
+	pub desktop: Option<u32>,
+	pub current: Option<u32>,
+	pub client: Rect,
+	pub screen: Rect,
+	pub overlays: Vec<Rect>,
+}
+
+// _NET_WM_DESKTOP for a window on every desktop
+#[cfg(any(target_os = "linux", test))]
+const ALL_DESKTOPS: u32 = 0xFFFF_FFFF;
+
+/// Why the window can't be seen, or None if it might be. Only override-redirect windows count as covering it, since those are screen lockers and their like, while a managed window may be see-through under a compositor.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn unseen(s: &Seen) -> Option<&'static str> {
+	if !s.viewable {
+		return Some("unmapped, as on another desktop");
+	}
+	if s.minimized {
+		return Some("minimized");
+	}
+	if let (Some(mine), Some(cur)) = (s.desktop, s.current)
+		&& mine != ALL_DESKTOPS
+		&& mine != cur
+	{
+		return Some("on another desktop");
+	}
+	// what of it is on the screen at all; a viewport desktop such as Compiz's moves windows off it
+	let on = Rect { l: s.client.l.max(s.screen.l), t: s.client.t.max(s.screen.t), r: s.client.r.min(s.screen.r), b: s.client.b.min(s.screen.b) };
+	if on.empty() {
+		return Some("off the screen, as on another viewport");
+	}
+	all_under(on, s.overlays.iter().copied()).then_some("under a full-screen window, as a screen locker's")
+}
+
+#[cfg(target_os = "linux")]
+mod x11 {
+	use super::{Rect, Seen, unseen};
+	use crate::term::UserEvent;
+	use std::sync::Arc;
+	use std::sync::atomic::{AtomicBool, Ordering};
+	use winit::event_loop::EventLoopProxy;
+	use winit::window::Window;
+	use x11rb::connection::Connection;
+	use x11rb::protocol::Event;
+	use x11rb::protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, MapState, WindowClass};
+	use x11rb::rust_connection::RustConnection;
+
+	/// Whether the window can be seen at all. winit reports X11 occlusion only from `VisibilityNotify`, which never comes for an unmapped window, and xfwm4 and others unmap windows on other desktops. A thread on its own connection follows map, desktop and stacking changes, and wakes the loop only when the answer changes. It watches a focused window too, since a screen locker can come up over one that is never told it lost focus.
+	#[derive(Debug)]
+	pub(in crate::app) struct Cover {
+		proxy: EventLoopProxy<UserEvent>,
+		watch: Option<Watch>,
+		tried: bool,
+	}
+
+	#[derive(Debug)]
+	struct Watch {
+		conn: Arc<RustConnection>,
+		poke: u32,
+		shared: Arc<Shared>,
+	}
+
+	#[derive(Debug, Default)]
+	struct Shared {
+		hidden: AtomicBool,
+		stop: AtomicBool,
+	}
+
+	struct Atoms {
+		wm_state: u32,
+		hidden: u32,
+		wm_desktop: u32,
+		current: u32,
+	}
+
+	impl Cover {
+		pub(in crate::app) fn new(proxy: &EventLoopProxy<UserEvent>) -> Self {
+			Cover { proxy: proxy.clone(), watch: None, tried: false }
+		}
+
+		pub(in crate::app) fn check(&mut self, window: &Window, _focused: bool) -> bool {
+			if !self.tried {
+				self.tried = true;
+				self.watch = Watch::start(window, self.proxy.clone());
+			}
+			self.watch.as_ref().is_some_and(|watch| watch.shared.hidden.load(Ordering::Relaxed))
+		}
+
+		/// X11 drops what a window showed once it's unmapped or covered, so one shown again needs a frame.
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			self.watch.is_some()
+		}
+
+		// the watcher hears moves and resizes itself
+		#[allow(clippy::unused_self, reason = "the same calls as the Windows one")]
+		pub(in crate::app) fn touch(&mut self) {}
+	}
+
+	impl Drop for Cover {
+		fn drop(&mut self) {
+			if let Some(watch) = &self.watch {
+				watch.shared.stop.store(true, Ordering::Relaxed);
+				watch.wake();
+			}
+		}
+	}
+
+	fn x11_id(window: &Window) -> Option<u32> {
+		use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+		match window.window_handle().ok()?.as_raw() {
+			RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
+			RawWindowHandle::Xcb(h) => Some(h.window.get()),
+			_ => None,
+		}
+	}
+
+	impl Watch {
+		fn start(window: &Window, proxy: EventLoopProxy<UserEvent>) -> Option<Self> {
+			let me = x11_id(window)?;
+			let (conn, screen) = x11rb::connect(None).ok()?;
+			let root = conn.setup().roots.get(screen)?.root;
+			let atom = |name: &[u8]| conn.intern_atom(false, name).ok()?.reply().ok().map(|r| r.atom);
+			let atoms = Atoms { wm_state: atom(b"_NET_WM_STATE")?, hidden: atom(b"_NET_WM_STATE_HIDDEN")?, wm_desktop: atom(b"_NET_WM_DESKTOP")?, current: atom(b"_NET_CURRENT_DESKTOP")? };
+			// a window of our own to send the thread a wake to
+			let poke = conn.generate_id().ok()?;
+			conn.create_window(0, poke, root, 0, 0, 1, 1, 0, WindowClass::INPUT_ONLY, 0, &CreateWindowAux::new()).ok()?;
+			conn.change_window_attributes(me, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE)).ok()?.check().ok()?;
+			conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::SUBSTRUCTURE_NOTIFY | EventMask::PROPERTY_CHANGE)).ok()?.check().ok()?;
+			let conn = Arc::new(conn);
+			let shared = Arc::new(Shared::default());
+			let (c, sh) = (Arc::clone(&conn), Arc::clone(&shared));
+			std::thread::Builder::new().name("x11-cover".into()).spawn(move || listen(&c, me, root, &atoms, &sh, &proxy)).ok()?;
+			let watch = Watch { conn, poke, shared };
+			// the first look
+			watch.wake();
+			Some(watch)
+		}
+
+		fn wake(&self) {
+			let msg = ClientMessageEvent::new(32, self.poke, AtomEnum::ATOM, [0u32; 5]);
+			let _ = self.conn.send_event(false, self.poke, EventMask::NO_EVENT, msg);
+			let _ = self.conn.flush();
+		}
+	}
+
+	fn listen(conn: &RustConnection, me: u32, root: u32, atoms: &Atoms, shared: &Shared, proxy: &EventLoopProxy<UserEvent>) {
+		while let Ok(first) = conn.wait_for_event() {
+			let mut gone = matches!(first, Event::DestroyNotify(e) if e.window == me);
+			// a burst of moves is looked at once
+			while let Ok(Some(ev)) = conn.poll_for_event() {
+				gone |= matches!(ev, Event::DestroyNotify(e) if e.window == me);
+			}
+			if gone || shared.stop.load(Ordering::Relaxed) {
+				return;
+			}
+			let why = look(conn, me, root, atoms).ok().flatten();
+			if shared.hidden.swap(why.is_some(), Ordering::Relaxed) != why.is_some() {
+				super::super::idle::idledbg(why.unwrap_or("seen again"));
+				let _ = proxy.send_event(UserEvent::Restacked);
+			}
+		}
+	}
+
+	type Res<T> = Result<T, x11rb::errors::ReplyError>;
+
+	fn look(conn: &RustConnection, me: u32, root: u32, atoms: &Atoms) -> Res<Option<&'static str>> {
+		let prop = |w: u32, atom: u32, kind: AtomEnum, len: u32| -> Res<Vec<u32>> { Ok(conn.get_property(false, w, atom, kind, 0, len)?.reply()?.value32().map(Iterator::collect).unwrap_or_default()) };
+		let attrs = conn.get_window_attributes(me)?.reply()?;
+		let geo = conn.get_geometry(me)?.reply()?;
+		let at = conn.translate_coordinates(me, root, 0, 0)?.reply()?;
+		let screen = conn.get_geometry(root)?.reply()?;
+		let client = Rect { l: at.dst_x.into(), t: at.dst_y.into(), r: i32::from(at.dst_x) + i32::from(geo.width), b: i32::from(at.dst_y) + i32::from(geo.height) };
+		let mut seen = Seen { viewable: attrs.map_state == MapState::VIEWABLE, minimized: prop(me, atoms.wm_state, AtomEnum::ATOM, 32)?.contains(&atoms.hidden), desktop: prop(me, atoms.wm_desktop, AtomEnum::CARDINAL, 1)?.first().copied(), current: prop(root, atoms.current, AtomEnum::CARDINAL, 1)?.first().copied(), client, screen: Rect { l: 0, t: 0, r: screen.width.into(), b: screen.height.into() }, overlays: Vec::new() };
+		if unseen(&seen).is_none() {
+			seen.overlays = overlays_above(conn, me, root)?;
+		}
+		Ok(unseen(&seen))
+	}
+
+	// Where the mapped override-redirect windows above this one's frame draw, as a screen locker's do.
+	fn overlays_above(conn: &RustConnection, me: u32, root: u32) -> Res<Vec<Rect>> {
+		let mut top = me;
+		loop {
+			let parent = conn.query_tree(top)?.reply()?.parent;
+			if parent == root || parent == 0 {
+				break;
+			}
+			top = parent;
+		}
+		let kids = conn.query_tree(root)?.reply()?.children;
+		let Some(at) = kids.iter().position(|&w| w == top) else { return Ok(Vec::new()) };
+		// bottom to top, so everything after the frame is above it; asked all at once, then read
+		let above = &kids[at + 1..];
+		let asks = above.iter().map(|&w| conn.get_window_attributes(w)).collect::<Result<Vec<_>, _>>()?;
+		let over: Vec<u32> = above.iter().zip(asks).filter_map(|(&w, ask)| ask.reply().ok().filter(|a| a.override_redirect && a.map_state == MapState::VIEWABLE).map(|_| w)).collect();
+		let asks = over.iter().map(|&w| conn.get_geometry(w)).collect::<Result<Vec<_>, _>>()?;
+		Ok(asks
+			.into_iter()
+			.filter_map(|ask| ask.reply().ok())
+			.map(|g| {
+				let (x, y, border) = (i32::from(g.x), i32::from(g.y), i32::from(g.border_width));
+				Rect { l: x, t: y, r: x + i32::from(g.width) + 2 * border, b: y + i32::from(g.height) + 2 * border }
+			})
+			.collect())
 	}
 }
 
@@ -112,10 +332,12 @@ mod win {
 	use std::cell::{Cell, RefCell};
 	use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
 	use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-	use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn};
-	use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+	use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateRectRgn, DeleteObject, GetWindowRgn, MONITOR_DEFAULTTONULL, MonitorFromRect};
+	use windows_sys::Win32::System::RemoteDesktop::{WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTSActive, WTSFreeMemory, WTSINFOEXW, WTSQuerySessionInformationW, WTSSessionInfoEx};
+	use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, DESKTOP_READOBJECTS, GetThreadDesktop, GetUserObjectInformationW, HDESK, OpenInputDesktop, UOI_NAME};
+	use windows_sys::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 	use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-	use windows_sys::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP};
+	use windows_sys::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClientRect, GetWindowLongW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP};
 	use winit::event_loop::EventLoopProxy;
 	use winit::window::Window;
 
@@ -135,13 +357,13 @@ mod win {
 	const RANGES: [(u32, u32); 4] = [(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND), (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER), (EVENT_OBJECT_STATECHANGE, EVENT_OBJECT_STATECHANGE), (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED)];
 
 	unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _: u32, _: u32) {
-		// a top-level window itself, not a caret, a cursor, or a control
-		if hwnd.is_null() || object != OBJID_WINDOW || child != CHILDID_SELF as i32 {
+		// a top-level window itself, not a caret, a cursor, or a control, or a switch of desktop object, as a lock or unlock makes
+		if event != EVENT_SYSTEM_DESKTOPSWITCH && (hwnd.is_null() || object != OBJID_WINDOW || child != CHILDID_SELF as i32) {
 			return;
 		}
 		// SAFETY: any handle may be asked about; a stale one gives null, which
 		// a closed window's handle already is
-		if event != EVENT_OBJECT_DESTROY && unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+		if event != EVENT_OBJECT_DESTROY && event != EVENT_SYSTEM_DESKTOPSWITCH && unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
 			return;
 		}
 		if !STALE.replace(true) {
@@ -164,8 +386,10 @@ mod win {
 
 	#[derive(Debug)]
 	pub(in crate::app) struct Cover {
-		covered: bool,
+		why: Option<&'static str>,
 		stale: bool,
+		// desktop switches, and our own windows shown and hidden, kept while focused too, since a lock or a desktop manager can put away a focused window
+		always: Vec<HWINEVENTHOOK>,
 		hooks: Vec<HWINEVENTHOOK>,
 		// location changes, only from the processes whose windows cover this one
 		follow: Vec<(u32, HWINEVENTHOOK)>,
@@ -174,7 +398,7 @@ mod win {
 	impl Cover {
 		pub(in crate::app) fn new(proxy: &EventLoopProxy<UserEvent>) -> Self {
 			WAKE.with_borrow_mut(|wake| *wake = Some(proxy.clone()));
-			Cover { covered: false, stale: true, hooks: Vec::new(), follow: Vec::new() }
+			Cover { why: None, stale: true, always: Vec::new(), hooks: Vec::new(), follow: Vec::new() }
 		}
 
 		/// Something about this window moved: look again on the next check.
@@ -182,34 +406,43 @@ mod win {
 			self.stale = true;
 		}
 
+		// DWM keeps a cloaked or covered window's last frame
+		#[allow(clippy::unused_self, reason = "the same calls as the X11 one")]
+		pub(in crate::app) fn loses_pixels(&self) -> bool {
+			false
+		}
+
 		/// Whether the window is all covered, or on another virtual desktop.
 		/// Looks again only after a hook or `touch` said something changed.
 		pub(in crate::app) fn check(&mut self, window: &Window, focused: bool) -> bool {
-			if focused {
-				if !self.hooks.is_empty() || !self.follow.is_empty() {
-					self.unhook();
-				}
-				if self.covered {
-					super::super::idle::idledbg("not covered: focused");
-				}
-				self.covered = false;
+			if self.always.is_empty() {
+				// SAFETY: plain call
+				let own = unsafe { GetCurrentProcessId() };
+				self.always = [(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, 0), (EVENT_OBJECT_SHOW, EVENT_OBJECT_HIDE, own)].iter().filter_map(|&(min, max, pid)| hook(min, max, pid)).collect();
 				self.stale = true;
-				return false;
 			}
-			if self.hooks.is_empty() {
+			if focused && (!self.hooks.is_empty() || !self.follow.is_empty()) {
+				self.unhook_cover();
+				self.stale = true;
+			} else if !focused && self.hooks.is_empty() {
 				self.hooks = RANGES.iter().filter_map(|&(min, max)| hook(min, max, 0)).collect();
 				self.stale = true;
 			}
 			if !(STALE.replace(false) | std::mem::take(&mut self.stale)) {
-				return self.covered;
+				return self.why.is_some();
 			}
-			let (covered, pids) = hwnd_of(window).map_or((false, Vec::new()), look);
-			if covered != self.covered {
-				super::super::idle::idledbg(if covered { "covered by other windows" } else { "not covered" });
+			// a focused window isn't covered, but can still be locked away
+			let (why, pids) = match hwnd_of(window) {
+				Some(me) if focused => (away(me), Vec::new()),
+				Some(me) => look(me),
+				None => (None, Vec::new()),
+			};
+			if why != self.why {
+				super::super::idle::idledbg(why.unwrap_or("seen again"));
 			}
-			self.covered = covered;
+			self.why = why;
 			self.follow_only(&pids);
-			covered
+			why.is_some()
 		}
 
 		// Location changes from exactly these processes.
@@ -230,7 +463,7 @@ mod win {
 			}
 		}
 
-		fn unhook(&mut self) {
+		fn unhook_cover(&mut self) {
 			for h in self.hooks.drain(..) {
 				unhook(h);
 			}
@@ -242,7 +475,10 @@ mod win {
 
 	impl Drop for Cover {
 		fn drop(&mut self) {
-			self.unhook();
+			self.unhook_cover();
+			for h in self.always.drain(..) {
+				unhook(h);
+			}
 		}
 	}
 
@@ -342,14 +578,84 @@ mod win {
 		1
 	}
 
-	// Covered, and the processes whose windows cover it. On another virtual
-	// desktop it's hidden with nothing to follow: coming back uncloaks it.
-	fn look(me: HWND) -> (bool, Vec<u32>) {
+	// Out of sight whatever is above it. Virtual desktops cloak a window, and third-party ones hide it or park it off every monitor. A lock, a disconnected remote session, or another desktop object, as Sysinternals Desktops makes, leave nothing of it on the screen.
+	fn away(me: HWND) -> Option<&'static str> {
 		if cloaked(me) {
-			return (true, Vec::new());
+			return Some("cloaked, as on another virtual desktop");
+		}
+		// SAFETY: the live window's own handle
+		if unsafe { IsWindowVisible(me) } == 0 {
+			return Some("hidden, as a desktop manager does on another desktop");
+		}
+		if let Some(at) = client_on_screen(me) {
+			let r = RECT { left: at.l, top: at.t, right: at.r, bottom: at.b };
+			// SAFETY: a plain rectangle
+			if unsafe { MonitorFromRect(&raw const r, MONITOR_DEFAULTTONULL) }.is_null() {
+				return Some("off every monitor, as a desktop manager parks it");
+			}
+		}
+		if let Some(why) = session_away() {
+			return Some(why);
+		}
+		if !on_input_desktop() {
+			return Some("another desktop object has the screen");
+		}
+		None
+	}
+
+	fn session_away() -> Option<&'static str> {
+		let mut buf: *mut u16 = std::ptr::null_mut();
+		let mut len = 0u32;
+		// SAFETY: plain out values; the buffer is the system's, read only if it's a whole WTSINFOEXW, and freed with its own call
+		unsafe {
+			if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx, &raw mut buf, &raw mut len) == 0 || buf.is_null() {
+				return None;
+			}
+			let info = (len as usize >= size_of::<WTSINFOEXW>()).then(|| buf.cast::<WTSINFOEXW>().read_unaligned());
+			WTSFreeMemory(buf.cast());
+			let level = info.filter(|i| i.Level == 1)?.Data.WTSInfoExLevel1;
+			if level.SessionState != WTSActive {
+				Some("the session is disconnected")
+			} else if level.SessionFlags == WTS_SESSIONSTATE_LOCK as i32 {
+				Some("the session is locked")
+			} else {
+				None
+			}
+		}
+	}
+
+	// False only when the desktop object taking input is known and isn't this thread's. One that can't be opened, such as the secure desktop, is left to the session check.
+	fn on_input_desktop() -> bool {
+		fn name(desk: HDESK) -> Option<Vec<u16>> {
+			let mut buf = [0u16; 256];
+			let mut needed = 0u32;
+			// SAFETY: a desktop handle and a buffer whose size is given
+			let ok = unsafe { GetUserObjectInformationW(desk, UOI_NAME, buf.as_mut_ptr().cast(), size_of_val(&buf) as u32, &raw mut needed) } != 0;
+			ok.then(|| buf.iter().copied().take_while(|&c| c != 0).collect())
+		}
+		// SAFETY: plain calls; the thread's desktop isn't closed, the opened one is
+		unsafe {
+			let input = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+			if input.is_null() {
+				return true;
+			}
+			let mine = GetThreadDesktop(GetCurrentThreadId());
+			let same = match (name(input), name(mine)) {
+				(Some(a), Some(b)) => a == b,
+				_ => true,
+			};
+			CloseDesktop(input);
+			same
+		}
+	}
+
+	// Covered, and the processes whose windows cover it. Away with nothing to follow: coming back raises an event of its own.
+	fn look(me: HWND) -> (Option<&'static str>, Vec<u32>) {
+		if let Some(why) = away(me) {
+			return (Some(why), Vec::new());
 		}
 		let Some(target) = client_on_screen(me) else {
-			return (false, Vec::new());
+			return (None, Vec::new());
 		};
 		// SAFETY: plain call
 		let own_pid = unsafe { GetCurrentProcessId() };
@@ -358,10 +664,9 @@ mod win {
 		// come from the top of the z-order down, and it stops at this one.
 		unsafe { EnumWindows(Some(each), &raw mut walk as LPARAM) };
 		if !walk.found {
-			return (false, Vec::new());
+			return (None, Vec::new());
 		}
-		let covered = all_under(target, walk.above.iter().copied());
-		(covered, if covered { walk.pids } else { Vec::new() })
+		if all_under(target, walk.above.iter().copied()) { (Some("covered by other windows"), walk.pids) } else { (None, Vec::new()) }
 	}
 }
 
@@ -394,6 +699,38 @@ mod tests {
 		assert!(!all_under(me, frame), "a hole in the middle");
 		assert!(!all_under(r(0, 0, 0, 0), [r(0, 0, 10, 10)]), "no area is the minimized check's");
 		assert!(!all_under(me, [r(600, 600, 700, 700), r(0, 0, 50, 50)]), "windows elsewhere");
+	}
+
+	fn seen() -> super::Seen {
+		super::Seen { viewable: true, minimized: false, desktop: Some(0), current: Some(0), client: r(100, 100, 500, 400), screen: r(0, 0, 1920, 1080), overlays: Vec::new() }
+	}
+
+	// Each way an X11 window can be out of sight, as xfwm4, Compiz, KWin and the lockers leave it.
+	// Test ID: dgc2s
+	#[test]
+	fn an_x11_window_is_unseen_each_way_a_desktop_can_hide_it() {
+		use super::{ALL_DESKTOPS, unseen};
+		assert_eq!(unseen(&seen()), None);
+		assert!(unseen(&super::Seen { viewable: false, ..seen() }).is_some(), "unmapped, as xfwm4 leaves another desktop's windows");
+		assert!(unseen(&super::Seen { minimized: true, ..seen() }).is_some(), "minimized but still mapped, as KWin keeps them for thumbnails");
+		assert!(unseen(&super::Seen { desktop: Some(1), ..seen() }).is_some(), "mapped on another desktop");
+		assert_eq!(unseen(&super::Seen { desktop: Some(ALL_DESKTOPS), ..seen() }), None, "on every desktop");
+		assert_eq!(unseen(&super::Seen { desktop: None, current: None, ..seen() }), None, "no desktops known");
+		assert!(unseen(&super::Seen { client: r(2000, 100, 2400, 400), ..seen() }).is_some(), "off the screen, as on another Compiz viewport");
+		// a locker draws one window per monitor
+		let monitors = vec![r(0, 0, 960, 1080), r(960, 0, 1920, 1080)];
+		assert!(unseen(&super::Seen { client: r(800, 100, 1200, 400), overlays: monitors, ..seen() }).is_some(), "under a locker on 2 monitors");
+	}
+
+	// What must never count as hidden, since a window wrongly taken as hidden stops drawing while someone reads it.
+	// Test ID: dgc2t
+	#[test]
+	fn an_x11_window_with_any_of_it_showing_is_seen() {
+		use super::unseen;
+		assert_eq!(unseen(&super::Seen { overlays: vec![r(0, 0, 400, 1080)], ..seen() }), None, "an override-redirect window over part of it");
+		assert_eq!(unseen(&super::Seen { client: r(1800, 100, 2200, 400), ..seen() }), None, "partly off the screen");
+		// the part off the screen can't be seen, so a locker over the screen covers it
+		assert!(unseen(&super::Seen { client: r(1800, 100, 2200, 400), overlays: vec![r(0, 0, 1920, 1080)], ..seen() }).is_some());
 	}
 
 	// Thin slivers each leave pieces either side, and past the cap the answer
