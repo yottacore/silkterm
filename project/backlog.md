@@ -73,6 +73,22 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
+- PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
+	- ID: 2026120816532870
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261208-165328
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick scripts --no-container` on dev at a5b4f983.
+	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
+	- Expected behavior: The scripts area passes.
+	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
+
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
 	- Type: Task
@@ -817,6 +833,27 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Commit: b1e1924c
 	- Acceptance signoff: Self-closed: reproduced, and the test fails without the fix and passes with it.
 	- Closed: 20261117-164510
+	- Closed reason: Done
+
+- CICD: build ARM64 only under `--long`, and when backlog work needs it
+	- ID: 2026120816441000
+	- Type: Task
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-164410
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: Linux, Windows
+	- Target version: rc.1
+	- Requirements:
+		- Going forward, only build ARM64 versions with `cicd.bash --long` and equivalents, and as needed for backlog work - but not bare `cicd.bash`. Make script and/or code changes necessary, and fake tests if necessary, but don't run through whole builds to validate so that this request doesn't take too long.
+	- Actual fix: `cicd.bash` builds and packages ARM64 only under `--long`, `--slow`, or the new `--arm`, which is for backlog work that needs it. `--no-arm` still drops them, under `--long` too, and the last of `--arm`, `--no-arm`, and `--quick` wins. `cicd-win.ps1` does the same with `-Long` and `-Arm`, and `-Wsl` hands `--arm` on. The plan says what adds them. `release.bash` refuses a release whose ARM64 binaries are missing, since a plain full run no longer builds them. build.md says so.
+	- Decisions:
+		- 20261208: `--merge-gate` and `--backlog-run-full` follow the default run, so they leave ARM64 out unless `--long` or `--arm` is given.
+	- Verified: 20261208. The flag tests for cicd.bash, cicd-win.ps1, the release check, packaging, and the container pass, and the new default was broken on purpose to see them fail. Each flag mix was planned with `--list`. No build was run, as asked.
+	- Branch: arm-opt-in
+	- Acceptance signoff: Self-closed: the flag and plan tests cover each mix, and no build path changed.
+	- Closed: 20261208-170500
 	- Closed reason: Done
 
 - Demo: the cursor should go to 50% width when the cursor size and animation change

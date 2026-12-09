@@ -33,7 +33,8 @@
 ##	      scroll harness.
 ##	   4. profiler (flamegraph SVG; non-gating artifact - see failure policy), on
 ##	      the card through a headless sway, and always on this box
-##	   5. release build (native + cross targets; optimized, for packaging + dogfood),
+##	   5. release build (native + cross targets, ARM64 only under --long or --arm;
+##	      optimized, for packaging + dogfood),
 ##	      then a check that every Windows binary has its icon and version block
 ##	   6. packages (.deb/.rpm per Linux arch; NSIS installer .exe per Windows arch),
 ##	      then the private runner (macOS on a Mac, the Microsoft Store bundle)
@@ -50,7 +51,9 @@
 ##	       --msg MSG       alias for --message
 ##	   --no-fmt            skip the formatter (cargo fmt) stage
 ##	   --no-cross          skip cross-target release builds
-##	   --no-arm            skip the ARM64 release builds + packages (x86_64 only)
+##	   --arm               add the ARM64 release builds + packages, which only
+##	                       --long takes otherwise
+##	   --no-arm            skip the ARM64 release builds + packages, under --long too
 ##	   --no-windows        skip the Windows cross targets (Linux artifacts only) -
 ##	                       what a Windows box's own pipeline delegates here
 ##	   --no-package        skip the packages stage (.deb/.rpm/installer)
@@ -129,7 +132,8 @@
 ##	                       and print where they are
 ##	   --list              print the steps and test IDs the other options would run,
 ##	                       and run nothing
-##	  With no options every stage runs, in about an hour; --long adds the rest.
+##	  With no options every stage but the ARM64 builds runs, in about an hour;
+##	  --long adds the rest.
 ##	  CICD_MEM_CAP caps each step's memory, such as 24g, or none for no cap. The
 ##	  default is a third of RAM, 4g to 32g, and 48g for CodeQL. A step over it
 ##	  is killed, and exits 137.
@@ -199,7 +203,7 @@ cd "${root}"
 stamp="$(date +%Y%m%d-%H%M%S)"
 
 ## Parse options.
-assumeYes=0; quiet=0; quick=0; long=0; noRemote=0; skipLog=""; gate=0; gateAreas=(); fullRun=0; fullRunName=""; fmtCheck=0; leakcheck=1; leakAsked=0; codeql=0; demoAsked=0; noArm=0; noWindows=0; withPrivate=0; sync=1; cliMessage=""; container="${useContainer:-0}"; noContainer=0; keepTemp=0; listing=0; innerArgs=()
+assumeYes=0; quiet=0; quick=0; long=0; noRemote=0; skipLog=""; gate=0; gateAreas=(); fullRun=0; fullRunName=""; fmtCheck=0; leakcheck=1; leakAsked=0; codeql=0; demoAsked=0; noArm=""; noWindows=0; withPrivate=0; sync=1; cliMessage=""; container="${useContainer:-0}"; noContainer=0; keepTemp=0; listing=0; innerArgs=()
 noRustTests=0; noClippy=0; noScriptLint=0; noScrub=0; noDeny=0; noScriptTests=0; noDocs=0; noScroll=0; noWingui=0; noRelease=0; noCleanup=0
 while (($#)); do case "${1}" in
 	-y|--yes)                 assumeYes=1; shift ;;
@@ -215,6 +219,7 @@ while (($#)); do case "${1}" in
 	--list)                   listing=1; shift ;;               ## what would run, then exit
 	--no-fmt)                 FMT_CMD=(); innerArgs+=("${1}"); shift ;;
 	--no-cross)               BUILD_CROSS=0; innerArgs+=("${1}"); shift ;;
+	--arm)                    noArm=0; innerArgs+=("${1}"); shift ;;                ## ARM64 builds + packages without --long
 	--no-arm)                 noArm=1; innerArgs+=("${1}"); shift ;;                ## drop ARM64 builds + packages
 	--no-windows)             noWindows=1; innerArgs+=("${1}"); shift ;;            ## drop the Windows cross targets
 	--no-package)             PACKAGE_ENABLE=0; innerArgs+=("${1}"); shift ;;
@@ -280,6 +285,8 @@ if ((gate && fullRun)); then echo "--backlog-run-quick and ${fullRunName} are di
 if ((fullRun && quick)); then echo "${fullRunName} runs every check of the default run, so not --quick" >&2; exit 2; fi
 if ((long && quick)); then echo "--long runs everything, so not --quick" >&2; exit 2; fi
 if ((long && gate)); then echo "--backlog-run-quick runs the fast checks only, so not --long" >&2; exit 2; fi
+## The ARM64 builds take a long while and are rarely what a run is for, so only --long or --arm asks for them. The last of --arm, --no-arm, and --quick wins.
+armByDefault=0; if [[ -z "${noArm}" ]]; then noArm=$((! long)); armByDefault=${noArm}; fi
 ## TSan and CodeQL take about half an hour each, so they wait for --long, which
 ## keeps the default run to about an hour. --leakcheck takes CodeQL too, because
 ## it's every leak check.
@@ -1125,7 +1132,7 @@ fWinGuiScenarios(){
 ## The Linux ARM64 build's --version on the arm64 VM, locked, woken, and put back
 ## through the VM state helper. Its first line has to match the native build's
 ## name, version, and build number. A box that isn't there is a skip, with its SKIP
-## line in this run's list. Skipped under --quick, --no-remote, and --no-arm, and
+## line in this run's list. Skipped under --quick, --no-remote, and --no-arm, without --long or --arm, and
 ## inside the container, which has no way to the boxes; the run outside takes it up.
 fArmSmoke(){
 	local pair art="" expect="" rc=0
@@ -1427,7 +1434,9 @@ fPlanSteps(){
 		elif ! ((BUILD_CROSS)); then why="--no-cross"
 		elif [[ " ${CROSS_TARGETS[*]:-} " == *" ${t} "* ]]; then why=""
 		elif [[ "${t}" == *windows* ]] && ((noWindows)); then why="--no-windows"
-		else why="$( ((quick)) && echo --quick || echo --no-arm)"; fi
+		elif ((quick)); then why="--quick"
+		elif ((armByDefault)); then why="--long or --arm adds it"
+		else why="--no-arm"; fi
 		fStepIf "Release build: ${t%%|*}" "${why}"
 	done
 	fStepIf "Release artifacts" "${rel}"
@@ -1674,7 +1683,7 @@ fi
 if ((noRelease)); then
 	fEcho_Clean "Release (cross) .....: (skipped --no-release)"
 elif ((BUILD_CROSS)) && ((${#CROSS_TARGETS[@]})); then
-	fEcho_Clean "Release (cross) .....:$( ((noArm)) && echo ' (x86_64 only)')$( ((noWindows)) && echo ' (Linux only, --no-windows)')"
+	fEcho_Clean "Release (cross) .....:$( ((noArm)) && echo " (x86_64 only$( ((armByDefault)) && echo '; --long or --arm adds ARM64'))")$( ((noWindows)) && echo ' (Linux only, --no-windows)')"
 	for t in "${CROSS_TARGETS[@]}"; do fEcho_Clean "    - ${t%%|*}"; done
 else
 	fEcho_Clean "Release (cross) .....: (skipped)"
@@ -2607,6 +2616,7 @@ fEcho_Clean
 
 
 ##	History:
+##		- 2026-12-08: The ARM64 builds run only under --long or the new --arm.
 ##		- 2026-11-24: --long takes --with-private too, when the private repo is here.
 ##		- 2026-11-19: The private repo is opt-in, by --with-private, and --no-private
 ##		              is gone. A plain run never looks for it.

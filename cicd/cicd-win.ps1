@@ -17,8 +17,9 @@
 	 2. debug build    (cargo build)
 	 3. tests + lints  (cargo test; clippy and cargo-deny only warn here, but
 	                    the advisory scan fails the run)
-	 4. release builds  x86_64 msvc and gnu, always both, plus ARM64 when its
-	                    toolchain is there (else a warning and a skip)
+	 4. release builds  x86_64 msvc and gnu, always both, plus ARM64 under -Long
+	                    or -Arm when its toolchain is there (else a warning and
+	                    a skip)
 	 5. packages       (NSIS installer .exe per built arch, if makensis found)
 	 6. linux half     (-Wsl: hand the Linux-only work to WSL2, below)
 	 7. dogfood        (copy the best x86_64 build to <dogfood>\silkterm.exe)
@@ -72,8 +73,11 @@
 	The areas -BacklogRunQuick runs, named after it: -BacklogRunQuick fmt tests.
 .PARAMETER NoFmt
 	Skip the formatter stage.
+.PARAMETER Arm
+	Add the ARM64 release builds + their packages, which only -Long takes
+	otherwise. -Wsl hands --arm to the Linux half.
 .PARAMETER NoArm
-	Skip the ARM64 release builds + their packages.
+	Skip the ARM64 release builds + their packages, under -Long too.
 .PARAMETER NoPackage
 	Skip the packages stage (NSIS installers).
 .PARAMETER NoDogfood
@@ -162,6 +166,7 @@ param(
 	[switch]$MergeGate,
 	[switch]$Ci,
 	[switch]$NoFmt,
+	[switch]$Arm,
 	[switch]$NoArm,
 	[switch]$NoPackage,
 	[switch]$NoDogfood,
@@ -1201,6 +1206,7 @@ function fWslArgs {
 		if ($Quick)       { $cicdArgs.Add("--quick") }
 		if ($Long)        { $cicdArgs.Add("--long") }
 		if ($NoArm)       { $cicdArgs.Add("--no-arm") }
+		elseif ($Arm)     { $cicdArgs.Add("--arm") }
 		if ($NoPackage)   { $cicdArgs.Add("--no-package") }
 		if ($NoLeakcheck) { $cicdArgs.Add("--no-leakcheck") }
 		elseif ($Leakcheck) { $cicdArgs.Add("--leakcheck") }
@@ -1280,7 +1286,7 @@ function fPlanSteps {
 	fStepIf -Name 'Debug build'
 	fStepIf -Name 'Tests'
 	foreach ($t in $Targets) {
-		$off = if ($NoRelease) { '-NoRelease' } elseif (-not $t.Arm) { '' } elseif ($NoArm) { '-NoArm' } elseif ($Quick) { '-Quick' } else { fArmSkipReason $t }
+		$off = if ($NoRelease) { '-NoRelease' } elseif (-not $t.Arm) { '' } elseif ($NoArm) { '-NoArm' } elseif ($Quick) { '-Quick' } elseif (-not ($Long -or $Arm)) { '-Long or -Arm adds it' } else { fArmSkipReason $t }
 		fStepIf -Name "Release build: $($t.OsArch)" -Off $off
 	}
 	## What reads the release binaries goes with them, or it reads an earlier run's.
@@ -1369,7 +1375,7 @@ function fMain {
 	$leftOut = @(fLeftOut)
 	if ($leftOut) { fEcho_Clean "Left out ....: $($leftOut -join ', ')" }
 	if ($NoRelease) { fEcho_Clean "Release .....: (skipped -NoRelease)" }
-	else { fEcho_Clean "Release .....: x86_64 msvc + gnu$(if ($NoArm -or $Quick) { '' } else { ' + ARM64 (if toolchain present)' })" }
+	else { fEcho_Clean "Release .....: x86_64 msvc + gnu$(if ($NoArm -or $Quick -or -not ($Long -or $Arm)) { '' } else { ' + ARM64 (if toolchain present)' })" }
 	fEcho_Clean "Packages ....: $(if ($NoRelease) { '(skipped -NoRelease)' } elseif ($NoPackage -or $Quick) { '(skipped)' } else { 'NSIS installers (if makensis present)' })"
 	if ($Wsl) { fEcho_Clean "Linux half ..: WSL2 (.deb/.rpm, profiler, scroll harness)" }
 	else {
@@ -1516,6 +1522,7 @@ try {
 
 
 ##	History:
+##		- 2026-12-08: The ARM64 builds run only under -Long or the new -Arm.
 ##		- 2026-11-19: Publish commits only the tracked files the format step
 ##		              changed of those that matched HEAD before it, not the
 ##		              whole tree.

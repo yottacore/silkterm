@@ -58,7 +58,7 @@ grep -q "Release-${badgeVer}-" README.md || fDie "README release badge does not 
 ## 2. Release artifacts must exist and have this version (full cicd run makes them).
 artDir="${RELEASE_ARTIFACT_DIR}"
 sums="${artDir}/${EXE_NAME}-${ver}-sha256sums.txt"
-[[ -s "${sums}" ]] || fDie "no ${sums} - run cicd/cicd.bash (full, not --quick) first"
+[[ -s "${sums}" ]] || fDie "no ${sums} - run cicd/cicd.bash --long, or a full run with --arm, first"
 ( cd "${artDir}" && sha256sum -c "${EXE_NAME}-${ver}-sha256sums.txt" >/dev/null ) || fDie "artifact checksums don't verify"
 ## The sums only say the artifacts match each other. This says they match the
 ## source being tagged - without it a pipeline run, more commits, then a merge
@@ -69,6 +69,21 @@ sums="${artDir}/${EXE_NAME}-${ver}-sha256sums.txt"
 ##  shellcheck source=cicd/utility/built-from.bash
 source "$(dirname "${BASH_SOURCE[0]}")/built-from.bash"
 why="$(fCheckBuiltFrom "${artDir}")" || fDie "${why}"
+## A full run leaves the ARM64 builds out unless --long or --arm asks, and the note above knows only what that run built, so the ARM64 binaries are looked for by name.
+## fMissingArm <dir> <version>: prints each ARM64 binary the config builds that isn't in <dir>.
+fMissingArm(){
+	local t rest osarch art name
+	local -a targets=()
+	declare -p CROSS_TARGETS &>/dev/null && targets=("${CROSS_TARGETS[@]}")
+	for t in "${targets[@]}"; do
+		rest="${t#*|}"; osarch="${rest%%|*}"; rest="${rest#*|}"; art="${rest%%|*}"
+		[[ "${osarch}" == *arm64* ]] || continue
+		name="${EXE_NAME}-${2}-${osarch}"; [[ "${art}" != *.exe ]] || name+=".exe"
+		[[ -e "${1}/${name}" ]] || echo "${name}"
+	done
+}
+missing="$(fMissingArm "${artDir}" "${ver}")"
+[[ -z "${missing}" ]] || fDie "no ARM64 build here (${missing//$'\n'/, }) - run cicd/cicd.bash --long, or a full run with --arm, first"
 
 ## The build number comes out of the artifact itself. Every target in a pipeline
 ## run shares one (cicd pins SILK_BUILD_MINUTES), so the native binary's number is
@@ -148,3 +163,4 @@ fi
 ##		- 20260711: Created.
 ##		- 20261006: Output through the shared fEcho and fDie helpers.
 ##		- 20261126: The notes start with the version's changelog section.
+##		- 20261208: Refuses a release without the ARM64 binaries, which only --long or --arm builds.
