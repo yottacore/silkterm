@@ -857,6 +857,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, macOS, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
 	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
 	- Branch: relnotes
+	- Commit: e6353b7
 	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline.
 	- Acceptance signoff: Self-closed: the test checks the table, and a by-hand check needs a real release.
 	- Closed: 20261208-165948
