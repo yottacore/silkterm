@@ -89,6 +89,22 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Expected behavior: The scripts area passes.
 	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
 
+- Docs check fails on 2 plain comments in `covered.rs`
+	- ID: 2026120817235401
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261208-172354
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
+	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
+	- Expected behavior: The docs area passes.
+	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
+
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
 	- Type: Task
