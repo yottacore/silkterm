@@ -85,5 +85,3 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Other work
 
 - There are many more tests, and a lot of build and release cleanup.
-
-- SilkTerm builds on macOS (Intel and M-series) from the same code. Releases don't include a macOS build.

@@ -1294,12 +1294,12 @@ fScriptTests(){
 	fRunTest cicd/tests/rotate/run.bash "log rotation"
 	## The guard every recursive removal goes through.
 	fRunTest cicd/tests/saferm/run.bash "safe removal"
-	## The private repo's own script tests, when it is checked out beside this
-	## one. Both run against stand-ins, so they need no box.
+	## The private repo's own script tests, when it is checked out beside this one. They run against stand-ins, so they need no box.
 	if [[ -n "${PRIVATE_TESTS}" ]]; then
 		privTests="$(realpath --relative-to="${root}" "${PRIVATE_TESTS}")"
 		fRunTest "${privTests}/hosts/run.bash" "private runner's boxes"
 		fRunTest "${privTests}/macsize/run.bash" "Mac build sizes"
+		fRunTest "${privTests}/release/run.bash" "private release"
 	fi
 	## One tool pin list for both pipelines, and the docs quoting it.
 	fRunTest cicd/tests/pins/run.bash "tool pins" "tool pin test failed"

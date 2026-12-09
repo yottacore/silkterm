@@ -10,6 +10,7 @@
 ##	   4. --push: push main + the tag
 ##	   5. --publish: also attach cicd/artifacts/release/* to a GitHub Release
 ##	      as plain uploads (gh CLI; no Actions)
+##	   6. --publish, when the private repo is beside this one: its release follows
 ##	- Syntax:
 ##	  cicd/utility/release.bash [--push] [--publish] [-y]
 ##	  With no flags it tags only and prints the remaining steps.
@@ -155,6 +156,11 @@ if ((doPublish)); then
 	fRemoteGh release create "${tag}" --repo "${slug}" --title "${APP_NAME} ${ver}" --notes "${notes}" \
 		"${prerelease[@]}" "${assets[@]}"
 	fEcho_Clean "GitHub Release ${tag} created with artifacts${prerelease:+ (pre-release)}"
+	## Like cicd.bash --long, this takes the private repo only when it's checked out beside this one. Its release links back to this one, so it goes second.
+	privRelease="$(cd "${root}/../.." && pwd)/${PRIVATE_DIR}/repo/cicd/release.bash"
+	if [[ -x "${privRelease}" ]]; then
+		"${privRelease}" --public "${root}" || fDie "the private release failed; ${tag} is published here, so rerun ${privRelease} --public ${root} once it's fixed"
+	fi
 elif ((doPush)); then
 	fEcho_Clean "next (optional): gh release create ${tag} ${prerelease[*]} ${artDir}/${EXE_NAME}-${ver}-*"
 fi
@@ -164,3 +170,4 @@ fi
 ##		- 20261006: Output through the shared fEcho and fDie helpers.
 ##		- 20261126: The notes start with the version's changelog section.
 ##		- 20261208: Refuses a release without the ARM64 binaries, which only --long or --arm builds.
+##		- 20261208: --publish runs the private repo's release after this one, when it's beside this repo.

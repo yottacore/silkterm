@@ -46,8 +46,19 @@ fReleaseNotes_Changes(){
 		}'
 }
 
+## The downloads table's rows, "key|name" from the top. A caller can change these, and the slots below, after sourcing this file.
+releaseNotesRows=("windows|Windows" "deb|Linux - Debian/Ubuntu" "rpm|Linux - Red Hat/Fedora" "linux|Linux - any")
+## "row|arch|file|label" in the order a cell lists them. File is the name after the prefix, and arch is the column.
+releaseNotesSlots=(
+	"windows|x86_64|windows-x86_64-setup.exe|Installer" "windows|x86_64|windows-x86_64.exe|Portable"
+	"windows|arm64|windows-arm64-setup.exe|Installer"   "windows|arm64|windows-arm64.exe|Portable"
+	"deb|x86_64|linux-x86_64.deb|.deb"                  "deb|arm64|linux-arm64.deb|.deb"
+	"rpm|x86_64|linux-x86_64.rpm|.rpm"                  "rpm|arm64|linux-arm64.rpm|.rpm"
+	"linux|x86_64|linux-x86_64|Binary"                  "linux|arm64|linux-arm64|Binary"
+)
+
 ## fReleaseNotes <owner/repo> <tag> <exe name> <version> <build id or ""> <file>...
-## Prints the notes. Files are paths or bare names; only the name is used.
+## Prints the notes. A file is a path or a bare name, linked under this release by its name. A file given as an https URL is linked as it is, for a file another release has.
 ## RELEASE_CHANGELOG names the changelog, whose section for the version goes first.
 fReleaseNotes(){
 	local -r slug="${1}" tag="${2}" exeName="${3}" version="${4}" buildId="${5}"
@@ -56,37 +67,30 @@ fReleaseNotes(){
 	local prefix="${exeName}-${version}-"
 	prefix="${prefix//[^A-Za-z0-9._-]/.}"
 
+	## Name to link.
 	local -A uploaded=() used=()
 	local -a order=()
 	local file name
 	for file in "${@}"; do
 		name="${file##*/}"; name="${name//[^A-Za-z0-9._-]/.}"
 		[[ -n "${uploaded[${name}]:-}" ]] && continue
-		uploaded[${name}]=1; order+=("${name}")
+		if [[ "${file}" == https://* ]]; then uploaded[${name}]="${file}"; else uploaded[${name}]="${base}/${name}"; fi
+		order+=("${name}")
 	done
 
-	## "row|arch|file|label" in the order a cell lists them. File is the name after the prefix, and arch is the column. A universal Mac binary runs on both.
-	local -ra slots=(
-		"windows|x86_64|windows-x86_64-setup.exe|Installer" "windows|x86_64|windows-x86_64.exe|Portable"
-		"windows|arm64|windows-arm64-setup.exe|Installer"   "windows|arm64|windows-arm64.exe|Portable"
-		"macos|x86_64|macos-universal|Universal"            "macos|arm64|macos-universal|Universal"
-		"deb|x86_64|linux-x86_64.deb|.deb"                  "deb|arm64|linux-arm64.deb|.deb"
-		"rpm|x86_64|linux-x86_64.rpm|.rpm"                  "rpm|arm64|linux-arm64.rpm|.rpm"
-		"linux|x86_64|linux-x86_64|Binary"                  "linux|arm64|linux-arm64|Binary"
-	)
 	local -A cell=()
-	local slot row arch file label key
-	for slot in "${slots[@]}"; do
+	local slot row arch label key
+	for slot in "${releaseNotesSlots[@]}"; do
 		IFS='|' read -r row arch file label <<< "${slot}"
 		name="${prefix}${file}"
 		[[ -n "${uploaded[${name}]:-}" ]] || continue
 		used[${name}]=1
 		key="${row}|${arch}"
-		cell[${key}]+="${cell[${key}]:+, }[${label}](${base}/${name})"
+		cell[${key}]+="${cell[${key}]:+, }[${label}](${uploaded[${name}]})"
 	done
 
-	local -ra rowNames=("OS" ":---" "Windows" "macOS" "Linux - Debian/Ubuntu" "Linux - Red Hat/Fedora" "Linux - any")
-	local -ra rowKeys=("" "" "windows" "macos" "deb" "rpm" "linux")
+	local -a rowNames=("OS" ":---") rowKeys=("" "")
+	for row in "${releaseNotesRows[@]}"; do rowKeys+=("${row%%|*}"); rowNames+=("${row#*|}"); done
 	local -ra colHeads=("x86_64" "ARM64")
 	local -ra colKeys=("x86_64" "arm64")
 	local -a grid=()
@@ -123,13 +127,13 @@ fReleaseNotes(){
 	local others=""
 	for name in "${order[@]}"; do
 		[[ -n "${used[${name}]:-}" || "${name}" == "${sums}" || "${name}" == "${sums}.sig" ]] && continue
-		others+="${others:+, }[${name}](${base}/${name})"
+		others+="${others:+, }[${name}](${uploaded[${name}]})"
 	done
 	[[ -z "${others}" ]] || printf '\nOther downloads: %s\n' "${others}"
 
 	if [[ -n "${uploaded[${sums}]:-}" ]]; then
-		printf '\nSHA-256 checksums: [%s](%s/%s)' "${sums}" "${base}" "${sums}"
-		[[ -z "${uploaded[${sums}.sig]:-}" ]] || printf ', signed: [%s.sig](%s/%s.sig)' "${sums}" "${base}" "${sums}"
+		printf '\nSHA-256 checksums: [%s](%s)' "${sums}" "${uploaded[${sums}]}"
+		[[ -z "${uploaded[${sums}.sig]:-}" ]] || printf ', signed: [%s.sig](%s)' "${sums}" "${uploaded[${sums}.sig]}"
 		printf '\n'
 	fi
 
@@ -153,4 +157,4 @@ fReleaseNotes(){
 ##	History:
 ##		- 20261004 JC: Created.
 ##		- 20261126 JC: The version's changelog section goes first.
-##		- 20261208 JC: Table goes last, with macOS and a row per Linux flavor.
+##		- 20261208 JC: Table goes last, with a row per Linux flavor. A file can be a URL, and a caller can add rows.

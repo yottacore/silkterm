@@ -89,6 +89,22 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Expected behavior: The scripts area passes.
 	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
 
+- Docs check fails on 2 plain comments in `covered.rs`
+	- ID: 2026120817235401
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261208-172354
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
+	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
+	- Expected behavior: The docs area passes.
+	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
+
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
 	- Type: Task
@@ -851,10 +867,11 @@ Going forward, new issues in the new template at the bottom of this file will go
 			- Rows: OS and flavor (e.g. Windows, macOS, Linux - Debian/Ubuntu flavor, Linux - Redhat/Fedora flavor, Linux - any, etc.)
 			- Columns: Architecture
 	- Decisions:
-		- 20261208: This brings back the macOS row that the 20261004 item left out. It says "Not available" until a Mac build is uploaded. A universal Mac binary goes in both columns.
+		- 20261208: No macOS row, the same as the 20261004 item. The release has no macOS download.
 		- 20261208: The table has a "Downloads" heading, so it doesn't read as part of the changelog's last section.
 	- Progress log:
-		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, macOS, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+		- 20261208: A file can be given as a URL, which is linked as it is, and a caller can add rows to the table.
 	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
 	- Branch: relnotes
 	- Commit: e6353b7
