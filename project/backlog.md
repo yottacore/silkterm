@@ -2643,9 +2643,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
 	- ID: 2026120908410009
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs local test suite run?: The Miri step, for dgdgm and dgdgn, which take std's removal by path under Miri.
-	- Needs external testing: The unit tests on a Windows box, where the removal is now std's `remove_dir_all`: dgdgm and dgdgn with a junction, plus dde3p and dde3s.
+	- Status: Closed
 	- Severity: Avg
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -2665,10 +2663,13 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- 20261209: Fixed in this repo's toolkit copy. The shared copy in 0_common is the same file and needs the same change, then a re-copy to the other projects that have it.
 		- 20261209: Under Miri the removal is std's by path, since Miri has no `openat`. Only tests reach it there.
 		- 20261209: A folder its owner can't read is made readable only through `fchmodat` without following a link. Where the C library can't do that, as glibc before 2.32, the folder is left and the removal fails.
-	- Verified: 20261209. dgdgm and dgdgn failed on the old walk, with a seam added there, since the link's target was emptied. Both pass with the fix. dgdgp fails with the readable step taken out. The quick gate passed, 1555 unit tests included.
+	- Verified: 20261209. dgdgm and dgdgn failed on the old walk, with a seam added there, since the link's target was emptied. Both pass with the fix. dgdgp fails with the readable step taken out. The quick gate passed, 1555 unit tests included. On dec9 at 107368df, the testdir tests under Miri (nightly-2026-10-15) passed, dgdgm, dgdgn, dde3p and dde3s included, with 4 ignored there by design. On vm925w the testdir unit tests from an x86_64-pc-windows-gnu build passed, dgdgm and dgdgn with a junction, plus dde3p and dde3s. Only ddgzn failed there, since it reads the source tree, which a lone test binary on the box doesn't have.
 	- Branch: dec9-2026120908410009
 	- Commit: 26b2a367
 	- Test case: dgdgm `a_run_folder_swapped_for_a_link_after_its_checks_is_not_followed`, dgdgn `a_scratch_folder_swapped_for_a_link_after_its_checks_is_not_followed`, and dgdgp `a_run_folder_with_folders_a_test_locked_is_removed`, all new.
+	- Acceptance signoff: Self-closed: the Miri run and the vm925w unit tests passed.
+	- Closed: 20261209-172400
+	- Closed reason: Done
 	- Notes:
 		- Code review 20261209 item 9.
 		- Detail: `detail_backlog.md`, under this ID.
@@ -3206,8 +3207,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - File association bookkeeping is lost after a partial registry write
 	- ID: 2026111914450005
 	- Type: Bug
-	- Status: Waiting on automated testing
-	- Needs external testing: `cargo test fileassoc` on vm925w, for the registry store under the changed bookkeeping (ddamx, dgdh6).
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261119-144500
 	- Opened by: CC
@@ -3224,8 +3224,11 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Branch: dec9-2026111914450005
 	- Commit: acc93aa7
 	- Test case: dgdh6, which cuts register off after every possible number of writes for each association, then checks unregister leaves the registry as it was. It failed with the old ordering, and again with only the one-past cleanup taken out, and passes with the fix.
-	- Verified: 20261209. The fileassoc unit tests and the quick gate (fmt, clippy, tests, scripts, docs) passed on Linux, and clippy with -D warnings for x86_64-pc-windows-gnu.
+	- Verified: 20261209. The fileassoc unit tests and the quick gate (fmt, clippy, tests, scripts, docs) passed on Linux, and clippy with -D warnings for x86_64-pc-windows-gnu. On dec9 at 107368df, all 12 fileassoc unit tests from an x86_64-pc-windows-gnu build passed on vm925w, ddamx and dgdh6 included.
 	- Swept: the only other bookkeeping writer in fileassoc.rs is unregister, which restores before it deletes any state, so a failure there leaves a full record to retry. No other module keeps a count of saved registry entries.
+	- Acceptance signoff: Self-closed: the fileassoc unit tests passed on vm925w.
+	- Closed: 20261209-172400
+	- Closed reason: Done
 	- Notes:
 		- Code fixup 20261119.
 
