@@ -3877,6 +3877,8 @@ thread_local! {
 	static RESTORE_PAUSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 	// Runs in move_to_free_name between picking the name and the move, for a test that makes a file there.
 	static MOVE_ASIDE_SEAM: std::cell::Cell<Option<fn(&std::path::Path)>> = const { std::cell::Cell::new(None) };
+	// Runs in adopt_config_with between finding the native name free and the move, with the native path.
+	static ADOPT_SEAM: std::cell::Cell<Option<fn(&std::path::Path)>> = const { std::cell::Cell::new(None) };
 }
 
 // Move a config aside to the first free `.bak` name, so doing it twice never
@@ -6705,17 +6707,18 @@ fn adopt_legacy_config() {
 // The move takes the old file away, so a test run may not make it from the
 // box's own folder either.
 fn adopt_config_from(native: &std::path::Path, legacy: &std::path::Path) {
-	adopt_config_with(native, legacy, |from, to| std::fs::rename(from, to));
+	adopt_config_with(native, legacy, |from, to| std::fs::hard_link(from, to));
 }
 
-// The rename is a parameter so a test can fail it the way a move across
+// The link is a parameter so a test can fail it the way a move across
 // volumes does.
-fn adopt_config_with(native: &std::path::Path, legacy: &std::path::Path, rename: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>) {
+fn adopt_config_with(native: &std::path::Path, legacy: &std::path::Path, link: fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>) {
 	if !legacy.exists() || !may_write(native) || !may_write(legacy) {
 		return;
 	}
+	let ignored = || eprintln!("{APP_NAME}: using {}; the older {} is being ignored (delete it, or point --config at it)", native.display(), legacy.display());
 	if native.exists() {
-		eprintln!("{APP_NAME}: using {}; the older {} is being ignored (delete it, or point --config at it)", native.display(), legacy.display());
+		ignored();
 		return;
 	}
 	if let Some(dir) = native.parent()
@@ -6724,12 +6727,19 @@ fn adopt_config_with(native: &std::path::Path, legacy: &std::path::Path, rename:
 		eprintln!("{APP_NAME}: couldn't create {}: {e}", dir.display());
 		return;
 	}
-	// rename first: same volume is the ordinary case and it is atomic. A cross
-	// volume move fails EXDEV, so fall back to copy-then-remove, and keep the
-	// original if the remove fails rather than risk having neither. The copy
-	// goes under a name of its own first, so a crash can't leave a half-written
-	// file that the next launch would take for the whole one.
-	let moved = rename(legacy, native).is_ok() || (copy_whole(legacy, native).is_ok() && std::fs::remove_file(legacy).is_ok());
+	#[cfg(test)]
+	if let Some(seam) = ADOPT_SEAM.get() {
+		seam(native);
+	}
+	// A hard link then a remove, not a rename, since a rename replaces a config another launch wrote at the native name meanwhile, and a link never does (2026120916322716). A cross volume move, or a filesystem with no hard links, falls back to copy-then-remove, and keeps the original if the remove fails rather than risk having neither. The copy goes under a name of its own first, so a crash can't leave a half-written file that the next launch would take for the whole one.
+	let moved = match link(legacy, native) {
+		Ok(()) => std::fs::remove_file(legacy).is_ok(),
+		Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+			ignored();
+			return;
+		}
+		Err(_) => copy_whole(legacy, native).is_ok() && std::fs::remove_file(legacy).is_ok(),
+	};
 	if moved {
 		eprintln!("{APP_NAME}: moved your config from {} to {}", legacy.display(), native.display());
 	} else {
@@ -16285,6 +16295,43 @@ mod tests {
 		let locked = body.find("save_lock()").expect("the lock");
 		let adopted = body.find("adopt_legacy_config();").expect("the adopt");
 		assert!(locked < adopted, "load adopts before it takes the save lock");
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	// A config written at the new place after the adopt found it free is kept, and so is the old one.
+	// Test ID: dgdmg
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn adopting_an_old_config_never_replaces_one_written_meanwhile() {
+		fn write_meanwhile(native: &std::path::Path) {
+			std::fs::write(native, "font:\n\tsize: 20\n").unwrap();
+		}
+		let _guard = test_config_lock();
+		let dir = format_test_dir("adoptrace");
+		let legacy = dir.join("old").join("config.shcl");
+		let new_dir = dir.join("new");
+		let native = new_dir.join("config.shcl");
+		std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+		let old = "font:\n\tsize: 12\n";
+		std::fs::write(&legacy, old).unwrap();
+
+		ADOPT_SEAM.set(Some(write_meanwhile));
+		adopt_config_from(&native, &legacy);
+		ADOPT_SEAM.set(None);
+		assert_eq!(std::fs::read_to_string(&native).unwrap(), "font:\n\tsize: 20\n", "the other launch's file is kept");
+		assert_eq!(std::fs::read_to_string(&legacy).unwrap(), old, "the old one stays");
+		assert_eq!(dir_names(&new_dir), ["config.shcl"]);
+
+		// with nothing in the way it's a move, mode and all
+		std::fs::remove_file(&native).unwrap();
+		#[cfg(unix)]
+		std::fs::set_permissions(&legacy, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+		adopt_config_from(&native, &legacy);
+		assert_eq!(std::fs::read_to_string(&native).unwrap(), old);
+		assert!(!legacy.exists());
+		#[cfg(unix)]
+		assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&native).unwrap().permissions()) & 0o777, 0o600);
+		assert_eq!(dir_names(&new_dir), ["config.shcl"]);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

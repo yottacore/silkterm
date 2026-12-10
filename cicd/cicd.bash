@@ -1398,6 +1398,8 @@ fRunEnd(){
 	((! runEnded)) || return 0
 	runEnded=1
 	((! ${1})) || fStep_End FAIL >&2
+	## Defined further down, so a run that ends before it gets there has none.
+	! declare -F fProfilerDisplay_End >/dev/null || fProfilerDisplay_End
 	said="$({ fContainerEnd "${1}"; fTestDir_End "${1}"; fRunDir_End "${1}"; fSweep_Summary; } 2>&1)" || true
 	[[ -z "${said}" ]] || printf '%s\n' "${said}"
 }
@@ -1953,7 +1955,13 @@ fCorpusHashes(){ find "${root}/cicd/tests/fuzz-corpus" -type f -exec sha256sum {
 ## why it couldn't and returns 1. The folder gets sway's config and log. Its
 ## sockets go in a folder of their own under XDG_RUNTIME_DIR, since a test folder
 ## under a long temp path is past the socket length limit.
-cardDisplay=""; cardSway=""; cardWhy=""; cardRuntime=""
+cardDisplay=""; cardSway=""; cardWhy=""; cardRuntime=""; profXvfb=""
+## The EXIT trap's part: a run stopped mid-profile would leave its display, since a background job here ignores Ctrl+C.
+fProfilerDisplay_End(){
+	if [[ -n "${cardSway}" ]]; then fCardDisplay_Stop; fi
+	if [[ -n "${profXvfb}" ]]; then "${profXvfb}" stop >/dev/null 2>&1 || true; profXvfb=""; fi
+	return 0
+}
 fCardDisplay_Start(){
 	local -r dir="${1}"
 	local tool node="" sockets
@@ -2066,6 +2074,7 @@ fRunProfiler(){
 			((PROFILE_STRICT)) && fDie "profiler: headless display failed to start"
 			fEcho "WARNING: profiler skipped: headless display failed to start"; return 0
 		fi
+		profXvfb="${headless}"
 	fi
 
 	## Born canonical (role "frequent"); the rotation retags the newest as "latest".
@@ -2083,7 +2092,7 @@ fRunProfiler(){
 	XDG_STATE_HOME="${settingsDir}/state" XDG_CACHE_HOME="${settingsDir}/cache" \
 	SILK_PROFILE_OUT="${part}" SILK_PROFILE_SECS="${PROFILE_SECS}" DISPLAY="${hdisp}" \
 		"${PROFILE_BIN}" --shell "python3 ${absScript} ${PROFILE_WORKLOAD_ARGS}" || prc=$?
-	if [[ -n "${cardSway}" ]]; then fCardDisplay_Stop; else "${headless}" stop >/dev/null 2>&1 || true; fi
+	fProfilerDisplay_End
 	((prc == 0)) || { rm -f "${part}"; fDie "profiler run failed (non-zero exit - app problem)"; }
 	[[ -s "${part}" ]] || { rm -f "${part}"; fDie "profiler produced no SVG (app problem): ${out}"; }
 	mv -f "${part}" "${out}"

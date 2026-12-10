@@ -527,6 +527,28 @@ if command -v Xvfb >/dev/null && command -v xdpyinfo >/dev/null; then
 	touch "${gate}/go"; wait "${firstRun}" || true
 	fCheck "the first run's own stop ends it" fGone "${server:-0}"
 	rm -f "${gate}/up" "${gate}/go"; rmdir "${gate}"
+
+	## A run that ends without its stop, or is killed, takes its server with it. The `; true` keeps bash from exec'ing the rig, which would make this shell the owner.
+	fWatchGone(){ local _; for _ in {1..60}; do [[ -d "/proc/${1}" ]] || return 0; sleep 0.1; done; return 1; }
+	n="$(fFreeDisplay 250)"
+	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1; true' _ "${sandboxUser}" "${n}" "${headless}"
+	server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"
+	fCheck "a run that ends without its stop had a server" test -n "${server}"
+	fCheck "and the server goes with it" fWatchGone "${server:-0}"
+	n="$(fFreeDisplay 250)"
+	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1; sleep 60' _ "${sandboxUser}" "${n}" "${headless}" &
+	killed=$!
+	server=""; for _ in {1..100}; do server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"; [[ -n "${server}" ]] && DISPLAY=":${n}" xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+	kill -9 "${killed}" 2>/dev/null || true; wait "${killed}" 2>/dev/null || true
+	fCheck "a killed run had a server" test -n "${server}"
+	fCheck "and the server goes with it" fWatchGone "${server:-0}"
+	n="$(fFreeDisplay 250)"
+	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start --keep >/dev/null 2>&1; true' _ "${sandboxUser}" "${n}" "${headless}"
+	server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"
+	sleep 2
+	fCheck "start --keep outlives its run" test -d "/proc/${server:-0}"
+	fRig "${n}" stop >/dev/null 2>&1 || true
+	fCheck "and a stop by hand ends it" fGone "${server:-0}"
 	fSafeRm "${runDir}"
 else
 	echo "  skip the rig's display checks (no Xvfb or xdpyinfo)"

@@ -25,7 +25,7 @@
 ##		"XFCE won't run twice per user" limit - Xvfb is a bare in-memory framebuffer,
 ##		not a session. Optional standalone xfwm4 (--wm) only if an app needs a WM.
 ##	Syntax:
-##		gui-headless.bash start [--wm]      ## bring up Xvfb (+ optional xfwm4)
+##		gui-headless.bash start [--wm] [--keep]  ## bring up Xvfb (+ optional xfwm4)
 ##		gui-headless.bash launch <cmd...>   ## run cmd in the background on it
 ##		gui-headless.bash shot <out.png>    ## capture the whole virtual screen
 ##		gui-headless.bash status
@@ -39,6 +39,7 @@
 ##		`start` on the same number is refused rather than shared. Once it has
 ##		exited, as after a start by hand, anyone may stop the server or take it
 ##		over. A number some other X server is using is refused outright.
+##		The server goes when its owner does, even one killed before its stop, so a run that dies can't leave it behind. start --keep leaves it up past the owner, for a start by hand from a shell that exits; stop it by hand then.
 ##	History: At bottom of script.
 
 ##	Copyright (c) 2026 Bubbles
@@ -49,7 +50,8 @@
 
 set -euo pipefail
 
-display="${CICD_HEADLESS_DISPLAY:-${RPD_HEADLESS_DISPLAY:-:99}}"
+## The project's own number. :99 is camhauler's, and a server left there blocked it.
+display="${CICD_HEADLESS_DISPLAY:-${RPD_HEADLESS_DISPLAY:-:98}}"
 size="${CICD_HEADLESS_SIZE:-${RPD_HEADLESS_SIZE:-1920x1080x24}}"
 num="${display#:}"
 ## ${USER} is unset in a cron or ssh context, and `set -u` then reports this
@@ -105,14 +107,41 @@ fEndIt() {
 me="$(fRecord "${PPID}")"
 fOwnedByOther() { [[ -f "${ownerFile}" ]] && [[ "$(<"${ownerFile}")" != "${me}" ]] && fSame "$(<"${ownerFile}")"; }
 
+## A detached watcher ends the session once its owner has gone. It holds none of the caller's output, so a caller reading ours through a pipe isn't kept waiting, and it leaves alone a session that was stopped or taken over since.
+fWatch_Spawn() {
+	local -r self="$(realpath -e -- "${BASH_SOURCE[0]}")"
+	local -r xrec="$(<"${xvfbPid}")"
+	if command -v setsid >/dev/null 2>&1; then
+		( cd / && CICD_HEADLESS_DISPLAY="${display}" exec setsid -f "${self}" _watch "${me}" "${xrec}" </dev/null >/dev/null 2>&1 )
+	else
+		( cd / && CICD_HEADLESS_DISPLAY="${display}" exec "${self}" _watch "${me}" "${xrec}" </dev/null >/dev/null 2>&1 & )
+	fi
+}
+fWatch() {
+	local -r owner="${1}" xrec="${2}"
+	[[ -n "${owner}" && -n "${xrec}" ]] || exit 2
+	fOurs() { [[ -f "${ownerFile}" && "$(<"${ownerFile}")" == "${owner}" && -f "${xvfbPid}" && "$(<"${xvfbPid}")" == "${xrec}" ]]; }
+	while fOurs && fSame "${owner}"; do sleep 1; done
+	fOurs || exit 0
+	fStop_Now
+}
+
 fStart() {
-	local fresh=""
+	local fresh="" keep="" wm="" arg
+	for arg in "${@}"; do
+		case "${arg}" in
+			--wm) wm=1 ;;
+			--keep) keep=1 ;;
+			*) echo "usage: start [--wm] [--keep]" >&2; exit 2 ;;
+		esac
+	done
 	if fAlive "${xvfbPid}"; then
 		if fOwnedByOther; then
 			echo "Xvfb on ${display} belongs to another run (pid $(fPidOf "${ownerFile}")); not sharing it" >&2
 			exit 1
 		fi
 		echo "${me}" > "${ownerFile}"
+		[[ -n "${keep}" ]] || fWatch_Spawn
 		echo "Xvfb already on ${display} (pid $(fPidOf "${xvfbPid}"))"
 	else
 		## Another X server on this number would answer xdpyinfo in our place,
@@ -144,9 +173,10 @@ fStart() {
 			exit 1
 		fi
 		fresh=1
+		[[ -n "${keep}" ]] || fWatch_Spawn
 		echo "Started Xvfb on ${display} (pid ${pid}, ${size})"
 	fi
-	if [[ "${1:-}" == "--wm" ]]; then
+	if [[ -n "${wm}" ]]; then
 		if ! fAlive "${wmPid}"; then
 			fOnX --bg xfwm4 --compositor=off >"${runDir}/wm-${num}.log" 2>&1 &
 			fRecord $! > "${wmPid}"
@@ -215,6 +245,9 @@ fStop() {
 		echo "Xvfb on ${display} belongs to another run (pid $(fPidOf "${ownerFile}")); leaving it" >&2
 		return 1
 	fi
+	fStop_Now
+}
+fStop_Now() {
 	local line f
 	if [[ -f "${appsPids}" ]]; then
 		while read -r line; do fEndIt "${line}"; done < "${appsPids}"
@@ -230,12 +263,13 @@ fStop() {
 }
 
 case "${1:-}" in
-	start)  shift; fStart "${1:-}" ;;
+	start)  shift; fStart "${@}" ;;
 	launch) shift; fLaunch "${@}" ;;
 	shot)   shift; fShot "${1:-}" ;;
 	status) fAlive "${xvfbPid}" && echo "Xvfb up on ${display} (pid $(fPidOf "${xvfbPid}"))" || echo "no Xvfb on ${display}" ;;
 	stop)   fStop ;;
-	*) echo "usage: gui-headless.bash {start [--wm]|launch <cmd...>|shot <out.png>|status|stop}" >&2; exit 2 ;;
+	_watch) shift; fWatch "${@}" ;;
+	*) echo "usage: gui-headless.bash {start [--wm] [--keep]|launch <cmd...>|shot <out.png>|status|stop}" >&2; exit 2 ;;
 esac
 
 
@@ -247,3 +281,4 @@ esac
 ##		- 20261005: start --wm waits for the WM to answer, and fails if it
 ##		  doesn't. Background pids are the programs, not a subshell, and
 ##		  stop waits for them to exit.
+##		- 20261209: The session ends with its owner, also one killed before its stop; start --keep opts out. The default display is :98, not :99.
