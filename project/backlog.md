@@ -34,20 +34,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ## Issues
 
-- A cicd GUI step left its Xvfb on :99 running after the run ended
-	- ID: 2026120918044456
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261209-180444
-	- Opened by:
-	- Target OS: Linux
-	- Target version: rc.1
-	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
-	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
-	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
-	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
-
 - Add a contributor license agreement, like nano-git-db's
 	- ID: 2026101906582193
 	- Type: Task
@@ -100,19 +86,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
 	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
 
-- Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
-	- ID: 2026112819424434
-	- Type: Feature
+- A cicd GUI step left its Xvfb on :99 running after the run ended
+	- ID: 2026120918044456
+	- Type: Bug
 	- Status: Queued
-	- Priority|Severity [Feature]: Avg
-	- Target version: rc.2
-	- Opened: 20261128-194244
-	- Opened by: CC
-	- Requirements [Feature]:
-		- Each control is named by its label, each revert arrow as "Revert" and its label, and the tab list and search box by what they are.
-		- Focus moves and value changes are announced.
-		- The terminal itself is left for later.
-	- Note: 20261128, the settings parity work with tukzmon, SlodWorld II, and nemo-anywhere left this out. Those 3 get names from their toolkits, but SilkTerm draws its own controls, so the names have to come from an accessibility layer such as AccessKit.
+	- Severity: Low
+	- Opened: 20261209-180444
+	- Opened by:
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
+	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
+	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
+	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
 
 - Adopting an old config can replace a config written at the new place meanwhile
 	- ID: 2026120916322716
@@ -2653,6 +2639,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
+
+- Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
+	- ID: 2026112819424434
+	- Type: Feature
+	- Status: Queued
+	- Priority|Severity [Feature]: Avg
+	- Target version: rc.2
+	- Opened: 20261128-194244
+	- Opened by: CC
+	- Requirements [Feature]:
+		- Each control is named by its label, each revert arrow as "Revert" and its label, and the tab list and search box by what they are.
+		- Focus moves and value changes are announced.
+		- The terminal itself is left for later.
+	- Note: 20261128, the settings parity work with tukzmon, SlodWorld II, and nemo-anywhere left this out. Those 3 get names from their toolkits, but SilkTerm draws its own controls, so the names have to come from an accessibility layer such as AccessKit.
+	- Decisions: 20261209: moved below the rc.1 cut, for rc.2 (JC).
 
 - Create input method support for CJK and other composed input
 	- ID: 2026112016030041
