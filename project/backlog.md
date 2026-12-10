@@ -3184,7 +3184,8 @@ Going forward, new issues in the new template at the bottom of this file will go
 - File association bookkeeping is lost after a partial registry write
 	- ID: 2026111914450005
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs external testing: `cargo test fileassoc` on vm925w, for the registry store under the changed bookkeeping (ddamx, dgdh6).
 	- Severity: Low
 	- Opened: 20261119-144500
 	- Opened by: CC
@@ -3192,8 +3193,17 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target version: rc.2
 	- Incorrect behavior: `register` writes its entry count last. If a registry write fails partway, a later unregister reads a count of 0, can't restore the values already changed, and never prunes the state key.
 	- Expected behavior: Unregister puts back whatever register changed.
-	- Reproduced: No. Found by reading `fileassoc.rs`.
+	- Reproduced: Yes, 20261209, by a unit test with a store that refuses every write after the Nth. On the old code, unregister after a cut-off register left values changed and the state key behind.
 	- Possible cause: The count should be written after each entry.
+	- Actual cause: The count was written once, after every entry. Any earlier failure left the state key with no count, so unregister did nothing but try to prune it, which failed since it still held the entry rows.
+	- Actual fix: Register writes the count for each entry after that entry's state rows and before the entry itself. Unregister clears rows up to one past the count, for a register cut off between an entry's rows and its count.
+	- Decisions:
+		- 20261209: Count before the entry's own write, not after it. A failed entry write then still has its state, and unregister leaves a value that isn't ours alone, as it already did.
+	- Branch: dec9-2026111914450005
+	- Commit: acc93aa7
+	- Test case: dgdh6, which cuts register off after every possible number of writes for each association, then checks unregister leaves the registry as it was. It failed with the old ordering, and again with only the one-past cleanup taken out, and passes with the fix.
+	- Verified: 20261209. The fileassoc unit tests and the quick gate (fmt, clippy, tests, scripts, docs) passed on Linux, and clippy with -D warnings for x86_64-pc-windows-gnu.
+	- Swept: the only other bookkeeping writer in fileassoc.rs is unregister, which restores before it deletes any state, so a failure there leaves a full record to retry. No other module keeps a count of saved registry entries.
 	- Notes:
 		- Code fixup 20261119.
 
