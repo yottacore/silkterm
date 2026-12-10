@@ -335,7 +335,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Release notes: downloads table at the top, under `## Downloads`
 	- ID: 2026120818220132
 	- Type: Enhancement
-	- Status: Queued
+	- Status: Closed
 	- Priority: Avg
 	- Opened: 20261208-182201
 	- Opened by: JC
@@ -344,6 +344,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target version: rc.1
 	- Requirements:
 		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
+	- Decisions:
+		- 20261209: The changelog section moves to the end, under a new `## Changes` heading. Without it the changelog's own `### Added` and `### Notes` read as parts of Downloads. Questions has a `Check:` entry for it.
+		- 20261209: The other downloads, checksums, build and README lines stay with the table, in that order, before the changes.
+	- Progress log:
+		- 20261209: The private release copies the public notes, so its release test now looks for the table first and the changes last too (silkterm-private ded5ab3).
+	- Verified: 20261209, the release notes test passes, and 8 of its checks fail against the old script. silkterm-private's release test passes with the new script. The backlog quick run passes.
+	- Swept: release.bash is the only public caller, and silkterm-private's release.bash the only other one. design.md's Delivery line now says the table comes first.
+	- Branch: dec9-2026120818220132
+	- Commit: 9c60b7d9
+	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline. silkterm-private's dgc5c checks the same order.
+	- Acceptance signoff: Self-closed: the test checks the order, and a by-hand check needs a real release.
+	- Closed: 20261209-171500
+	- Closed reason: Done
 
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434

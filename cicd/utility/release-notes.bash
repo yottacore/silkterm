@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 
 ##	Purpose:
-##		- The release notes. The version's changelog section goes first, and the downloads table goes last, with OS and Linux flavor in rows and CPU architecture in columns.
+##		- The release notes. The downloads table goes first, under `## Downloads`, with OS and Linux flavor in rows and CPU architecture in columns. The version's changelog section goes last, under `## Changes`.
 ##		- The table is built from the files being uploaded, so a build that is missing leaves its cell marked rather than a dead link.
-##		- Sourced by release.bash. No network and no gh, so a test can run it on
-##		  made-up file names.
+##		- Sourced by release.bash. No network and no gh, so a test can run it on made-up file names.
 ##	History: At bottom of file.
 
 ##	Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
@@ -59,7 +58,7 @@ releaseNotesSlots=(
 
 ## fReleaseNotes <owner/repo> <tag> <exe name> <version> <build id or ""> <file>...
 ## Prints the notes. A file is a path or a bare name, linked under this release by its name. A file given as an https URL is linked as it is, for a file another release has.
-## RELEASE_CHANGELOG names the changelog, whose section for the version goes first.
+## RELEASE_CHANGELOG names the changelog, whose section for the version goes last.
 fReleaseNotes(){
 	local -r slug="${1}" tag="${2}" exeName="${3}" version="${4}" buildId="${5}"
 	shift 5
@@ -116,12 +115,17 @@ fReleaseNotes(){
 		if (( ${#grid[i]} > ${width[col]:-0} )); then width[col]=${#grid[i]}; fi
 	done
 
-	local changes=""
-	if [[ -n "${RELEASE_CHANGELOG:-}" && -r "${RELEASE_CHANGELOG}" ]]; then
-		changes="$(fReleaseNotes_Changes "${version}" < "${RELEASE_CHANGELOG}")"
-	fi
-	[[ -z "${changes}" ]] || printf '%s\n\n' "${changes}"
-	printf '%s\n' "See the README for details."
+	## The table goes first, under its own heading, so a reader finds the downloads without scrolling past the changes.
+	printf '%s\n\n' "## Downloads"
+	local line=""
+	for i in "${!grid[@]}"; do
+		col=$(( i % cols ))
+		if (( col == cols - 1 )); then
+			printf '%s| %s\n' "${line}" "${grid[i]}"; line=""
+		else
+			printf -v line '%s| %-*s ' "${line}" "${width[col]}" "${grid[i]}"
+		fi
+	done
 
 	local -r sums="${prefix}sha256sums.txt"
 	local others=""
@@ -140,21 +144,18 @@ fReleaseNotes(){
 	if [[ -n "${buildId}" ]]; then
 		printf '\nBuild %s. Every download here is that build; %s says which one you are running.\n' "${buildId}" "\`${exeName} --version\`"
 	fi
+	printf '\n%s\n' "See the README for details."
 
-	## Last, under its own heading, so it doesn't read as part of the changelog's final section.
-	printf '\n%s\n\n' "### Downloads"
-	local line=""
-	for i in "${!grid[@]}"; do
-		col=$(( i % cols ))
-		if (( col == cols - 1 )); then
-			printf '%s| %s\n' "${line}" "${grid[i]}"; line=""
-		else
-			printf -v line '%s| %-*s ' "${line}" "${width[col]}" "${grid[i]}"
-		fi
-	done
+	## The changelog's own ### sections would otherwise read as part of Downloads.
+	local changes=""
+	if [[ -n "${RELEASE_CHANGELOG:-}" && -r "${RELEASE_CHANGELOG}" ]]; then
+		changes="$(fReleaseNotes_Changes "${version}" < "${RELEASE_CHANGELOG}")"
+	fi
+	[[ -z "${changes}" ]] || printf '\n%s\n\n%s\n' "## Changes" "${changes}"
 }
 
 ##	History:
 ##		- 20261004 JC: Created.
 ##		- 20261126 JC: The version's changelog section goes first.
 ##		- 20261208 JC: Table goes last, with a row per Linux flavor. A file can be a URL, and a caller can add rows.
+##		- 20261209 JC: Table goes first, under `## Downloads`, and the changelog section last, under `## Changes`.

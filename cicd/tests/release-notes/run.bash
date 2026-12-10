@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 ##	- Purpose:
-##		The release notes' changelog section first, and the download table last: OS and Linux flavor in rows, architecture in columns, each cell linking only the files that are uploaded, under the names GitHub gives them.
+##		The release notes' download table first, under `## Downloads`, and the changelog section last, under `## Changes`: OS and Linux flavor in rows, architecture in columns, each cell linking only the files that are uploaded, under the names GitHub gives them.
 ##	- Test ID: ddgbk
 ##	- History: At bottom of file.
 
@@ -49,8 +49,8 @@ fRowsAre(){ [[ "$(fTableRows)" == "${1}" ]]; }
 fLineIs(){ [[ "$(grep -F -- "| ${1} " <<< "${notes}" | tr -s ' ')" == "${2}" ]]; }
 fRowOrderIs(){ [[ "$(grep '^| ' <<< "${notes}" | cut -d'|' -f2 | sed 's/ *$//; s/^ //' | paste -sd ',')" == "${1}" ]]; }
 fNoTrailingPipe(){ ! grep -q '|[[:space:]]*$' <<< "${notes}"; }
-fNotesStart(){ [[ "${notes}" == "${1}"* ]]; }
-fTableLast(){ [[ "$(tail -n 1 <<< "${notes}")" == "| Linux - any "* ]]; }
+fTableFirst(){ [[ "${notes}" == $'## Downloads\n\n| OS '* ]]; }
+fNotesEnd(){ [[ "${notes}" == *"${1}" ]]; }
 
 rows="OS,:---,Windows,Linux - Debian/Ubuntu,Linux - Red Hat/Fedora,Linux - any"
 deb="Linux - Debian/Ubuntu"; rpm="Linux - Red Hat/Fedora"; any="Linux - any"
@@ -61,8 +61,9 @@ echo "full set:"
 fCheck "header has OS, then x86_64, then ARM64" fLineIs OS "| OS | x86_64 | ARM64"
 fCheck "delimiter row is :---" fLineIs :--- "| :--- | :--- | :---"
 fCheck "rows: Windows, then each Linux flavor" fRowOrderIs "${rows}"
-fCheck "the table is last, under its heading" fHas $'\n\n### Downloads\n\n| OS '
-fCheck "and nothing follows it" fTableLast
+fCheck "the table is first, under its heading" fTableFirst
+fCheck "only one Downloads heading" test "$(grep -c '^## Downloads$' <<< "${notes}")" -eq 1
+fCheck "the README line ends it without a changelog" fNotesEnd $'says which one you are running.\n\nSee the README for details.'
 fCheck "no trailing pipes" fNoTrailingPipe
 fCheck "Windows x86_64 cell: installer, then portable" fCellIs Windows 1 \
 	"[Installer](${base}/${pre}windows-x86_64-setup.exe), [Portable](${base}/${pre}windows-x86_64.exe)"
@@ -97,7 +98,7 @@ fCheck "no link to the missing Windows ARM64 files" fLacks "windows-arm64"
 fCheck "the other cells are untouched" fCellIs Windows 1 \
 	"[Installer](${base}/${pre}windows-x86_64-setup.exe), [Portable](${base}/${pre}windows-x86_64.exe)"
 fCheck "no build line without a build number" fLacks "Every download here"
-fCheck "the table is still last" fTableLast
+fCheck "the table is still first" fTableFirst
 
 ## Nothing uploaded but the checksums.
 fNotes "" "${pre}sha256sums.txt"
@@ -139,7 +140,7 @@ echo "renamed asset:"
 fCheck "link uses GitHub's name" fCellIs "${any}" 1 "[Binary](https://github.com/${slug}/releases/download/v1.0.0-alpha.1/silkterm-1.0.0.alpha.1-linux-x86_64)"
 fCheck "no '~' in any link" fLacks "~"
 
-## The version's changelog section goes first, and no other.
+## The version's changelog section goes last, and no other.
 cl=$'# Changelog\n\n<!--\n## vNEXT - DATE\n\n### Added\n-->\n\n## v1.2.3-beta4 - 2026-11-26\n\n### Added\n\n- A minimap.\n\n- Tabs name themselves.\n\n## v1.2.3-beta3 - 2026-08-23\n\n### Notes\n\n- Older.\n'
 fChangesAre(){ [[ "$(fReleaseNotes_Changes "${1}" <<< "${cl}")" == "${2}" ]]; }
 echo "changelog section:"
@@ -148,12 +149,13 @@ fCheck "an older version gets its own" fChangesAre 1.2.3-beta3 $'### Notes\n\n- 
 fCheck "a version that only starts the same gets nothing" fChangesAre 1.2.3-beta ""
 fCheck "a version with no section gets nothing" fChangesAre 9.9.9 ""
 notes="$(RELEASE_CHANGELOG=<(printf '%s' "${cl}") fReleaseNotes "${slug}" "${tag}" silkterm 1.2.3-beta4 "" "${all[@]}")"
-fCheck "the notes start with it" fNotesStart $'### Added\n\n- A minimap.\n\n- Tabs name themselves.\n\nSee the README for details.'
+fCheck "the notes end with it, under its heading" fNotesEnd $'See the README for details.\n\n## Changes\n\n### Added\n\n- A minimap.\n\n- Tabs name themselves.'
 fCheck "and leave the rest out" fLacks "Older."
-fCheck "the table is still last" fTableLast
+fCheck "the table is still first" fTableFirst
 notes="$(RELEASE_CHANGELOG=/nonexistent/changelog.md fReleaseNotes "${slug}" "${tag}" silkterm 1.2.3-beta4 "" "${all[@]}")"
-fCheck "no changelog, no section" fHas $'See the README for details.\n\nSHA-256 checksums'
-fCheck "and nothing before the README line" fNotesStart "See the README"
+fCheck "no changelog, no section" fNotesEnd $'sha256sums.txt)\n\nSee the README for details.'
+fCheck "and no Changes heading" fLacks "## Changes"
+fCheck "the table is still first" fTableFirst
 
 echo "owner/repo from the remote:"
 fSlugIs(){ [[ "$(fReleaseNotes_RepoSlug "${1}" 2>/dev/null || true)" == "${2}" ]]; }
@@ -171,3 +173,4 @@ echo "all passed"
 ##		- 20261004 JC: Created.
 ##		- 20261126 JC: The changelog section.
 ##		- 20261208 JC: Table last, with the Linux flavors. URL files, and rows a caller adds.
+##		- 20261209 JC: Table first, under `## Downloads`, and the changelog last, under `## Changes`.
