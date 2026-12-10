@@ -2777,6 +2777,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- The installers refuse BSD now, since there's no published build.
 		- Still to decide: a plain binary or a `.pkg`.
 
+- A test script that starts its own Xvfb or sway leaves it running after a kill -9
+	- ID: 2026121008110663
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261210-081106
+	- Opened by: CC
+	- Related IDs: 2026120918044456
+	- Target OS: Linux
+	- Target version: rc.2
+	- Incorrect behavior: Scripts under cicd/tests that start their own Xvfb or headless sway, rather than through gui-headless.bash, stop it only from their EXIT trap. A kill -9 of the script skips the trap, so the server stays up and holds its display.
+	- Expected behavior: The server goes away when the script that started it dies, however it dies.
+	- Reproduced: No. Found by reading, while fixing 2026120918044456.
+	- Possible cause: Only gui-headless.bash has a watcher that stops the server once its owner exits. The other scripts could start through it, or share its watcher.
+
 - A launch's messages name a line one above where the file has it, after a refused save
 	- ID: 2026112612350000
 	- Type: Bug
