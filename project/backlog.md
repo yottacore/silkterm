@@ -89,7 +89,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - A cicd GUI step left its Xvfb on :99 running after the run ended
 	- ID: 2026120918044456
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261209-180444
 	- Opened by:
@@ -99,6 +99,27 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
 	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
 	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
+	- Actual cause:
+		- A `gui-headless.bash` server lived until someone ran its stop. Nothing stopped it when the run that started it was killed, or when it was started from a shell that then exited.
+		- Every pipeline caller passes :98, so the :99 one came from a start without `CICD_HEADLESS_DISPLAY`, most likely by hand. Its owner started a moment before the server, which fits a one-off shell more than a test script. This is inferred from the leftover pid and owner files, not seen.
+		- The profiler stage in `cicd.bash` stopped its display only after the app ran. Its EXIT trap didn't, and a background server in a script ignores Ctrl+C, so a run stopped there left the Xvfb or headless sway behind.
+	- Actual fix:
+		- `gui-headless.bash start` leaves a detached watcher that stops the session once its owner exits, also after a kill -9. It leaves alone a session that was stopped or taken over since. `start --keep` opts out for a start by hand, which is then stopped by hand.
+		- The default display is :98.
+		- `cicd.bash` stops the profiler's display from its EXIT trap too.
+		- `win-unlock.bash` sets its trap before it starts its Xvfb. `demo-video.py` cleans up on SIGTERM and SIGHUP as well as Ctrl+C.
+	- Decisions:
+		- 20261209: The watcher ties the server to its owner rather than to a time limit, so a long run keeps it and a dead one never does. A start by hand that should outlive its shell now needs `--keep`.
+	- Swept:
+		- The 18 test scripts that call `gui-headless.bash` all pass :98 and stop it from an EXIT trap, which bash runs on Ctrl+C, TERM and HUP (checked). The watcher covers a kill -9 for all of them.
+		- Scripts that start their own server stop it from an EXIT trap set before the start: herdback, monwl, wlclip, dlgwl, devlost, monwake, oversize, swnoshm, mem-per-window, sizebench-run and termbench-run. win-unlock was the one set after, and is fixed. dpirand's Python handles SIGTERM. demo-video's didn't, and is fixed.
+		- Left: a script that starts its own server directly still leaves it after a kill -9, since only `gui-headless.bash` has a watcher.
+	- Test case: dcbdz `cicd/tests/install/run.bash`, the rig's display checks: a run that ends without its stop, a killed run, and `start --keep`. The 2 "goes with it" checks failed on the old script and pass on the fix.
+	- Branch: dec10-2026120918044456
+	- Commit: 8f88dc52
+	- Acceptance signoff: Self-closed: the test fails before and passes after.
+	- Closed: 20261209-183000
+	- Closed reason: Done
 
 - Adopting an old config can replace a config written at the new place meanwhile
 	- ID: 2026120916322716

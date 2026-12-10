@@ -1562,6 +1562,9 @@ def main() -> None:
 		help="do not overwrite assets/demo.gif (for partial/tuning runs)")
 	ap.add_argument("--out-dir", default=str(PRIVATE))
 	args = ap.parse_args()
+	# A plain SIGTERM ends Python without running finally, which left the display and WM up. As an exit they're cleaned up.
+	for sig in (signal.SIGTERM, signal.SIGHUP):
+		signal.signal(sig, lambda n, _f: sys.exit(128 + n))
 
 	seed = args.seed if args.seed is not None else int(time.time()) & 0xFFFF
 	log(f"seed {seed}")
