@@ -73,93 +73,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
-- X11: check a window on another desktop lets go under KWin
-	- ID: 2026120915501138
-	- Type: Task
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261209-155011
-	- Opened by: CC
-	- Related IDs: 2026120908410001, 2026120815261697
-	- Target OS: Linux
-	- Target version: rc.1
-	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
-	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
-	- Test environment: kwin_x11 6.3.6 on Xvfb in a Debian 13 container, compositing on through OpenGL with software rendering, 2 desktops
-	- Verified: 20261209, with the round branch's debug build, 3 printing windows, waits of 1 and 240 minutes. A window sent to the second desktop stayed mapped, logged "on another desktop", and let go 60 s later. Brought back, it logged "seen again" and took its device back. A window left on the current desktop kept its device past 80 s. Once the current desktop was switched away from it, it stayed mapped, logged "on another desktop", let go 61 s later, and took its device back once switched back. A minimized window let go at 60 s.
-		- Control: a build with the KWin name check made to never match failed 4 of those checks. Neither window on another desktop let go.
-	- Decisions:
-		- 20261209: Not added to the pipeline. It needs kwin_x11 in an image of its own, about 1.1 GB, and takes about 3 minutes, as with 2026120816385516. The check is `kwinx11/run.bash` in the private tools folder.
-	- Note: 20261209, KWin 6.3 here unmapped a minimized window, so it logs "unmapped, as on another desktop" rather than "minimized". It lets go on time either way.
-	- Test case: none in the pipeline, per Decisions. The private tools folder's `kwinx11/run.bash`, 11 checks, by hand.
-	- Branch: dec10-2026120915501138
-	- Acceptance signoff: Self-closed: every case the item names passed under KWin with the stand-in it names, and the control failed. No code changed.
-	- Closed: 20261209-184200
-	- Closed reason: Done
-
-- A cicd GUI step left its Xvfb on :99 running after the run ended
-	- ID: 2026120918044456
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-180444
-	- Opened by:
-	- Target OS: Linux
-	- Target version: rc.1
-	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
-	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
-	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
-	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
-	- Actual cause:
-		- A `gui-headless.bash` server lived until someone ran its stop. Nothing stopped it when the run that started it was killed, or when it was started from a shell that then exited.
-		- Every pipeline caller passes :98, so the :99 one came from a start without `CICD_HEADLESS_DISPLAY`, most likely by hand. Its owner started a moment before the server, which fits a one-off shell more than a test script. This is inferred from the leftover pid and owner files, not seen.
-		- The profiler stage in `cicd.bash` stopped its display only after the app ran. Its EXIT trap didn't, and a background server in a script ignores Ctrl+C, so a run stopped there left the Xvfb or headless sway behind.
-	- Actual fix:
-		- `gui-headless.bash start` leaves a detached watcher that stops the session once its owner exits, also after a kill -9. It leaves alone a session that was stopped or taken over since. `start --keep` opts out for a start by hand, which is then stopped by hand.
-		- The default display is :98.
-		- `cicd.bash` stops the profiler's display from its EXIT trap too.
-		- `win-unlock.bash` sets its trap before it starts its Xvfb. `demo-video.py` cleans up on SIGTERM and SIGHUP as well as Ctrl+C.
-	- Decisions:
-		- 20261209: The watcher ties the server to its owner rather than to a time limit, so a long run keeps it and a dead one never does. A start by hand that should outlive its shell now needs `--keep`.
-	- Swept:
-		- The 18 test scripts that call `gui-headless.bash` all pass :98 and stop it from an EXIT trap, which bash runs on Ctrl+C, TERM and HUP (checked). The watcher covers a kill -9 for all of them.
-		- Scripts that start their own server stop it from an EXIT trap set before the start: herdback, monwl, wlclip, dlgwl, devlost, monwake, oversize, swnoshm, mem-per-window, sizebench-run and termbench-run. win-unlock was the one set after, and is fixed. dpirand's Python handles SIGTERM. demo-video's didn't, and is fixed.
-		- Left: a script that starts its own server directly still leaves it after a kill -9, since only `gui-headless.bash` has a watcher.
-	- Test case: dcbdz `cicd/tests/install/run.bash`, the rig's display checks: a run that ends without its stop, a killed run, and `start --keep`. The 2 "goes with it" checks failed on the old script and pass on the fix.
-	- Branch: dec10-2026120918044456
-	- Commit: 8f88dc52
-	- Acceptance signoff: Self-closed: the test fails before and passes after.
-	- Closed: 20261209-183000
-	- Closed reason: Done
-
-- Adopting an old config can replace a config written at the new place meanwhile
-	- ID: 2026120916322716
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-163227
-	- Opened by: CC
-	- Related IDs: 2026111914450006
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
-	- Expected behavior: The move never replaces a file at the native name.
-	- Reproduced: 20261209, with a seam between the check and the move. A config written at the native name there was replaced by the old one.
-	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
-	- Actual cause: The native name was checked free and the old config was then renamed onto it, and a rename replaces whatever is there.
-	- Decisions:
-		- 20261209: A hard link to the native name, then removing the old name, rather than a rename that refuses to replace. A hard link never replaces its target on any platform, and `write_new_file` already uses it that way. A filesystem with no hard links, or a move across volumes, takes the existing copy path, which never replaces a file either.
-		- 20261209: A crash between the link and the remove leaves the same file under both names. The next launch uses the native one and says the old one is being ignored, as it does for any 2 configs.
-	- Actual fix: The old config is hard linked to the native name and then removed. When something is already there, the link fails, and the launch keeps that file and says the old one is being ignored.
-	- Swept: The only other rename onto a name checked free in config.rs is `move_to_free_name`, which `backup_aside` and `keep_beta1_config` go through, fixed with a claim in 2026111914450006. `write_new_file` and `copy_whole` already link or create new.
-	- Verified: 20261209. dgdmg fails with the old rename and passes with the fix. dfeh1, the quick gate in all 5 areas (1557 unit tests), and clippy for Windows and macOS pass. The tests ran on Linux only, and the code has no platform branch.
-	- Branch: dec10-2026120916322716
-	- Commit: 12866baf
-	- Test case: dgdmg `adopting_an_old_config_never_replaces_one_written_meanwhile`, new.
-	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
-	- Closed: 20261209-183041
-	- Closed reason: Done
-
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
 	- Type: Bug
@@ -1022,6 +935,30 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261117-164510
 	- Closed reason: Done
 
+- X11: check a window on another desktop lets go under KWin
+	- ID: 2026120915501138
+	- Type: Task
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261209-155011
+	- Opened by: CC
+	- Related IDs: 2026120908410001, 2026120815261697
+	- Target OS: Linux
+	- Target version: rc.1
+	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
+	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
+	- Test environment: kwin_x11 6.3.6 on Xvfb in a Debian 13 container, compositing on through OpenGL with software rendering, 2 desktops
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows, waits of 1 and 240 minutes. A window sent to the second desktop stayed mapped, logged "on another desktop", and let go 60 s later. Brought back, it logged "seen again" and took its device back. A window left on the current desktop kept its device past 80 s. Once the current desktop was switched away from it, it stayed mapped, logged "on another desktop", let go 61 s later, and took its device back once switched back. A minimized window let go at 60 s.
+		- Control: a build with the KWin name check made to never match failed 4 of those checks. Neither window on another desktop let go.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs kwin_x11 in an image of its own, about 1.1 GB, and takes about 3 minutes, as with 2026120816385516. The check is `kwinx11/run.bash` in the private tools folder.
+	- Note: 20261209, KWin 6.3 here unmapped a minimized window, so it logs "unmapped, as on another desktop" rather than "minimized". It lets go on time either way.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `kwinx11/run.bash`, 11 checks, by hand.
+	- Branch: dec10-2026120915501138
+	- Acceptance signoff: Self-closed: every case the item names passed under KWin with the stand-in it names, and the control failed. No code changed.
+	- Closed: 20261209-184200
+	- Closed reason: Done
+
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
 	- Type: Task
@@ -1304,6 +1241,69 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Test case: `one_x_connection_per_window` (dfe50), `a_failed_x_read_reconnects` (dfe51)
 	- Acceptance signoff: Self-closed: the change does what the item asked, measured before and after, and its tests fail with the keeping broken.
 	- Closed: 20261117-091811
+	- Closed reason: Done
+
+- A cicd GUI step left its Xvfb on :99 running after the run ended
+	- ID: 2026120918044456
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-180444
+	- Opened by:
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
+	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
+	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
+	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
+	- Actual cause:
+		- A `gui-headless.bash` server lived until someone ran its stop. Nothing stopped it when the run that started it was killed, or when it was started from a shell that then exited.
+		- Every pipeline caller passes :98, so the :99 one came from a start without `CICD_HEADLESS_DISPLAY`, most likely by hand. Its owner started a moment before the server, which fits a one-off shell more than a test script. This is inferred from the leftover pid and owner files, not seen.
+		- The profiler stage in `cicd.bash` stopped its display only after the app ran. Its EXIT trap didn't, and a background server in a script ignores Ctrl+C, so a run stopped there left the Xvfb or headless sway behind.
+	- Actual fix:
+		- `gui-headless.bash start` leaves a detached watcher that stops the session once its owner exits, also after a kill -9. It leaves alone a session that was stopped or taken over since. `start --keep` opts out for a start by hand, which is then stopped by hand.
+		- The default display is :98.
+		- `cicd.bash` stops the profiler's display from its EXIT trap too.
+		- `win-unlock.bash` sets its trap before it starts its Xvfb. `demo-video.py` cleans up on SIGTERM and SIGHUP as well as Ctrl+C.
+	- Decisions:
+		- 20261209: The watcher ties the server to its owner rather than to a time limit, so a long run keeps it and a dead one never does. A start by hand that should outlive its shell now needs `--keep`.
+	- Swept:
+		- The 18 test scripts that call `gui-headless.bash` all pass :98 and stop it from an EXIT trap, which bash runs on Ctrl+C, TERM and HUP (checked). The watcher covers a kill -9 for all of them.
+		- Scripts that start their own server stop it from an EXIT trap set before the start: herdback, monwl, wlclip, dlgwl, devlost, monwake, oversize, swnoshm, mem-per-window, sizebench-run and termbench-run. win-unlock was the one set after, and is fixed. dpirand's Python handles SIGTERM. demo-video's didn't, and is fixed.
+		- Left: a script that starts its own server directly still leaves it after a kill -9, since only `gui-headless.bash` has a watcher.
+	- Test case: dcbdz `cicd/tests/install/run.bash`, the rig's display checks: a run that ends without its stop, a killed run, and `start --keep`. The 2 "goes with it" checks failed on the old script and pass on the fix.
+	- Branch: dec10-2026120918044456
+	- Commit: 8f88dc52
+	- Acceptance signoff: Self-closed: the test fails before and passes after.
+	- Closed: 20261209-183000
+	- Closed reason: Done
+
+- Adopting an old config can replace a config written at the new place meanwhile
+	- ID: 2026120916322716
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-163227
+	- Opened by: CC
+	- Related IDs: 2026111914450006
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
+	- Expected behavior: The move never replaces a file at the native name.
+	- Reproduced: 20261209, with a seam between the check and the move. A config written at the native name there was replaced by the old one.
+	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
+	- Actual cause: The native name was checked free and the old config was then renamed onto it, and a rename replaces whatever is there.
+	- Decisions:
+		- 20261209: A hard link to the native name, then removing the old name, rather than a rename that refuses to replace. A hard link never replaces its target on any platform, and `write_new_file` already uses it that way. A filesystem with no hard links, or a move across volumes, takes the existing copy path, which never replaces a file either.
+		- 20261209: A crash between the link and the remove leaves the same file under both names. The next launch uses the native one and says the old one is being ignored, as it does for any 2 configs.
+	- Actual fix: The old config is hard linked to the native name and then removed. When something is already there, the link fails, and the launch keeps that file and says the old one is being ignored.
+	- Swept: The only other rename onto a name checked free in config.rs is `move_to_free_name`, which `backup_aside` and `keep_beta1_config` go through, fixed with a claim in 2026111914450006. `write_new_file` and `copy_whole` already link or create new.
+	- Verified: 20261209. dgdmg fails with the old rename and passes with the fix. dfeh1, the quick gate in all 5 areas (1557 unit tests), and clippy for Windows and macOS pass. The tests ran on Linux only, and the code has no platform branch.
+	- Branch: dec10-2026120916322716
+	- Commit: 12866baf
+	- Test case: dgdmg `adopting_an_old_config_never_replaces_one_written_meanwhile`, new.
+	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
+	- Closed: 20261209-183041
 	- Closed reason: Done
 
 - Setting a value back to its default in Settings drops the comment at the end of its line
