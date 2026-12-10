@@ -120,7 +120,7 @@ workspace = true
 # a monitor's size in mm through RandR (monitor.rs), and ask MIT-SHM whether the
 # server makes shared pixmaps (gfx.rs). winit already turns randr on.
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "0.13", features = ["randr", "shm"] }
+x11rb = { version = "0.13", features = ["randr", "shape", "shm"] }
 # XErrorEvent, for the GLX error hook in gfx.rs. Already in the tree through winit.
 x11-dl = "2.21"
 # The outputs a Wayland window is on and their sizes in the layout, which winit

@@ -73,181 +73,18 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
-- X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
-	- ID: 2026120908410001
-	- Type: Bug
-	- Status: Queued
-	- Severity: High
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: Linux
-	- Target version: rc.1
-	- Related IDs: 2026120815261697
-	- Incorrect behavior: The hidden check compares the window's desktop number with the current one before it looks at whether the window is mapped and on the screen. Window managers with a workspace per monitor, such as i3, awesome, bspwm, herbstluftwm, qtile, and xmonad with EwmhDesktops, set the current desktop to the focused monitor's workspace and keep every shown workspace mapped. A SilkTerm on the other monitor then counts as hidden once focus leaves it. Its frames are skipped, so output stops drawing, and after "Minutes when hidden" it lets go of the GPU.
-	- Expected behavior: A window that is mapped and has some of it on the screen keeps drawing. `covered.rs` says a window wrongly taken as covered must never stop drawing, and 2026120815261697 asks for other desktop managers to work.
-	- Reproduced: 20261209, on a private X display with no window manager and SILK_IDLEDBG=1. With the window mapped and on screen, setting the current desktop to 0 and the window's to 1 logged "on another desktop". Setting it back logged "seen again". How those window managers set the 2 properties is from their docs.
-	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
-	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
-	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
-	- Decisions:
-		- 20261209: rc.1, since a shown window stops drawing.
-	- Notes:
-		- Code review 20261209 item 1.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- X11: an invisible or see-through override-redirect window counts as covering the windows under it
-	- ID: 2026120908410003
-	- Type: Bug
-	- Status: Queued
-	- Severity: High
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: Linux
-	- Target version: rc.1
-	- Related IDs: 2026120815261697
-	- Incorrect behavior: Any mapped override-redirect window counts as covering. An InputOnly window draws nothing, yet one over SilkTerm makes it stop drawing. Tools that share a keyboard and mouse between computers are thought to map one over the whole screen while the pointer is on the other computer. A window with a 32-bit visual under a compositor, or one cut to a shape, can be seen through too.
-	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The Windows check already leaves out click-through, layered, and shaped windows.
-	- Reproduced: 20261209, on a private X display with SILK_IDLEDBG=1. A full-screen override-redirect InputOnly window logged "under a full-screen window, as a screen locker's", then "seen again" once it was unmapped. The 32-bit and shaped cases weren't run.
-	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
-	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
-	- Sweep: Windows' `opaque()`, which has the matching filters.
-	- Decisions:
-		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
-	- Notes:
-		- Code review 20261209 item 3.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
-	- ID: 2026120908410002
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Related IDs: 2026112016030005
-	- Incorrect behavior: When the shell list gains or loses an entry, the save takes every entry out of the file and writes it again. The comments above and inside each entry go with it, and so do keys typed by hand. The launch scan adds a newly installed shell by itself, so installing a shell is enough.
-	- Expected behavior: Only the entry added or removed changes. design.md says a save keeps the user's comments. The Swept row on 2026112016030005 says the list is rewritten whole only for a reorder.
-	- Reproduced: No. Traced with a file of 2 shells, each with a comment, and a third found by the launch scan.
-	- Possible cause: `write_shells` compares the keys in order, so a list of a different length counts as a reorder.
-	- Origin: 9ab0ea11 or earlier. A gap in the sweep of 2026112016030005, which named the shell list as handled. Confirmed by trace.
-	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
-	- Decisions:
-		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
-	- Notes:
-		- Code review 20261209 item 2.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Setting a value back to its default in Settings drops the comment at the end of its line
-	- ID: 2026120908410005
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A value set to its default stores nothing now, and the save puts the template's line in place of the user's. A note after the value, such as `margin: 12.0  # wide for the projector`, is gone.
-	- Expected behavior: design.md says user comments survive a save. Before the knobs update the value was set in place, which kept the note.
-	- Reproduced: No. Traced through `put_own`, `write_model`, and `reverted_text`. `shcl set` on a copy keeps the note, as the old path did.
-	- Origin: 470e76eb, 20261128. Not seen by an earlier round. The revert arrow already did this, and the knobs update spread it to every edit. Confirmed by trace.
-	- Sweep: `disabled_text` comments the line out and keeps the note.
-	- Decisions:
-		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
-	- Notes:
-		- Code review 20261209 item 5.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- A new shell whose key the settings file already has replaces that entry
-	- ID: 2026120908410006
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Related IDs: 2026112016030006
-	- Incorrect behavior: Another window saves a new shell after this one loaded. This one then adds a shell that gets the same key, and its save writes over the other window's entry. A hand-typed entry that didn't load, such as one with no command, is merged into and loses its comment.
-	- Expected behavior: By the decision on 2026112016030006 for themes, a new entry takes a key that's free in the file at save time. The `shells_to_save` comment says another window's new entry stays.
-	- Reproduced: No. Traced with 2 windows that each add a "Python" shell.
-	- Possible cause: `shells_to_save` treats an entry found in the file, but not in what was loaded, as the same entry.
-	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
-	- Decisions:
-		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
-	- Notes:
-		- Code review 20261209 item 6.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
-	- ID: 2026120816532870
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261208-165328
-	- Opened by: CC
-	- Related IDs: 2026120815261697
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- `cicd/cicd.bash --backlog-run-quick scripts --no-container` on dev at a5b4f983.
-	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
-	- Expected behavior: The scripts area passes.
-	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
-	- Actual fix: The 5 calls name their arguments.
-	- Commit: 0506fea6
-	- Acceptance signoff: Self-closed: the scripts area and the quick run pass.
-	- Closed: 20261208-191800
-	- Closed reason: Done
-
-- Docs check fails on 2 plain comments in `covered.rs`
-	- ID: 2026120817235401
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261208-172354
-	- Opened by: CC
-	- Related IDs: 2026120815261697
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
-	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
-	- Expected behavior: The docs area passes.
-	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
-	- Actual fix: Both are doc comments now.
-	- Commit: a62c5157
-	- Acceptance signoff: Self-closed: the docs area and the quick run pass.
-	- Closed: 20261208-191800
-	- Closed reason: Done
-
-- Wayland: check a hidden window lets go on GNOME and KDE
-	- ID: 2026120816385516
+- X11: check a window on another desktop lets go under KWin
+	- ID: 2026120915501138
 	- Type: Task
 	- Status: Queued
-	- Priority: Avg
-	- Opened: 20261208-163855
+	- Severity: Avg
+	- Opened: 20261209-155011
 	- Opened by: CC
-	- Parent ID: 2026120815261697
+	- Related IDs: 2026120908410001, 2026120815261697
 	- Target OS: Linux
 	- Target version: rc.1
-	- Requirements:
-		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
-	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
-
-- Release notes: downloads table at the top, under `## Downloads`
-	- ID: 2026120818220132
-	- Type: Enhancement
-	- Status: Queued
-	- Priority: Avg
-	- Opened: 20261208-182201
-	- Opened by: JC
-	- Related IDs: 2026120816594834
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
+	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
+	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
 
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
@@ -262,6 +99,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Focus moves and value changes are announced.
 		- The terminal itself is left for later.
 	- Note: 20261128, the settings parity work with tukzmon, SlodWorld II, and nemo-anywhere left this out. Those 3 get names from their toolkits, but SilkTerm draws its own controls, so the names have to come from an accessibility layer such as AccessKit.
+
+- Adopting an old config can replace a config written at the new place meanwhile
+	- ID: 2026120916322716
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-163227
+	- Opened by: CC
+	- Related IDs: 2026111914450006
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
+	- Expected behavior: The move never replaces a file at the native name.
+	- Reproduced: No. Found by reading, while fixing 2026111914450006.
+	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
 
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
@@ -294,6 +146,75 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Test case: dgc25 `cicd/tests/idlehidden/run.bash`, new, in the full run. dgc2s and dgc2t, new unit tests. dgc3d `cicd/tests/wingui/idleaway.ps1`, new, by hand on vm925w, since it takes about 3 minutes. dcr6f now checks the shorter wait. dfsmp and dfskh read the new log words. The lock was checked by hand.
 	- Acceptance signoff: Self-closed: every platform that changed passed a check except Wayland, which is left on 2026120816385516. macOS changed nothing, and still owes a look on b26.
 	- Closed: 20261208-163855
+	- Closed reason: Done
+
+- X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
+	- ID: 2026120908410001
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: The hidden check compares the window's desktop number with the current one before it looks at whether the window is mapped and on the screen. Window managers with a workspace per monitor, such as i3, awesome, bspwm, herbstluftwm, qtile, and xmonad with EwmhDesktops, set the current desktop to the focused monitor's workspace and keep every shown workspace mapped. A SilkTerm on the other monitor then counts as hidden once focus leaves it. Its frames are skipped, so output stops drawing, and after "Minutes when hidden" it lets go of the GPU.
+	- Expected behavior: A window that is mapped and has some of it on the screen keeps drawing. `covered.rs` says a window wrongly taken as covered must never stop drawing, and 2026120815261697 asks for other desktop managers to work.
+	- Reproduced: 20261209, on a private X display with no window manager and SILK_IDLEDBG=1. With the window mapped and on screen, setting the current desktop to 0 and the window's to 1 logged "on another desktop". Setting it back logged "seen again". How those window managers set the 2 properties is from their docs.
+	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
+	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
+	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
+	- Swept: minimized is `_NET_WM_STATE_HIDDEN`, which no window manager sets for a workspace on another monitor. Off the screen goes by the window's place, not its desktop. The override-redirect test is 2026120908410003's.
+	- Actual cause: The desktop number was taken as proof the window was out of sight, on every window manager. Only one whose desktops span every monitor and that keeps other desktops' windows mapped, as KWin does for thumbnails, needs it. The rest unmap them, which the map test already catches.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing.
+		- 20261209: The desktop number still hides a mapped window on screen under KWin, found by the name its window manager check window gives. Dropping the test outright would have left KWin's other desktops on "Minutes otherwise". Any other window manager that keeps them mapped falls back to that wait, which is the safe way. KWin's side is read from its source, not seen, and is left on 2026120915501138.
+	- Actual fix: A window that's mapped and partly on the screen counts as seen whatever its desktop number, unless the window manager is KWin.
+	- Verified: 20261209. In idlehidden under xfwm4, a window left on screen with its `_NET_WM_DESKTOP` set to 1 while the current desktop stayed 0 kept its device past 80 s. The build from the round branch's head let it go at 60 s. The other arms pass on both. dgdey fails with the old rule put back and passes with the fix. The unit suite and the quick gate pass.
+	- Note: 20261209, dgc2s's "mapped on another desktop", "on every desktop" and "no desktops known" asserts now set `keeps_mapped: true`, the KWin case, since without it the desktop number no longer hides anything. What each checks is unchanged.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdey `an_x11_window_on_another_monitors_workspace_is_seen`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run.
+	- Acceptance signoff: Self-closed: reproduced by the new arm, which fails before the fix and passes after. KWin is left on its own task.
+	- Notes:
+		- Code review 20261209 item 1.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
+	- Closed reason: Done
+
+- X11: an invisible or see-through override-redirect window counts as covering the windows under it
+	- ID: 2026120908410003
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: Any mapped override-redirect window counts as covering. An InputOnly window draws nothing, yet one over SilkTerm makes it stop drawing. Tools that share a keyboard and mouse between computers are thought to map one over the whole screen while the pointer is on the other computer. A window with a 32-bit visual under a compositor, or one cut to a shape, can be seen through too.
+	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The Windows check already leaves out click-through, layered, and shaped windows.
+	- Reproduced: 20261209, on a private X display with SILK_IDLEDBG=1. A full-screen override-redirect InputOnly window logged "under a full-screen window, as a screen locker's", then "seen again" once it was unmapped. The 32-bit and shaped cases weren't run.
+	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
+	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
+	- Sweep: Windows' `opaque()`, which has the matching filters.
+	- Swept: Windows' `opaque()` already leaves out layered, click-through, shaped and no-redirection windows, the X11 matches for opacity, InputOnly and shape. Its blur-behind gap is 2026120908410004. `overlays_above` is the only place X11 counts a covering window.
+	- Actual cause: `overlays_above` counted every mapped override-redirect window, without reading its class, depth, opacity or shape.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
+		- 20261209: `_NET_WM_WINDOW_OPACITY` below full counts as see-through too, as a layered window does on Windows, since compositors such as picom honor it on override-redirect windows.
+		- 20261209: A locker drawn with a 32-bit visual no longer counts as covering, so its windows wait "Minutes otherwise". A window wrongly taken as covered is the worse fault.
+		- 20261209: An overlay that counts is watched for property and shape changes, so one that fades or takes a shape after it's mapped stops counting at once rather than at the next restack.
+	- Actual fix: An override-redirect window counts as covering only when it's InputOutput, isn't 32-bit, isn't shaped, and isn't below full opacity.
+	- Verified: 20261209. In idlehidden under xfwm4, a window under an InputOnly, a 32-bit, a shaped and a half-opaque override-redirect window, each over all of it, kept its device past 80 s. The build from the round branch's head let it go at 60 s. On a private display, a full-screen override-redirect window that faded to half, or took a shape, 3 s after its map was seen through at once. Before the watch was flushed, that took until the window went away. dgdez fails with the filter taken out and passes with it.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdez `an_x11_overlay_that_might_be_seen_through_never_covers`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run. The fade and shape after a map aren't in it, since its overlays restack every half second, which hides the difference. `x11_overlay_fade_rig.bash` in the private tools folder checks them by hand.
+	- Acceptance signoff: Self-closed: each kind reproduced by the new arm, which fails before the fix and passes after.
+	- Notes:
+		- Code review 20261209 item 3.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
 	- Closed reason: Done
 
 - Windows: a window with Transparency on that is partly behind other windows never frees resources
@@ -610,6 +531,81 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Test case: `a_lost_device_is_seen` (dfefp), `a_lost_warm_device_is_let_go` (dfefq), and `cicd/tests/devlost/run.bash` (dfeg0), in the pipeline after dlgwl.
 	- Acceptance signoff: Self-closed: passed on vm925w (DX12 and Vulkan) and in the hosted Mac tests on Metal.
 	- Closed: 20261117-173102
+	- Closed reason: Done
+
+- Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
+	- ID: 2026120908410002
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030005
+	- Incorrect behavior: When the shell list gains or loses an entry, the save takes every entry out of the file and writes it again. The comments above and inside each entry go with it, and so do keys typed by hand. The launch scan adds a newly installed shell by itself, so installing a shell is enough.
+	- Expected behavior: Only the entry added or removed changes. design.md says a save keeps the user's comments. The Swept row on 2026112016030005 says the list is rewritten whole only for a reorder.
+	- Reproduced: No. Traced with a file of 2 shells, each with a comment, and a third found by the launch scan.
+	- Possible cause: `write_shells` compares the keys in order, so a list of a different length counts as a reorder.
+	- Origin: 9ab0ea11 or earlier. A gap in the sweep of 2026112016030005, which named the shell list as handled. Confirmed by trace.
+	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: A new entry the list puts above an existing one still rewrites the whole list, since shcl adds a new block at the end. That only happens when this window moved something too.
+	- Notes:
+		- Code review 20261209 item 2.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `write_shells` compared the file's keys with the list's in order, so any change of length read as a reorder, and every entry was taken out and written again.
+	- Actual fix: The list is written again whole only when the entries that stay change order, or a new one would go above an old one. Otherwise a dropped entry's block is removed, a new one is added at the end, and the rest are edited where they are.
+	- Swept: Themes edit in place since 685388af. Monitor sizes set each number in place. The `kept` block is the program's own. The other `write_shells` callers, the launch's regrown file, the 2.x rebuild and the `shell.default` adoption, go through the same check.
+	- Verified: dgdfv failed with the old reorder check and passes with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfv `a_new_shell_leaves_the_other_entries_comments_alone`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161315
+	- Closed reason: Done
+
+- PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
+	- ID: 2026120816532870
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261208-165328
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick scripts --no-container` on dev at a5b4f983.
+	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
+	- Expected behavior: The scripts area passes.
+	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
+	- Actual fix: The 5 calls name their arguments.
+	- Commit: 0506fea6
+	- Acceptance signoff: Self-closed: the scripts area and the quick run pass.
+	- Closed: 20261208-191800
+	- Closed reason: Done
+
+- Docs check fails on 2 plain comments in `covered.rs`
+	- ID: 2026120817235401
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261208-172354
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
+	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
+	- Expected behavior: The docs area passes.
+	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
+	- Actual fix: Both are doc comments now.
+	- Commit: a62c5157
+	- Acceptance signoff: Self-closed: the docs area and the quick run pass.
+	- Closed: 20261208-191800
 	- Closed reason: Done
 
 - Windows: a window fully covered by other windows isn't treated as hidden
@@ -981,6 +977,55 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261117-164510
 	- Closed reason: Done
 
+- Wayland: check a hidden window lets go on GNOME and KDE
+	- ID: 2026120816385516
+	- Type: Task
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-163855
+	- Opened by: CC
+	- Parent ID: 2026120815261697
+	- Target OS: Linux
+	- Target version: rc.1
+	- Requirements:
+		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
+	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
+	- Test environment: headless gnome-shell 49.10 (mutter 49.8) and kwin_wayland 6.7.6 with its virtual backend, in a Fedora 43 container, with software rendering
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows per desktop, waits of 1 and 240 minutes. On both GNOME and KDE, a minimized window and one moved to the second workspace each logged "occluded, as the desktop says" within 3 to 6 s and let go 60 s after it. Brought back, each logged "no longer occluded" and took its device back. A window left on screen stayed unoccluded until the screen was locked, then logged it and let go 60 s later. On GNOME the check made the shell's own lock screen, since with no display manager the shell doesn't make one.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs gnome-shell and KWin in an image of their own, about 630 MB, and takes about 3 minutes per desktop, which is past what a full run may add. The check is `wlsuspend/run.bash` in the private tools folder.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `wlsuspend/run.bash`, 11 checks per desktop, by hand.
+	- Branch: dec9-2026120816385516
+	- Acceptance signoff: Self-closed: every case the item names passed on both desktops, with the stand-in it names. No code changed.
+	- Closed: 20261209-170304
+	- Closed reason: Done
+
+- Release notes: downloads table at the top, under `## Downloads`
+	- ID: 2026120818220132
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-182201
+	- Opened by: JC
+	- Related IDs: 2026120816594834
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
+	- Decisions:
+		- 20261209: The changelog section moves to the end, under a new `## Changes` heading. Without it the changelog's own `### Added` and `### Notes` read as parts of Downloads. Questions has a `Check:` entry for it.
+		- 20261209: The other downloads, checksums, build and README lines stay with the table, in that order, before the changes.
+	- Progress log:
+		- 20261209: The private release copies the public notes, so its release test now looks for the table first and the changes last too (silkterm-private ded5ab3).
+	- Verified: 20261209, the release notes test passes, and 8 of its checks fail against the old script. silkterm-private's release test passes with the new script. The backlog quick run passes.
+	- Swept: release.bash is the only public caller, and silkterm-private's release.bash the only other one. design.md's Delivery line now says the table comes first.
+	- Branch: dec9-2026120818220132
+	- Commit: 9c60b7d9
+	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline. silkterm-private's dgc5c checks the same order.
+	- Acceptance signoff: Self-closed: the test checks the order, and a by-hand check needs a real release.
+	- Closed: 20261209-171500
+	- Closed reason: Done
+
 - Release notes: downloads table at the bottom, with a row per OS and Linux flavor
 	- ID: 2026120816594834
 	- Type: Enhancement
@@ -1214,6 +1259,70 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Test case: `one_x_connection_per_window` (dfe50), `a_failed_x_read_reconnects` (dfe51)
 	- Acceptance signoff: Self-closed: the change does what the item asked, measured before and after, and its tests fail with the keeping broken.
 	- Closed: 20261117-091811
+	- Closed reason: Done
+
+- Setting a value back to its default in Settings drops the comment at the end of its line
+	- ID: 2026120908410005
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A value set to its default stores nothing now, and the save puts the template's line in place of the user's. A note after the value, such as `margin: 12.0  # wide for the projector`, is gone.
+	- Expected behavior: design.md says user comments survive a save. Before the knobs update the value was set in place, which kept the note.
+	- Reproduced: No. Traced through `put_own`, `write_model`, and `reverted_text`. `shcl set` on a copy keeps the note, as the old path did.
+	- Origin: 470e76eb, 20261128. Not seen by an earlier round. The revert arrow already did this, and the knobs update spread it to every edit. Confirmed by trace.
+	- Sweep: `disabled_text` comments the line out and keeps the note.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: The template's line, with the note after it, rather than the default value set in place. A value set in place would pin today's default, which the knobs update stopped storing on purpose.
+	- Notes:
+		- Code review 20261209 item 5.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `reverted_text` put the template's line in place of the value's whole line, note included, and dropped the line outright when the template's commented line was already beside it.
+	- Actual fix: A note after the value is kept after the template's line. A value with a note keeps its line even beside the template's own, so 2 commented lines can stand for one setting. The template's own trailing comment, such as `## Default`, isn't taken for a note.
+	- Swept: `disabled_text` keeps the note. `refresh_superseded_default` leaves a line with a note alone. The 2.x and pre-nesting rebuild drops an old trailing note on purpose, since the template's comments describe the setting there. `with_setting_value` keeps it.
+	- Verified: dgdfx and dgdfy failed with the note ignored and pass with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfx `a_value_set_back_to_its_default_keeps_its_note`, and dgdfy `a_save_at_the_default_keeps_the_values_note` through a save.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261209-161327
+	- Closed reason: Done
+
+- A new shell whose key the settings file already has replaces that entry
+	- ID: 2026120908410006
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030006
+	- Incorrect behavior: Another window saves a new shell after this one loaded. This one then adds a shell that gets the same key, and its save writes over the other window's entry. A hand-typed entry that didn't load, such as one with no command, is merged into and loses its comment.
+	- Expected behavior: By the decision on 2026112016030006 for themes, a new entry takes a key that's free in the file at save time. The `shells_to_save` comment says another window's new entry stays.
+	- Reproduced: No. Traced with 2 windows that each add a "Python" shell.
+	- Possible cause: `shells_to_save` treats an entry found in the file, but not in what was loaded, as the same entry.
+	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
+	- Decisions:
+		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
+		- 20261209: A new entry with the same command as the file's entry under its key is the same shell, as when 2 windows' scans find one program, so it keeps the file's copy rather than adding a second. dd5fn pins that.
+		- 20261209: A save from the background scan, outside Settings, doesn't read the file again after a moved key. The window has the right list after the next peer notice or launch, and the scan's duplicate check drops a second copy of one program.
+	- Notes:
+		- Code review 20261209 item 6.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. A new entry's key was checked only against the list the window loaded, so the save merged it into the file's entry of that key. A block with no command wasn't read at all.
+	- Actual fix: `shells_to_save` checks a new entry's key against every block in the file at save time, and moves it to the next free one, such as `python_2`, the way the list numbers a second shell of one name. The window and an open Settings dialog read the file again after a save that moved a key, through the flag themes already use.
+	- Swept: Themes use `theme::free_slug` the same way since 685388af. Monitor sizes are keyed by the monitor, so a shared key is the same monitor. Hotkeys have fixed keys.
+	- Verified: dgdfw failed with the key check taken out, where the other window's Python was written over, and passes with the fix. dd5fn still passes. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfw `a_new_shell_keeps_off_a_key_the_file_already_has`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161327
 	- Closed reason: Done
 
 - Windows: the `savenotice` scenario no longer gets a refused save, so its notice never comes up
@@ -2531,26 +2640,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
-	- ID: 2026120908410009
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: The run folder removal checks the folder by path, then walks the same path to delete it. Another local user can own the folder above it when HOST_TEMP is unset and the base is a shared temp folder. They can then swap the folder for a link after the check, and the walk deletes the link target's files. The call reports a failed cleanup.
-	- Expected behavior: The toolkit's test folder code says nothing is removed unless it can only be ours, with no link on the way. The code before the toolkit move used `remove_dir_all`, which doesn't follow a link swapped in this way.
-	- Reproduced: 20261209, with a copy of the removal and the swap made between the check and the walk. The target's file was deleted.
-	- Origin: 131c0181, 20261201. A regression from the toolkit move. Not seen by an earlier round. Confirmed with a copy of the code.
-	- Sweep: `safe_remove`, `Scratch::drop`, and `sweep` check and then walk by path the same way. `make_listable` follows a link too.
-	- Decisions:
-		- 20261209: rc.2, since it touches only test runs and needs another local user working against it.
-	- Notes:
-		- Code review 20261209 item 9.
-		- Detail: `detail_backlog.md`, under this ID.
-
 - Create input method support for CJK and other composed input
 	- ID: 2026112016030041
 	- Type: Feature
@@ -3080,37 +3169,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code review 20261117 item 50.
 		- Detail: `detail_backlog.md`, under this ID.
-
-- File association bookkeeping is lost after a partial registry write
-	- ID: 2026111914450005
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261119-144500
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.2
-	- Incorrect behavior: `register` writes its entry count last. If a registry write fails partway, a later unregister reads a count of 0, can't restore the values already changed, and never prunes the state key.
-	- Expected behavior: Unregister puts back whatever register changed.
-	- Reproduced: No. Found by reading `fileassoc.rs`.
-	- Possible cause: The count should be written after each entry.
-	- Notes:
-		- Code fixup 20261119.
-
-- A config backup can overwrite a file that appears at its name
-	- ID: 2026111914450006
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261119-144500
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: `backup_aside` in `config.rs` checks that the `.bak` name is free and then renames onto it. A file made at that name in between is overwritten.
-	- Expected behavior: The backup never replaces an existing file, as `backup_copy` already does with an exclusive create.
-	- Reproduced: No. Found by reading `config.rs`.
-	- Notes:
-		- Code fixup 20261119.
 
 - With a scrollback of 150,000 lines or more, a scroll deep in history never comes to rest
 	- ID: 2026112016030016
@@ -6775,77 +6833,39 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261004-194634
 	- Closed reason: Done
 
-- Bring the knobs copy up to tukzmon's
-	- ID: 2026120307181801
-	- Type: Task
+- Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
+	- ID: 2026120908410009
+	- Type: Bug
 	- Status: Closed
-	- Closed reason: Done
-	- Priority: Avg
-	- Opened: 20261203-071818
+	- Severity: Avg
+	- Opened: 20261209-084100
 	- Opened by: CC
 	- Target OS: All
 	- Target version: rc.2
-	- Requirements:
-		- `knobs/src/lib.rs` matches tukzmon's again, with tukzmon's rounds of 2026-11-29 and 2026-12-02.
-		- 2026-11-29: a value typed below a short slider's range no longer gives a NaN slider position, a program preset's pick is trimmed, a setting or group id used twice is refused, and `PresetCache` builds each program preset once per refresh.
-		- 2026-12-02: a preset's "*" mark goes with its last change, so a reset, or setting a value back to the preset's own, drops it, and a save and load give back the same marks. Before, a color change made after a revert could be lost at Apply.
-	- Progress log:
-		- Verified: the knobs tests pass, with the 6 new ones dg4hg to dg4hn.
+	- Incorrect behavior: The run folder removal checks the folder by path, then walks the same path to delete it. Another local user can own the folder above it when HOST_TEMP is unset and the base is a shared temp folder. They can then swap the folder for a link after the check, and the walk deletes the link target's files. The call reports a failed cleanup.
+	- Expected behavior: The toolkit's test folder code says nothing is removed unless it can only be ours, with no link on the way. The code before the toolkit move used `remove_dir_all`, which doesn't follow a link swapped in this way.
+	- Reproduced: 20261209, with a copy of the removal and the swap made between the check and the walk. The target's file was deleted.
+	- Origin: 131c0181, 20261201. A regression from the toolkit move. Not seen by an earlier round. Confirmed with a copy of the code.
+	- Sweep: `safe_remove`, `Scratch::drop`, and `sweep` check and then walk by path the same way. `make_listable` follows a link too.
+	- Swept: `safe_remove`, which `Scratch::drop` and `sweep` call, goes through the same held folder. `make_listable` is gone, and a mode change goes through the descriptor, or `fchmodat` without following a link. `only_marks` only reads. The scripts' own removal guards weren't touched.
+	- Actual cause: The checks read the folder by path, and the removal walked the same path again, so a link put at the name in between was followed.
+	- Actual fix: The folder is opened once without following a link, and has to be the one the checks read. The owner mark is read through it. On unix it's emptied by descriptor, and a link inside is never opened. On Windows the removal is std's `remove_dir_all`, as before the toolkit move, which opens a junction as itself.
 	- Decisions:
-		- 20261203: SilkTerm's dialog doesn't use `PresetCache` yet. It needs no change to keep working, since `Env::preset_shared` has a default.
-	- Branch: knobs-sync
-	- Test case: dg4hg, dg4hh, dg4hj, dg4hk, dg4hm, dg4hn
-	- Closed: 20261203-0730
-
-- A change to knobs alone can keep the old build number
-	- ID: 2026120123113896
-	- Type: Bug
-	- Status: Closed
+		- 20261209: rc.2, since it touches only test runs and needs another local user working against it.
+		- 20261209: A walk by descriptor rather than `remove_dir_all` on unix, since that one doesn't make a read-only folder writable or stay on one filesystem. The toolkit takes `libc` on unix for it.
+		- 20261209: Fixed in this repo's toolkit copy. The shared copy in 0_common is the same file and needs the same change, then a re-copy to the other projects that have it.
+		- 20261209: Under Miri the removal is std's by path, since Miri has no `openat`. Only tests reach it there.
+		- 20261209: A folder its owner can't read is made readable only through `fchmodat` without following a link. Where the C library can't do that, as glibc before 2.32, the folder is left and the removal fails.
+	- Verified: 20261209. dgdgm and dgdgn failed on the old walk, with a seam added there, since the link's target was emptied. Both pass with the fix. dgdgp fails with the readable step taken out. The quick gate passed, 1555 unit tests included. On dec9 at 107368df, the testdir tests under Miri (nightly-2026-10-15) passed, dgdgm, dgdgn, dde3p and dde3s included, with 4 ignored there by design. On vm925w the testdir unit tests from an x86_64-pc-windows-gnu build passed, dgdgm and dgdgn with a junction, plus dde3p and dde3s. Only ddgzn failed there, since it reads the source tree, which a lone test binary on the box doesn't have.
+	- Branch: dec9-2026120908410009
+	- Commit: 26b2a367
+	- Test case: dgdgm `a_run_folder_swapped_for_a_link_after_its_checks_is_not_followed`, dgdgn `a_scratch_folder_swapped_for_a_link_after_its_checks_is_not_followed`, and dgdgp `a_run_folder_with_folders_a_test_locked_is_removed`, all new.
+	- Acceptance signoff: Self-closed: the Miri run and the vm925w unit tests passed.
+	- Closed: 20261209-172400
 	- Closed reason: Done
-	- Severity: Low
-	- Opened: 20261201-231138
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: `BUILD_INPUTS` in `source/src/buildnum.rs` lists `../toolkit` but not `../knobs`, though knobs is built into the binary. After a change only under `knobs/`, build.rs doesn't run again, and the new binary keeps the old build number.
-	- Expected behavior: `BUILD_INPUTS` lists `../knobs` too.
-	- Reproduced: No. Read from the code.
-	- Origin: Found in the review of the shared toolkit change on branch `toolkit-move`, which added `../toolkit` to the list. The knobs gap is older than that change. Confirmed by reading.
-	- Sweep: Any other path dependency in `source/Cargo.toml`. The test that checks the list looks only at the Cargo files and included files, not at path dependencies.
 	- Notes:
-		- Code review 20261201.
-	- Actual cause: `../knobs` was never added to `BUILD_INPUTS`.
-	- Actual fix: `BUILD_INPUTS` lists `../knobs`, and dcq7f now checks every path dependency in `source/Cargo.toml`.
-	- Progress log:
-		- Verified: dcq7f failed with "the path dependency ../knobs is not watched" before the fix, and passes now.
-	- Branch: knobs-sync
-	- Test case: dcq7f
-	- Closed: 20261203-0730
-
-- `curl | bash` with no terminal reads its answer from the script itself, and exits 0 having done nothing
-	- ID: 2026120307181800
-	- Type: Bug
-	- Status: Closed
-	- Closed reason: Done
-	- Severity: Low
-	- Opened: 20261203-071818
-	- Opened by: CC
-	- Target OS: Linux, macOS
-	- Target version: rc.2
-	- Steps to reproduce: `setsid -w bash < install.bash`, with no `--yes`.
-	- Incorrect behavior: the question reads the script's next line as its answer, prints "Canceled. Nothing was changed." and exits 0.
-	- Expected behavior: it says there's no terminal to ask on and to run it with `--yes`, and exits 1.
-	- Reproduced: Yes, 20261203, under bash 5 and bash 3.2, with the stand-in release in `cicd/tests/install/run.bash`.
-	- Origin: tukzmon's code review 20261201 found it in tukzmon's copy of the installer, and noted SilkTerm's has it too.
-	- Actual cause: with no terminal, the question read stdin, which held the rest of the script.
-	- Actual fix: `install.bash` notes when bash reads the script from stdin, by `s` in `$-` on bash 4 and later, or an empty `BASH_SOURCE` with no `c` on bash 3.2. Then the question has nobody to ask. Installers 1.3.4.
-	- Progress log:
-		- Verified: the new stdin checks in dcbdz failed on the old script, under bash 5 and bash 3.2, and pass now. `bash -s -- --yes` with the script on stdin still installs.
-		- Verified: a relative TMPDIR was the other installer fault in tukzmon's review. SilkTerm's installer never changes folder, so it installs and cleans up with one. dcbdz checks that now.
-	- Sweep: `fConfirm` is the one question in `install.bash`. `install.ps1` reads no script from stdin.
-	- Branch: knobs-sync
-	- Test case: dcbdz
-	- Closed: 20261203-0730
+		- Code review 20261209 item 9.
+		- Detail: `detail_backlog.md`, under this ID.
 
 - Resources are restored when coming back to the XFCE4 desktop that holds a SilkTerm, with no focus and no pointer over it
 	- ID: 2026111010491300
@@ -8561,6 +8581,28 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Acceptance signoff: JC, 20261013.
 	- Closed: 20261013
 	- Closed reason: Moot
+
+- Bring the knobs copy up to tukzmon's
+	- ID: 2026120307181801
+	- Type: Task
+	- Status: Closed
+	- Closed reason: Done
+	- Priority: Avg
+	- Opened: 20261203-071818
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Requirements:
+		- `knobs/src/lib.rs` matches tukzmon's again, with tukzmon's rounds of 2026-11-29 and 2026-12-02.
+		- 2026-11-29: a value typed below a short slider's range no longer gives a NaN slider position, a program preset's pick is trimmed, a setting or group id used twice is refused, and `PresetCache` builds each program preset once per refresh.
+		- 2026-12-02: a preset's "*" mark goes with its last change, so a reset, or setting a value back to the preset's own, drops it, and a save and load give back the same marks. Before, a color change made after a revert could be lost at Apply.
+	- Progress log:
+		- Verified: the knobs tests pass, with the 6 new ones dg4hg to dg4hn.
+	- Decisions:
+		- 20261203: SilkTerm's dialog doesn't use `PresetCache` yet. It needs no change to keep working, since `Env::preset_shared` has a default.
+	- Branch: knobs-sync
+	- Test case: dg4hg, dg4hh, dg4hj, dg4hk, dg4hm, dg4hn
+	- Closed: 20261203-0730
 
 - Import a v1.0.0-beta1 `config.toml`
 	- ID: 2026110920480399
@@ -11907,6 +11949,111 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Test case: ddqbp, ddqbq, ddqbr, ddqbs, and ddqbt, each failing against a mutant of its part. ddqa3 walks the whole table now. Assertions moved where the rule changed: dd5ge, dcrpr, dav9z, daq6b, datef, ddg6v, dcq7g, and dcnvv.
 	- Closed: 20261013-123307
 	- Closed reason: Moot
+
+- File association bookkeeping is lost after a partial registry write
+	- ID: 2026111914450005
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261119-144500
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.2
+	- Incorrect behavior: `register` writes its entry count last. If a registry write fails partway, a later unregister reads a count of 0, can't restore the values already changed, and never prunes the state key.
+	- Expected behavior: Unregister puts back whatever register changed.
+	- Reproduced: Yes, 20261209, by a unit test with a store that refuses every write after the Nth. On the old code, unregister after a cut-off register left values changed and the state key behind.
+	- Possible cause: The count should be written after each entry.
+	- Actual cause: The count was written once, after every entry. Any earlier failure left the state key with no count, so unregister did nothing but try to prune it, which failed since it still held the entry rows.
+	- Actual fix: Register writes the count for each entry after that entry's state rows and before the entry itself. Unregister clears rows up to one past the count, for a register cut off between an entry's rows and its count.
+	- Decisions:
+		- 20261209: Count before the entry's own write, not after it. A failed entry write then still has its state, and unregister leaves a value that isn't ours alone, as it already did.
+	- Branch: dec9-2026111914450005
+	- Commit: acc93aa7
+	- Test case: dgdh6, which cuts register off after every possible number of writes for each association, then checks unregister leaves the registry as it was. It failed with the old ordering, and again with only the one-past cleanup taken out, and passes with the fix.
+	- Verified: 20261209. The fileassoc unit tests and the quick gate (fmt, clippy, tests, scripts, docs) passed on Linux, and clippy with -D warnings for x86_64-pc-windows-gnu. On dec9 at 107368df, all 12 fileassoc unit tests from an x86_64-pc-windows-gnu build passed on vm925w, ddamx and dgdh6 included.
+	- Swept: the only other bookkeeping writer in fileassoc.rs is unregister, which restores before it deletes any state, so a failure there leaves a full record to retry. No other module keeps a count of saved registry entries.
+	- Acceptance signoff: Self-closed: the fileassoc unit tests passed on vm925w.
+	- Closed: 20261209-172400
+	- Closed reason: Done
+	- Notes:
+		- Code fixup 20261119.
+
+- A config backup can overwrite a file that appears at its name
+	- ID: 2026111914450006
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261119-144500
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `backup_aside` in `config.rs` checks that the `.bak` name is free and then renames onto it. A file made at that name in between is overwritten.
+	- Expected behavior: The backup never replaces an existing file, as `backup_copy` already does with an exclusive create.
+	- Reproduced: 20261209, with a seam between the check and the move. A backup made at the name there was overwritten.
+	- Actual cause: The name was checked free and the config was then renamed onto it, and a rename replaces whatever is there.
+	- Actual fix: The name is claimed with an exclusive create first, and the rename only replaces that empty claim. A failed move takes the claim away.
+	- Swept: `keep_beta1_config` checked and renamed the same way, and now goes through the same code. `adopt_config_with` checks that the native config is missing and renames onto it, but a claim there would be read as a config, so it's 2026120916322716. The rename in `replace.rs` replaces its target on purpose.
+	- Decisions:
+		- 20261209: A claim file rather than a rename that refuses to replace, which is a different call on Linux, macOS and Windows and fails on some filesystems. A writer that ignores what's at the name can still clobber the claim, as it could any file.
+	- Verified: 20261209. dgdgr fails with the old free name check and passes with the fix. The 290 config and testdir tests pass, and so did the quick gate.
+	- Branch: dec9-2026120908410009
+	- Commit: 26b2a367
+	- Test case: dgdgr `a_reset_never_moves_onto_a_backup_made_meanwhile`, new.
+	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
+	- Closed: 20261209-163247
+	- Closed reason: Done
+	- Notes:
+		- Code fixup 20261119.
+
+- A change to knobs alone can keep the old build number
+	- ID: 2026120123113896
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Severity: Low
+	- Opened: 20261201-231138
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `BUILD_INPUTS` in `source/src/buildnum.rs` lists `../toolkit` but not `../knobs`, though knobs is built into the binary. After a change only under `knobs/`, build.rs doesn't run again, and the new binary keeps the old build number.
+	- Expected behavior: `BUILD_INPUTS` lists `../knobs` too.
+	- Reproduced: No. Read from the code.
+	- Origin: Found in the review of the shared toolkit change on branch `toolkit-move`, which added `../toolkit` to the list. The knobs gap is older than that change. Confirmed by reading.
+	- Sweep: Any other path dependency in `source/Cargo.toml`. The test that checks the list looks only at the Cargo files and included files, not at path dependencies.
+	- Notes:
+		- Code review 20261201.
+	- Actual cause: `../knobs` was never added to `BUILD_INPUTS`.
+	- Actual fix: `BUILD_INPUTS` lists `../knobs`, and dcq7f now checks every path dependency in `source/Cargo.toml`.
+	- Progress log:
+		- Verified: dcq7f failed with "the path dependency ../knobs is not watched" before the fix, and passes now.
+	- Branch: knobs-sync
+	- Test case: dcq7f
+	- Closed: 20261203-0730
+
+- `curl | bash` with no terminal reads its answer from the script itself, and exits 0 having done nothing
+	- ID: 2026120307181800
+	- Type: Bug
+	- Status: Closed
+	- Closed reason: Done
+	- Severity: Low
+	- Opened: 20261203-071818
+	- Opened by: CC
+	- Target OS: Linux, macOS
+	- Target version: rc.2
+	- Steps to reproduce: `setsid -w bash < install.bash`, with no `--yes`.
+	- Incorrect behavior: the question reads the script's next line as its answer, prints "Canceled. Nothing was changed." and exits 0.
+	- Expected behavior: it says there's no terminal to ask on and to run it with `--yes`, and exits 1.
+	- Reproduced: Yes, 20261203, under bash 5 and bash 3.2, with the stand-in release in `cicd/tests/install/run.bash`.
+	- Origin: tukzmon's code review 20261201 found it in tukzmon's copy of the installer, and noted SilkTerm's has it too.
+	- Actual cause: with no terminal, the question read stdin, which held the rest of the script.
+	- Actual fix: `install.bash` notes when bash reads the script from stdin, by `s` in `$-` on bash 4 and later, or an empty `BASH_SOURCE` with no `c` on bash 3.2. Then the question has nobody to ask. Installers 1.3.4.
+	- Progress log:
+		- Verified: the new stdin checks in dcbdz failed on the old script, under bash 5 and bash 3.2, and pass now. `bash -s -- --yes` with the script on stdin still installs.
+		- Verified: a relative TMPDIR was the other installer fault in tukzmon's review. SilkTerm's installer never changes folder, so it installs and cleans up with one. dcbdz checks that now.
+	- Sweep: `fConfirm` is the one question in `install.bash`. `install.ps1` reads no script from stdin.
+	- Branch: knobs-sync
+	- Test case: dcbdz
+	- Closed: 20261203-0730
 
 - A unit test run on macOS or Windows could import and rename the box's own `~/.config/silkterm/config.toml`
 	- ID: 2026111018340691

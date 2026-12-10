@@ -11,6 +11,10 @@ publish = false
 # then out to every repo that has it. Its tests live with the shared copy, not
 # here.
 
+# For removing a test folder by descriptor.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 # Calendar and byte math casts on purpose.

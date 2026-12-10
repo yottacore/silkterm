@@ -2454,7 +2454,7 @@ pub fn persist(orig: &Settings, edited: &Settings) -> bool {
 	let rounded = |v: f32| (v as f64 * 1000.0).round() / 1000.0;
 
 	let theme_moved = write_user_themes(&mut doc, &orig.user_themes, &edited.user_themes);
-	write_shells(&mut doc, &orig.shells, &edited.shells);
+	let shell_moved = write_shells(&mut doc, &orig.shells, &edited.shells);
 
 	let (revert, disable) = write_model(&mut doc, orig, edited);
 	if edited.scrollback != orig.scrollback {
@@ -2522,19 +2522,17 @@ pub fn persist(orig: &Settings, edited: &Settings) -> bool {
 	if wrote {
 		revert_keys(&revert.iter().map(String::as_str).collect::<Vec<_>>());
 		disable_keys(&disable.iter().map(String::as_str).collect::<Vec<_>>());
-		if theme_moved {
+		if theme_moved || shell_moved {
 			THEME_KEY_MOVED.store(true, std::sync::atomic::Ordering::Relaxed);
 		}
 	}
 	wrote
 }
 
-// A save put a new theme under another key than the one it was given, so what
-// holds the old key has to read the file again before it saves that theme.
+// A save put a new theme or shell under another key than the one it was given, so what holds the old key has to read the file again before it saves it.
 static THEME_KEY_MOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether a save since the last call put a new theme under a key of its own,
-/// rather than the one the dialog gave it. Taking it clears it.
+/// Whether a save since the last call put a new theme or shell under a key of its own, rather than the one the dialog gave it. Taking it clears it.
 pub fn take_theme_key_moved() -> bool {
 	THEME_KEY_MOVED.swap(false, std::sync::atomic::Ordering::Relaxed)
 }
@@ -3352,26 +3350,27 @@ fn read_shells(doc: &shcl::Document) -> Vec<crate::shells::ShellEntry> {
 	out
 }
 
-// Bring the file's `shells.*` subtrees in line with the list in memory. As with
-// the themes above, an entry that changed at all is dropped and rewritten whole,
-// so a field without a value can't survive under a key that stopped setting it.
-// An entry that didn't change is left alone, so a scan that found nothing new
-// doesn't rewrite the file at all.
-fn write_shells(doc: &mut shcl::Document, orig: &[crate::shells::ShellEntry], now: &[crate::shells::ShellEntry]) {
+// Bring the file's `shells.*` subtrees in line with the list in memory. An entry that changed has its fields set where they are (`write_shell`), and one that didn't is left alone, so a scan that found nothing new doesn't rewrite the file at all. Returns whether a new entry went under another key than the one it was given, since the file already had that key.
+fn write_shells(doc: &mut shcl::Document, orig: &[crate::shells::ShellEntry], now: &[crate::shells::ShellEntry]) -> bool {
 	let disk = read_shells(doc);
-	let want = shells_to_save(&disk, orig, now);
-	// File order is the list's order, which decides the menu and, at the top, the
-	// default shell. A reorder changes no entry, so the per-entry path below would
-	// write nothing and lose it. So a moved entry rewrites the whole subtree in the
-	// new order.
-	if disk.iter().map(|e| &e.slug).ne(want.iter().map(|e| &e.slug)) {
+	let (want, moved) = shells_to_save(&disk, &doc.children("shells"), orig, now);
+	let on_disk = |slug: &str| disk.iter().any(|e| e.slug == slug);
+	let wanted = |slug: &str| want.iter().any(|e| e.slug == slug);
+	// File order is the list's order, which decides the menu and, at the top, the default shell. A new entry goes in at the end of the block, so the entries are edited where they are only while the ones that stay keep their order and every new one comes after them. Otherwise the whole subtree is written again in the new order, which loses the comments, so it's kept to a reorder.
+	let stays = disk.iter().map(|e| e.slug.as_str()).filter(|s| wanted(s));
+	let stays_now = want.iter().map(|e| e.slug.as_str()).filter(|s| on_disk(s));
+	let new_last = want.iter().skip_while(|e| on_disk(&e.slug)).all(|e| !on_disk(&e.slug));
+	if !stays.eq(stays_now) || !new_last {
 		for old in &disk {
 			doc.remove(&format!("shells.{}", old.slug));
 		}
 		for entry in &want {
 			write_shell(doc, entry);
 		}
-		return;
+		return moved;
+	}
+	for old in disk.iter().filter(|e| !wanted(&e.slug)) {
+		doc.remove(&format!("shells.{}", old.slug));
 	}
 	for entry in &want {
 		if disk.iter().any(|e| e == entry) {
@@ -3379,19 +3378,18 @@ fn write_shells(doc: &mut shcl::Document, orig: &[crate::shells::ShellEntry], no
 		}
 		write_shell(doc, entry);
 	}
+	moved
 }
 
-// The list a save leaves in the file. `orig` is what this window loaded and
-// `now` its list since, but another window may have saved in between, and the
-// window has no file watcher. Diffing `now` against a stale `orig` put another
-// window's new find above the whole list, and so made it the default shell:
-// only the entries `orig` named were taken out before the rewrite.
+// The list a save leaves in the file, and whether a new entry's key moved. `orig` is what this window loaded and `now` its list since, but another window may have saved in between, and the window has no file watcher. Diffing `now` against a stale `orig` put another window's new find above the whole list, and so made it the default shell: only the entries `orig` named were taken out before the rewrite.
 //
 // So the file is the third side. Another window's new entry stays, at the end,
 // and an entry it removed stays gone. An entry this window didn't change keeps
 // the file's copy. The order is this window's only when it moved something;
 // otherwise it is the file's, with this window's new entries after it.
-fn shells_to_save(disk: &[crate::shells::ShellEntry], orig: &[crate::shells::ShellEntry], now: &[crate::shells::ShellEntry]) -> Vec<crate::shells::ShellEntry> {
+//
+// A new entry takes a key that's free in the file, `in_file`, as it is now. That counts a block that didn't load, such as one with no command, so another window's entry or a hand-typed one isn't written over. One for the same command keeps the file's copy.
+fn shells_to_save(disk: &[crate::shells::ShellEntry], in_file: &[String], orig: &[crate::shells::ShellEntry], now: &[crate::shells::ShellEntry]) -> (Vec<crate::shells::ShellEntry>, bool) {
 	use crate::shells::ShellEntry;
 	fn find<'a>(list: &'a [ShellEntry], slug: &str) -> Option<&'a ShellEntry> {
 		list.iter().find(|e| e.slug == slug)
@@ -3399,9 +3397,23 @@ fn shells_to_save(disk: &[crate::shells::ShellEntry], orig: &[crate::shells::She
 	fn kept<'a>(list: &'a [ShellEntry], other: &'a [ShellEntry]) -> impl Iterator<Item = &'a str> {
 		list.iter().filter(|e| other.iter().any(|o| o.slug == e.slug)).map(|e| e.slug.as_str())
 	}
+	let mut rekeyed = false;
+	let mut now = now.to_vec();
+	for k in 0..now.len() {
+		// the same program under the same key, as when 2 windows' scans find it, is one entry
+		let same = find(disk, &now[k].slug).is_some_and(|stored| stored.command == now[k].command);
+		if same || find(orig, &now[k].slug).is_some() || !in_file.contains(&now[k].slug) {
+			continue;
+		}
+		let slug = crate::shells::free_slug(&now[k].slug, |s| in_file.iter().any(|f| f == s) || now.iter().enumerate().any(|(j, e)| j != k && e.slug == s));
+		now[k].slug = slug;
+		rekeyed = true;
+	}
+	let now = &now[..];
 	let resolve = |entry: &ShellEntry| match (find(orig, &entry.slug), find(disk, &entry.slug)) {
 		(Some(_), None) => None,
 		(Some(loaded), Some(stored)) if loaded == entry => Some(stored.clone()),
+		(None, Some(stored)) => Some(stored.clone()),
 		_ => Some(entry.clone()),
 	};
 	let is_new = |entry: &ShellEntry| find(orig, &entry.slug).is_none();
@@ -3424,7 +3436,7 @@ fn shells_to_save(disk: &[crate::shells::ShellEntry], orig: &[crate::shells::She
 			out.push(entry.clone());
 		}
 	}
-	out
+	(out, rekeyed)
 }
 
 // One entry's fields, set where they already are. Dropping the subtree first
@@ -3863,6 +3875,8 @@ const RESTORE_PAUSE: std::time::Duration = std::time::Duration::from_millis(100)
 #[cfg(test)]
 thread_local! {
 	static RESTORE_PAUSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+	// Runs in move_to_free_name between picking the name and the move, for a test that makes a file there.
+	static MOVE_ASIDE_SEAM: std::cell::Cell<Option<fn(&std::path::Path)>> = const { std::cell::Cell::new(None) };
 }
 
 // Move a config aside to the first free `.bak` name, so doing it twice never
@@ -3872,23 +3886,44 @@ fn backup_aside(path: &std::path::Path) -> Option<PathBuf> {
 		return None;
 	}
 	let name = path.file_name()?.to_string_lossy().into_owned();
-	let backup = (1u32..=BACKUPS_MAX)
-		.map(|n| match n {
-			1 => path.with_file_name(format!("{name}.bak")),
-			_ => path.with_file_name(format!("{name}.bak{n}")),
-		})
-		.find(|candidate| !candidate.exists());
-	let Some(backup) = backup else {
-		eprintln!("{APP_NAME}: {BACKUPS_MAX} config backups already in {}; clear some out first", path.display());
-		return None;
-	};
-	match std::fs::rename(path, &backup) {
-		Ok(()) => Some(backup),
+	let names = (1u32..=BACKUPS_MAX).map(|n| match n {
+		1 => path.with_file_name(format!("{name}.bak")),
+		_ => path.with_file_name(format!("{name}.bak{n}")),
+	});
+	match move_to_free_name(path, names) {
+		Ok(Some(backup)) => Some(backup),
+		Ok(None) => {
+			eprintln!("{APP_NAME}: {BACKUPS_MAX} config backups already in {}; clear some out first", path.display());
+			None
+		}
 		Err(e) => {
 			eprintln!("{APP_NAME}: couldn't move {} aside: {e}", path.display());
 			None
 		}
 	}
+}
+
+// Moves a file to the first of `names` that nothing is at, or None when all are taken. The name is claimed with an exclusive create first, as backup_copy does, so the rename only replaces that empty claim and never a file made at the name meanwhile.
+fn move_to_free_name(from: &std::path::Path, names: impl IntoIterator<Item = PathBuf>) -> std::io::Result<Option<PathBuf>> {
+	for name in names {
+		match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
+			Ok(_) => {}
+			Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+			Err(e) => return Err(e),
+		}
+		#[cfg(test)]
+		if let Some(seam) = MOVE_ASIDE_SEAM.get() {
+			seam(from);
+		}
+		return match std::fs::rename(from, &name) {
+			Ok(()) => Ok(Some(name)),
+			Err(e) => {
+				let _ = std::fs::remove_file(&name);
+				Err(e)
+			}
+		};
+	}
+	Ok(None)
 }
 
 // Copy a config to the first free `.bak` name, for a rewrite that leaves the
@@ -5252,16 +5287,37 @@ fn commented(indent: &str, line: &str) -> LineEdit {
 // The file with each named setting put back the way the template has it. A
 // value saved beside the template's own commented line is removed, rather than
 // leaving a second copy of that line, which would pile up one more each time.
+// A note typed after the value stays, after the template's line, so a value with one keeps its line.
 fn reverted_text(text: &str, keys: &[&str]) -> Option<String> {
 	let template: std::collections::HashMap<String, String> = setting_lines(default_config()).into_iter().collect();
 	edit_setting_lines(text, keys, |key, indent, line, others| {
 		match template.get(key) {
-			Some(shipped) if !line.trim_start().starts_with('#') && others.iter().any(|other| other.trim() == shipped.trim()) => LineEdit::Drop,
-			Some(shipped) => LineEdit::Put(format!("{indent}{}", shipped.trim_start())),
+			Some(shipped) if !line.trim_start().starts_with('#') && own_note(line, shipped).is_none() && others.iter().any(|other| other.trim() == shipped.trim()) => LineEdit::Drop,
+			Some(shipped) => match own_note(line, shipped) {
+				Some(note) => LineEdit::Put(format!("{indent}{}  {note}", shipped.trim())),
+				None => LineEdit::Put(format!("{indent}{}", shipped.trim_start())),
+			},
 			// the template doesn't have it, so commenting it out is the whole revert
 			None => commented(indent, line),
 		}
 	})
+}
+
+// The note typed after an active setting's value, less any comment the template's own line has, so a value set on an uncommented `## Default` line has none. On a commented line it's only what follows the template's line.
+fn own_note<'a>(line: &'a str, shipped: &str) -> Option<&'a str> {
+	let body = line.trim_start();
+	let shipped = shipped.trim();
+	if body.starts_with('#') {
+		return body.strip_prefix(shipped).map(str::trim).filter(|note| note.starts_with('#'));
+	}
+	let (_, rest) = body.split_once(':')?;
+	let mine = rest[comment_at(rest)?..].trim_end();
+	let theirs = shipped.trim_start_matches('#').split_once(':').and_then(|(_, rest)| comment_at(rest).map(|at| rest[at..].trim_end())).unwrap_or("");
+	let note = match mine.strip_prefix(theirs) {
+		Some(rest) if !theirs.is_empty() && (rest.is_empty() || rest.starts_with(char::is_whitespace)) => rest.trim_start(),
+		_ => mine,
+	};
+	(!note.is_empty()).then_some(note)
 }
 
 // The file with each named setting commented out. This is what a cleared box
@@ -6738,13 +6794,11 @@ fn import_beta1_config_from(native: &std::path::Path, olds: Vec<PathBuf>) {
 fn keep_beta1_config(old: &std::path::Path) -> Option<PathBuf> {
 	let stem = old.file_stem()?.to_string_lossy().into_owned();
 	let (stamp, _) = local_stamp();
-	let kept = (1..=BACKUPS_MAX)
-		.map(|attempt| {
-			let again = if attempt > 1 { format!("_{attempt}") } else { String::new() };
-			old.with_file_name(format!("{stem}_backup_{stamp}_beta1{again}.toml"))
-		})
-		.find(|name| name.symlink_metadata().is_err())?;
-	std::fs::rename(old, &kept).ok().map(|()| kept)
+	let names = (1..=BACKUPS_MAX).map(|attempt| {
+		let again = if attempt > 1 { format!("_{attempt}") } else { String::new() };
+		old.with_file_name(format!("{stem}_backup_{stamp}_beta1{again}.toml"))
+	});
+	move_to_free_name(old, names).ok().flatten()
 }
 
 // The template with every beta1 setting this build still has. Its flat names
@@ -7786,6 +7840,62 @@ mod tests {
 		let mine = vec![loaded[1].clone(), loaded[0].clone(), loaded[2].clone(), loaded[3].clone()];
 		write_shells(&mut doc, &loaded, &mine);
 		assert_eq!(slugs(&doc), vec!["nushell", "bash", "python_3", "zsh", "fish"]);
+	}
+
+	// A shell added or taken out leaves the other entries where they are, with their comments and anything typed into them by hand. A change of length used to count as a reorder, and the whole list was written again.
+	// Test ID: dgdfv
+	#[test]
+	fn a_new_shell_leaves_the_other_entries_comments_alone() {
+		let text = "shells:\n\n\t## the one I use\n\tbash:\n\t\ttitle: \"bash\"\n\t\tcommand: \"/bin/bash\"\n\t\tactive: true\n\t\tfont_hint: \"big\"\n\n\tzsh:\n\t\t## for the old scripts\n\t\ttitle: \"zsh\"\n\t\tcommand: \"/bin/zsh\"\n\t\tactive: true\n";
+		let mut doc = parse_kept(text);
+		let stored = read_shells(&doc);
+		let mut now = stored.clone();
+		now.push(shell_entry("fish", "/usr/bin/fish"));
+
+		assert!(!write_shells(&mut doc, &stored, &now));
+
+		assert_eq!(doc.children("shells"), vec!["bash", "zsh", "fish"]);
+		let out = saved_text(&doc);
+		for kept in ["## the one I use", "## for the old scripts", "font_hint: \"big\""] {
+			assert!(out.contains(kept), "{kept} went: {out}");
+		}
+
+		// and taking one out leaves the rest as they were
+		let mut doc = parse_kept(&out);
+		let stored = read_shells(&doc);
+		let now = vec![stored[0].clone(), stored[2].clone()];
+		write_shells(&mut doc, &stored, &now);
+		assert_eq!(doc.children("shells"), vec!["bash", "fish"]);
+		let out = saved_text(&doc);
+		assert!(out.contains("## the one I use") && out.contains("font_hint: \"big\""), "{out}");
+		assert!(!out.contains("/bin/zsh"), "{out}");
+	}
+
+	// Another window saved a Python since this one loaded, and there's a block typed by hand that didn't load, since it has no command. This window adds a Python and a Node of its own, under the same keys. Each goes under a key that's free in the file, and the 2 blocks it never read stay as they were.
+	// Test ID: dgdfw
+	#[test]
+	fn a_new_shell_keeps_off_a_key_the_file_already_has() {
+		let loaded = vec![shell_entry("bash", "/bin/bash")];
+		let text = "shells:\n\tbash:\n\t\ttitle: \"bash\"\n\t\tcommand: \"/bin/bash\"\n\t\tactive: true\n\tpython:\n\t\ttitle: \"Python\"\n\t\tcommand: \"/usr/bin/python3\"\n\t\tactive: true\n\t## node, once it's installed\n\tnode:\n\t\ttitle: \"Node\"\n";
+		let mut doc = parse_kept(text);
+		let mut mine = loaded.clone();
+		mine.push(shell_entry("python", "/opt/py/bin/python3"));
+		mine.push(shell_entry("node", "/usr/bin/node"));
+
+		let moved = write_shells(&mut doc, &loaded, &mine);
+
+		assert_eq!(doc.children("shells"), vec!["bash", "python", "node", "python_2", "node_2"]);
+		let back = read_shells(&doc);
+		let commands: Vec<&str> = back.iter().map(|e| e.command.as_str()).collect();
+		assert_eq!(commands, ["/bin/bash", "/usr/bin/python3", "/opt/py/bin/python3", "/usr/bin/node"]);
+		let out = saved_text(&doc);
+		assert!(out.contains("## node, once it's installed\n\tnode:\n\t\ttitle: \"Node\"\n"), "{out}");
+		assert!(moved, "a key moved, so the window reads the file again");
+
+		// a key nothing else has is kept as given
+		let mut doc = parse_kept(text);
+		assert!(!write_shells(&mut doc, &loaded, &[loaded[0].clone(), shell_entry("fish", "/bin/fish")]));
+		assert!(doc.children("shells").contains(&"fish".to_string()));
 	}
 
 	// Test ID: dbfrq
@@ -9968,6 +10078,72 @@ mod tests {
 		assert!(out.contains("\t\t# strength: 20  ## Default"), "the template line went back: {out:?}");
 		// and a second revert of the same key has nothing left to do
 		assert!(reverted_text(&out, &["text.scrim.strength"]).is_none());
+	}
+
+	// A value set back to its default goes back to the template's line, and a note typed after the value goes with it, after that line.
+	// Test ID: dgdfx
+	#[test]
+	fn a_value_set_back_to_its_default_keeps_its_note() {
+		let template: std::collections::HashMap<String, String> = setting_lines(default_config()).into_iter().collect();
+		let note = "# wide for the projector";
+		// one the template has set, and one it has commented out
+		for (key, head, indent, value) in [("window.margin", "window:\n", "\t", "margin: 12.0"), ("text.scrim.strength", "text:\n\tscrim:\n", "\t\t", "strength: 40")] {
+			let shipped = template[key].trim().to_string();
+			let stock = read_text("");
+			let reads = |text: &str| {
+				let s = read_text(text);
+				if key == "window.margin" { s.margin == stock.margin } else { s.text_scrim_strength == stock.text_scrim_strength }
+			};
+			let revert = |text: String| reverted_text(&text, &[key]);
+
+			let out = revert(format!("{head}{indent}{value}  {note}\n")).expect("something to write");
+			assert_eq!(out, format!("{head}{indent}{shipped}  {note}\n"), "{key}");
+			assert!(reads(&out), "{key}: {out}");
+			assert!(revert(out).is_none(), "{key}: a second revert has nothing to do");
+
+			// without a note, it's as before
+			assert_eq!(revert(format!("{head}{indent}{value}\n")), Some(format!("{head}{indent}{shipped}\n")), "{key}");
+			// and the template's own comment isn't a note
+			if let Some((_, theirs)) = shipped.split_once("  ##") {
+				assert_eq!(revert(format!("{head}{indent}{value}  ##{theirs}\n")), Some(format!("{head}{indent}{shipped}\n")), "{key}");
+			}
+			if !shipped.starts_with('#') {
+				continue;
+			}
+			// beside the template's own line, the value's line stays for its note
+			let out = revert(format!("{head}{indent}{shipped}\n{indent}{value}  {note}\n")).expect("something to write");
+			assert_eq!(out, format!("{head}{indent}{shipped}\n{indent}{shipped}  {note}\n"), "{key}");
+			assert!(reads(&out), "{key}: {out}");
+			assert_eq!(revert(format!("{head}{indent}{shipped}\n{indent}{value}\n")), Some(format!("{head}{indent}{shipped}\n")), "{key}");
+		}
+	}
+
+	// The same through a save from Settings, which stores nothing for a default.
+	// Test ID: dgdfy
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_save_at_the_default_keeps_the_values_note() {
+		let _guard = super::test_config_lock();
+		let _ = settings();
+		let dir = crate::testdir::run_dir().join(format!("silkterm_revertnote_{}", std::process::id()));
+		let _ = std::fs::create_dir_all(&dir);
+		let path = dir.join("config.shcl");
+		let template: std::collections::HashMap<String, String> = setting_lines(default_config()).into_iter().collect();
+		let shipped = template["window.margin"].trim().to_string();
+		let text = default_config().replacen(&format!("\t{shipped}\n"), "\tmargin: 12.0  # wide for the projector\n", 1);
+		assert_ne!(text, default_config());
+		std::fs::write(&path, &text).unwrap();
+		set_config_override(path.clone());
+
+		let orig = load();
+		assert_eq!(orig.margin, 12.0);
+		let mut new = orig.clone();
+		change(&mut new, Key::Margin, Value::Float(f64::from(Settings::default().margin)));
+		assert!(persist(&orig, &new));
+		let out = std::fs::read_to_string(&path).unwrap();
+		assert!(out.contains(&format!("{shipped}  # wide for the projector")), "{out}");
+		assert_eq!(load().margin, Settings::default().margin);
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 
 	// Every numeric setting, at both extremes, in one place. Floors were there
@@ -14050,6 +14226,31 @@ mod tests {
 		assert_eq!(read("config.shcl.bak2"), "b");
 
 		assert_eq!(reset_config(), None);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	// A conversion that backs up the same config while a reset is moving it aside keeps its copy.
+	// Test ID: dgdgr
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_reset_never_moves_onto_a_backup_made_meanwhile() {
+		fn copy_meanwhile(path: &std::path::Path) {
+			assert!(super::backup_copy(path, b"copied").is_some());
+		}
+		let _guard = super::test_config_lock();
+		let _ = settings();
+		let dir = crate::testdir::run_dir().join(format!("silkterm_reset_race_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("config.shcl");
+		set_config_override(path.clone());
+		std::fs::write(&path, "moved").unwrap();
+		super::MOVE_ASIDE_SEAM.set(Some(copy_meanwhile));
+		let moved_to = reset_config();
+		super::MOVE_ASIDE_SEAM.set(None);
+		let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+		let backups = [read("config.shcl.bak"), read("config.shcl.bak2")];
+		assert!(backups.contains(&"moved".to_string()) && backups.contains(&"copied".to_string()), "{moved_to:?} {backups:?}");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

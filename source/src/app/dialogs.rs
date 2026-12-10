@@ -405,7 +405,7 @@ impl App {
 			// When another window saved while these changes were open, the file has
 			// both, and the window and the dialog both take it from there.
 			if let Some(d) = self.dialog.as_mut() {
-				// a new theme the file already had a key for went under another one
+				// a new theme or shell the file already had a key for went under another one
 				let moved = config::take_theme_key_moved();
 				let behind = wrote && (d.take_behind() || moved);
 				d.commit_baseline(unsaved);

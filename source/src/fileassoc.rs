@@ -160,6 +160,7 @@ pub fn overridden(assoc: Assoc, store: &dyn Store) -> Vec<&'static str> {
 
 /// Register, or register again: a second call puts back what the first saved
 /// and saves it over, so the path follows the build that was last asked.
+/// The count covers each entry before its own write, so a write that fails partway still leaves unregister all it needs; only entry `count` can have stray rows.
 pub fn register(assoc: Assoc, exe: &Path, store: &mut dyn Store) -> anyhow::Result<()> {
 	if registered(assoc, store) {
 		unregister(assoc, store)?;
@@ -179,9 +180,10 @@ pub fn register(assoc: Assoc, exe: &Path, store: &mut dyn Store) -> anyhow::Resu
 		if let Some(made) = &made {
 			store.set(&state, &format!("made{i}"), &Value::sz(made))?;
 		}
+		store.set(&state, "count", &Value::sz((i + 1).to_string()))?;
 		store.set(&e.key, &e.name, &e.value)?;
 	}
-	store.set(&state, "count", &Value::sz(todo.len().to_string()))
+	Ok(())
 }
 
 /// Put back what registering replaced, newest first so a key made for a value
@@ -215,8 +217,8 @@ pub fn unregister(assoc: Assoc, store: &mut dyn Store) -> anyhow::Result<()> {
 			}
 		}
 	}
-	// state first, then the 2 parents it may have been the last thing in
-	for name in std::iter::once("count").map(String::from).chain((0..count).flat_map(|i| ["key", "name", "mine", "prev", "made"].map(|field| format!("{field}{i}")))) {
+	// state first, then the 2 parents it may have been the last thing in; one past the count for a register cut off between an entry's rows and its count
+	for name in std::iter::once("count").map(String::from).chain((0..=count).flat_map(|i| ["key", "name", "mine", "prev", "made"].map(|field| format!("{field}{i}")))) {
 		if store.get(&state, &name).is_some() {
 			store.delete(&state, &name)?;
 		}
@@ -596,6 +598,55 @@ mod tests {
 		assert!(command(&m, "batfile").unwrap().contains(moved));
 		unregister(Assoc::Batch, &mut m).unwrap();
 		assert_eq!(m.get(key, "").map(|v| v.text).as_deref(), Some("first.exe"));
+	}
+
+	// A store that refuses every write after the first `left`, as a registry might partway through.
+	struct Refusing {
+		inner: Memory,
+		left: usize,
+	}
+
+	impl Store for Refusing {
+		fn get(&self, key: &str, name: &str) -> Option<Value> {
+			self.inner.get(key, name)
+		}
+		fn set(&mut self, key: &str, name: &str, value: &Value) -> anyhow::Result<()> {
+			anyhow::ensure!(self.left > 0, "refused");
+			self.left -= 1;
+			self.inner.set(key, name, value)
+		}
+		fn delete(&mut self, key: &str, name: &str) -> anyhow::Result<()> {
+			self.inner.delete(key, name)
+		}
+		fn exists(&self, key: &str) -> bool {
+			self.inner.exists(key)
+		}
+		fn prune(&mut self, key: &str) -> anyhow::Result<()> {
+			self.inner.prune(key)
+		}
+	}
+
+	// Test ID: dgdh6
+	#[test]
+	fn put_back_after_a_register_cut_off_partway_leaves_the_registry_as_it_was() {
+		for assoc in Assoc::ALL {
+			let mut m = stock();
+			m.set(r"HKCU\Software\Classes\batfile\shell\open\command", "", &Value::sz("first.exe")).unwrap();
+			let before = m.keys.clone();
+			let mut writes = 0;
+			loop {
+				let mut cut = Refusing { inner: m.clone(), left: writes };
+				if register(assoc, Path::new(EXE), &mut cut).is_ok() {
+					break;
+				}
+				let mut after = cut.inner;
+				unregister(assoc, &mut after).unwrap();
+				assert!(!registered(assoc, &after), "{assoc:?} cut after {writes} writes");
+				assert_eq!(after.keys, before, "{assoc:?} cut after {writes} writes left something behind");
+				writes += 1;
+			}
+			assert!(writes > 0, "{assoc:?} never failed");
+		}
 	}
 
 	// Test ID: ddamj
