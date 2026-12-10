@@ -644,7 +644,7 @@ fn move_theme_colors(file: &mut LaunchFile, text: &str, old: &shcl::Document) {
 }
 
 fn window_memory_from(text: &str, path: &std::path::Path, settings: &mut Settings) {
-	let reader = Reader { doc: &shcl::Document::parse(text), path, said: std::cell::RefCell::new(Vec::new()) };
+	let reader = Reader { doc: &shcl::Document::parse(text), path, lines: &FileLines::SAME, said: std::cell::RefCell::new(Vec::new()) };
 	// the plain defaults, since none of these comes from the model
 	let d = Settings::bare();
 	settings.remembered_columns = numi(reader.read_usize("window.remembered_columns"), d.remembered_columns, limits::GRID);
@@ -2833,7 +2833,7 @@ fn load() -> Settings {
 			note_seen(&path, &text);
 			let text = loaded_text(&text);
 			let doc = shcl::Document::parse(&text);
-			let (raw, said) = read_config_doc(&doc, &text, &path);
+			let (raw, said) = read_config_doc(&doc, &text, &path, &FileLines::between(&String::from_utf8_lossy(&body), &text));
 			for line in &said {
 				eprintln!("{line}");
 			}
@@ -2912,14 +2912,15 @@ fn settled(mut settings: Settings, doc: &shcl::Document) -> Settings {
 }
 
 // The values in a config text, and everything a launch prints about it.
+#[cfg(test)]
 fn read_config_text(text: &str, path: &std::path::Path) -> (RawConfig, Vec<String>) {
-	read_config_doc(&shcl::Document::parse(text), text, path)
+	read_config_doc(&shcl::Document::parse(text), text, path, &FileLines::SAME)
 }
 
-// `doc` is `text` parsed
-fn read_config_doc(doc: &shcl::Document, text: &str, path: &std::path::Path) -> (RawConfig, Vec<String>) {
-	let mut said: Vec<String> = complaints_in(doc, text).into_iter().map(|line| format!("{APP_NAME}: {}: {line}", path.display())).collect();
-	let (raw, read) = read_raw_doc(doc, path);
+// `doc` is `text` parsed, and `lines` gives the file's line for each of its lines
+fn read_config_doc(doc: &shcl::Document, text: &str, path: &std::path::Path, lines: &FileLines) -> (RawConfig, Vec<String>) {
+	let mut said: Vec<String> = complaints_in(doc, text, lines).into_iter().map(|line| format!("{APP_NAME}: {}: {line}", path.display())).collect();
+	let (raw, read) = read_raw_doc(doc, path, lines);
 	said.extend(read);
 	(raw, said)
 }
@@ -2944,7 +2945,8 @@ fn restated_launch_messages(path: &std::path::Path, text: &str) -> Vec<String> {
 	if at != path {
 		return Vec::new();
 	}
-	let (_, now) = read_config_text(&loaded_text(text), path);
+	let read = loaded_text(text);
+	let (_, now) = read_config_doc(&shcl::Document::parse(&read), &read, path, &FileLines::between(text, &read));
 	let new: Vec<String> = now.iter().filter(|line| !said.contains(line)).cloned().collect();
 	*said = now;
 	new
@@ -2957,24 +2959,24 @@ fn restated_launch_messages(path: &std::path::Path, text: &str) -> Vec<String> {
 // checked for unknown keys, only the program's own settings.
 #[cfg(test)]
 fn config_complaints(text: &str) -> Vec<String> {
-	complaints_in(&shcl::Document::parse(text), text)
+	complaints_in(&shcl::Document::parse(text), text, &FileLines::SAME)
 }
 
-// `doc` is `text` parsed
-fn complaints_in(doc: &shcl::Document, text: &str) -> Vec<String> {
+// `doc` is `text` parsed, and `lines` gives the file's line for each of its lines
+fn complaints_in(doc: &shcl::Document, text: &str, lines: &FileLines) -> Vec<String> {
 	let walked = walk_settings(text);
 	let mut out = Vec::new();
 
 	// A hotkey that doesn't read keeps its default, and one set over another's
 	// default takes it from that one. Both are easy to miss from the keyboard.
-	out.extend(crate::keys::complaints(cfg!(target_os = "macos"), |path| doc.get_string(path).ok().map(|text| (text, doc.lines(path))), line_list));
+	out.extend(crate::keys::complaints(cfg!(target_os = "macos"), |path| doc.get_string(path).ok().map(|text| (text, doc.lines(path))), |at| lines.cite(at)));
 
-	let lines = unreadable_lines(doc);
-	if !lines.is_empty() || doc.lost_count() > 0 {
+	let unread = unreadable_lines(doc);
+	if !unread.is_empty() || doc.lost_count() > 0 {
 		// shcl writes such a line back as it was, so a save goes through, but it
 		// still sets nothing. A save it can't keep the lines for is refused, and
 		// the window says so then.
-		out.push(format!("{} line(s) couldn't be read{} - they're kept in the file but don't set anything", lines.len().max(doc.lost_count()), line_list(&lines)));
+		out.push(format!("{} line(s) couldn't be read{} - they're kept in the file but don't set anything", unread.len().max(doc.lost_count()), lines.cite(&unread)));
 	}
 
 	// `background: #112233` sets nothing, since `#` starts a comment, and the
@@ -2984,7 +2986,7 @@ fn complaints_in(doc: &shcl::Document, text: &str) -> Vec<String> {
 		if let WalkLine::Setting { index, path, active: true, header: true } = w
 			&& let Some(color) = unquoted_color(source[*index])
 		{
-			out.push(format!("`{path}` is empty{} - `#` starts a comment, so write the color in quotes: \"{color}\"", line_list(&[*index + 1])));
+			out.push(format!("`{path}` is empty{} - `#` starts a comment, so write the color in quotes: \"{color}\"", lines.cite(&[*index + 1])));
 		}
 	}
 
@@ -3005,7 +3007,7 @@ fn complaints_in(doc: &shcl::Document, text: &str) -> Vec<String> {
 	twice.sort_unstable();
 	for path in twice {
 		let at: Vec<usize> = active.iter().filter(|(p, _)| p == path).map(|(_, line)| *line).collect();
-		out.push(format!("`{path}` is set more than once{} - neither value is used", line_list(&at)));
+		out.push(format!("`{path}` is set more than once{} - neither value is used", lines.cite(&at)));
 	}
 
 	// A key nothing reads is almost always a typo, and it looks exactly like a
@@ -3021,7 +3023,7 @@ fn complaints_in(doc: &shcl::Document, text: &str) -> Vec<String> {
 	unread.sort_unstable();
 	unread.dedup_by(|a, b| a.0 == b.0);
 	for (path, line) in unread {
-		out.push(format!("nothing reads `{path}`{} - check the spelling", line_list(&[line])));
+		out.push(format!("nothing reads `{path}`{} - check the spelling", lines.cite(&[line])));
 	}
 	out
 }
@@ -3032,6 +3034,7 @@ fn complaints_in(doc: &shcl::Document, text: &str) -> Vec<String> {
 struct Reader<'a> {
 	doc: &'a shcl::Document,
 	path: &'a std::path::Path,
+	lines: &'a FileLines,
 	said: std::cell::RefCell<Vec<String>>,
 }
 
@@ -3057,6 +3060,135 @@ fn line_list(lines: &[usize]) -> String {
 	}
 }
 
+// The file's own line for each line of a text read in its place. A launch that couldn't write its rewrites reads them in memory (`loaded_text`), and they add, drop and move lines, so every message cites the line the file has. 0 is a line the file doesn't have, which cites nothing.
+struct FileLines(Option<Vec<usize>>);
+
+impl FileLines {
+	const SAME: Self = Self(None);
+
+	fn between(file: &str, read: &str) -> Self {
+		if file == read { Self::SAME } else { Self(Some(file_lines(file, read))) }
+	}
+
+	fn of(&self, line: usize) -> usize {
+		match &self.0 {
+			None => line,
+			Some(map) => line.checked_sub(1).and_then(|at| map.get(at)).copied().unwrap_or(0),
+		}
+	}
+
+	fn cite(&self, lines: &[usize]) -> String {
+		line_list(&lines.iter().map(|line| self.of(*line)).collect::<Vec<_>>())
+	}
+}
+
+// 1-based, by `read`'s lines. A line the rewrite left alone is found by a diff. One it moved has the same text, give or take its indent. One it changed in place, such as a renamed key, sits between the same 2 kept lines: where the 2 sides changed as many lines it is the one at its place, and otherwise the one with the same value.
+fn file_lines(file: &str, read: &str) -> Vec<usize> {
+	let (a, b): (Vec<&str>, Vec<&str>) = (file.lines().collect(), read.lines().collect());
+	let kept = same_lines(&a, &b);
+	let mut map = vec![0; b.len()];
+	let mut used = vec![false; a.len()];
+	for &(x, y) in &kept {
+		map[y] = x + 1;
+		used[x] = true;
+	}
+	let mut gone: std::collections::HashMap<&str, Vec<usize>> = std::collections::HashMap::new();
+	for x in (0..a.len()).rev().filter(|x| !used[*x]) {
+		gone.entry(a[x].trim()).or_default().push(x);
+	}
+	for (y, line) in b.iter().enumerate() {
+		if map[y] == 0
+			&& let Some(x) = gone.get_mut(line.trim()).and_then(Vec::pop)
+		{
+			map[y] = x + 1;
+			used[x] = true;
+		}
+	}
+	let value = |line: &str| line.split_once(':').map(|(_, v)| v.trim().to_string());
+	let mut from = (0, 0);
+	for (to_x, to_y) in kept.into_iter().chain([(a.len(), b.len())]) {
+		let changed: Vec<usize> = (from.1..to_y).filter(|y| map[*y] == 0).collect();
+		let mut left: Vec<usize> = (from.0..to_x).filter(|x| !used[*x]).collect();
+		if changed.len() == left.len() {
+			for (y, x) in changed.into_iter().zip(left) {
+				map[y] = x + 1;
+			}
+		} else {
+			for y in changed {
+				if let Some(at) = value(b[y]).and_then(|v| left.iter().position(|x| value(a[*x]).as_ref() == Some(&v))) {
+					map[y] = left.remove(at) + 1;
+				}
+			}
+		}
+		from = (to_x + 1, to_y + 1);
+	}
+	map
+}
+
+// The lines 2 texts have in common, as (line in `a`, line in `b`) pairs, 0-based and in order.
+fn same_lines(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+	let head = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+	let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
+	let mut pairs: Vec<(usize, usize)> = (0..head).map(|i| (i, i)).collect();
+	pairs.extend(myers_diff(&a[head..a.len() - tail], &b[head..b.len() - tail]).into_iter().map(|(x, y)| (x + head, y + head)));
+	pairs.extend((0..tail).map(|i| (a.len() - tail + i, b.len() - tail + i)));
+	pairs
+}
+
+// Myers' O((N+M)D) diff, keeping each step's furthest reach to walk the path back. It gives up past a size no settings file comes near, leaving the rest to `file_lines`'s matching by text.
+fn myers_diff(a: &[&str], b: &[&str]) -> Vec<(usize, usize)> {
+	if a.is_empty() || b.is_empty() {
+		return Vec::new();
+	}
+	let (n, m) = (a.len() as isize, b.len() as isize);
+	let max = a.len() + b.len();
+	let off = max as isize + 1;
+	let at = |k: isize| (k + off) as usize;
+	let mut v = vec![0isize; 2 * max + 3];
+	let mut trace: Vec<Vec<isize>> = Vec::new();
+	let mut budget: usize = 1 << 21;
+	for d in 0..=max as isize {
+		let Some(left) = budget.checked_sub(v.len()) else {
+			return Vec::new();
+		};
+		budget = left;
+		trace.push(v.clone());
+		for k in (-d..=d).step_by(2) {
+			let mut x = if k == -d || (k != d && v[at(k - 1)] < v[at(k + 1)]) { v[at(k + 1)] } else { v[at(k - 1)] + 1 };
+			let mut y = x - k;
+			while x < n && y < m && a[x as usize] == b[y as usize] {
+				x += 1;
+				y += 1;
+			}
+			v[at(k)] = x;
+			if x >= n && y >= m {
+				return myers_path(&trace, n, m, at);
+			}
+		}
+	}
+	Vec::new()
+}
+
+fn myers_path(trace: &[Vec<isize>], n: isize, m: isize, at: impl Fn(isize) -> usize) -> Vec<(usize, usize)> {
+	let (mut x, mut y) = (n, m);
+	let mut pairs = Vec::new();
+	for (d, v) in trace.iter().enumerate().rev() {
+		let d = d as isize;
+		let k = x - y;
+		let back = if k == -d || (k != d && v[at(k - 1)] < v[at(k + 1)]) { k + 1 } else { k - 1 };
+		let (bx, by) = (v[at(back)], v[at(back)] - back);
+		while x > bx && y > by {
+			x -= 1;
+			y -= 1;
+			pairs.push((x as usize, y as usize));
+		}
+		x = bx;
+		y = by;
+	}
+	pairs.reverse();
+	pairs
+}
+
 impl Reader<'_> {
 	// Complain once about a value that is present but the wrong type. Anything
 	// else, absent or empty, is silent, since a commented-out setting is the norm here.
@@ -3068,7 +3200,7 @@ impl Reader<'_> {
 		match got {
 			Ok(v) => Some(v),
 			Err(shcl::Status::BadType) => {
-				self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: ignoring invalid value for `{key}`", self.path.display(), line_list(&self.doc.lines(key))));
+				self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: ignoring invalid value for `{key}`", self.path.display(), self.lines.cite(&self.doc.lines(key))));
 				None
 			}
 			Err(shcl::Status::Multiple) => {
@@ -3076,7 +3208,7 @@ impl Reader<'_> {
 				// default takes effect. That used to happen quietly, and it
 				// read as the setting being ignored. Cite every line, since the
 				// point is that there's more than one.
-				self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: `{key}` is set more than once, so its default is used", self.path.display(), line_list(&self.doc.lines(key))));
+				self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: `{key}` is set more than once, so its default is used", self.path.display(), self.lines.cite(&self.doc.lines(key))));
 				None
 			}
 			Err(_) => None,
@@ -3105,7 +3237,7 @@ impl Reader<'_> {
 		if let Err(e) = crate::tabtitle::tab_template(&text)
 			&& !text.trim().is_empty()
 		{
-			self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: tabs use the default text, since `{KEY}` can't be used: {e}", self.path.display(), line_list(&self.doc.lines(KEY))));
+			self.said.borrow_mut().push(format!("{APP_NAME}: {}{}: tabs use the default text, since `{KEY}` can't be used: {e}", self.path.display(), self.lines.cite(&self.doc.lines(KEY))));
 		}
 		Some(text)
 	}
@@ -3113,7 +3245,7 @@ impl Reader<'_> {
 
 #[cfg(test)]
 fn read_raw(text: &str, path: &std::path::Path) -> (RawConfig, Vec<String>) {
-	read_raw_doc(&shcl::Document::parse(text), path)
+	read_raw_doc(&shcl::Document::parse(text), path, &FileLines::SAME)
 }
 
 // Pull out every known key. The parser is forgiving, so a
@@ -3121,9 +3253,9 @@ fn read_raw(text: &str, path: &std::path::Path) -> (RawConfig, Vec<String>) {
 // document, and this needs no retry loop or leading-zero rewriting (`.25` is a
 // valid float here). Also returns what the read says about the file, for the
 // caller to print.
-fn read_raw_doc(doc: &shcl::Document, path: &std::path::Path) -> (RawConfig, Vec<String>) {
-	let said: Vec<String> = doc.diagnostics().iter().filter(|d| matches!(d.severity, shcl::Severity::Error)).map(|d| format!("{APP_NAME}: {} line {}: {} [{}]", path.display(), d.line, d.message, d.code)).collect();
-	let reader = Reader { doc, path, said: std::cell::RefCell::new(said) };
+fn read_raw_doc(doc: &shcl::Document, path: &std::path::Path, lines: &FileLines) -> (RawConfig, Vec<String>) {
+	let said: Vec<String> = doc.diagnostics().iter().filter(|d| matches!(d.severity, shcl::Severity::Error)).map(|d| format!("{APP_NAME}: {}{}: {} [{}]", path.display(), lines.cite(&[d.line]), d.message, d.code)).collect();
+	let reader = Reader { doc, path, lines, said: std::cell::RefCell::new(said) };
 	let raw = RawConfig { use_system_font: reader.read_bool("font.use_system_family"), use_system_font_size: reader.read_bool("font.use_system_size"), font_family: reader.read_string("font.family"), font_size: reader.read_f32("font.size"), line_height_scale: reader.read_f32("font.line_height_scale"), font_ignores_themes: reader.read_bool("font.ignore_themes"), scrollback: reader.read_usize("scroll.scrollback"), scroll_smooth: reader.read_bool("scroll.smooth"), scroll_ease_in_ms: reader.read_f32("scroll.ease_in_ms"), scroll_ramp_up_ms: reader.read_f32("scroll.ramp_up_ms"), scroll_single_screen_tau_ms: reader.read_f32("scroll.single_screen_tau_ms"), scroll_ramp_down_ms: reader.read_f32("scroll.ramp_down_ms"), scroll_ease_out_ms: reader.read_f32("scroll.ease_out_ms"), wheel_lines: reader.read_f32("scroll.wheel_lines"), alt_scroll_lines: reader.read_f32("scroll.alt_scroll_lines"), output_ease_lines: reader.read_f32("scroll.output_ease_lines"), smooth_scroll_apps: reader.read_bool("scroll.smooth_apps"), scrollbar: reader.read_bool("scroll.scrollbar.enabled"), scrollbar_thickness: reader.read_f32("scroll.scrollbar.thickness"), scrollbar_auto_hide: reader.read_bool("scroll.scrollbar.auto_hide"), minimap: reader.read_bool("scroll.minimap.enabled"), minimap_width: reader.read_f32("scroll.minimap.width"), minimap_tui_whitelist: reader.read_string("scroll.minimap.tui_process_whitelist"), margin: reader.read_f32("window.margin"), opacity: reader.read_f32("transparency.opacity"), transparent_background: reader.read_bool("transparency.enabled"), transparent_background_blur: reader.read_bool("transparency.blur_behind"), wallpaper_enabled: reader.read_bool("wallpaper.enabled"), wallpaper: reader.read_string("wallpaper.image"), wallpaper_fallback_builtin: reader.read_bool("wallpaper.fallback_builtin"), wallpaper_rotate_enabled: reader.read_bool("wallpaper.rotate.enabled"), wallpaper_folder: reader.read_string("wallpaper.rotate.folder"), wallpaper_rotate_random: reader.read_bool("wallpaper.rotate.random"), wallpaper_rotate_interval_s: reader.read_f32("wallpaper.rotate.interval_s"), wallpaper_opacity: reader.read_f32("wallpaper.opacity"), wallpaper_even: reader.read_f32("wallpaper.even_visibility"), wallpaper_default_fit: reader.read_string("wallpaper.default_fit"), wallpaper_honor_xmp: reader.read_bool("wallpaper.honor_xmp"), wallpaper_honor_xmp_look: reader.read_bool("wallpaper.honor_xmp_look"), wallpaper_blur: reader.read_f32("wallpaper.blur"), wallpaper_contrast_mask: reader.read_bool("wallpaper.contrast_mask.enabled"), wallpaper_contrast_mask_size: reader.read_f32("wallpaper.contrast_mask.size"), wallpaper_contrast_mask_strength: reader.read_f32("wallpaper.contrast_mask.strength"), wallpaper_contrast_mask_auto: reader.read_f32("wallpaper.contrast_mask.auto"), wallpaper_compression: reader.read_string("wallpaper.compression"), theme: reader.read_string("theme"), theme_mode: reader.read_string("theme_mode"), performance_automatic: reader.read_bool("performance.automatic"), performance_profile: reader.read_string("performance.profile"), performance_check_hardware: reader.read_bool("performance.check_hardware"), performance_check_next_run: reader.read_bool("performance.check_next_run"), performance_detect_remote: reader.read_bool("performance.detect_remote"), rated_hardware: reader.read_string("performance.rated_hardware"), text_scrim: reader.read_bool("text.scrim.enabled"), text_scrim_radius: reader.read_f32("text.scrim.radius"), text_scrim_softness: reader.read_f32("text.scrim.softness"), text_scrim_strength: reader.read_f32("text.scrim.strength"), text_outline: reader.read_f32("text.outline"), text_dark_on_light: reader.read_f32("text.dark_on_light"), text_scrim_ramp: reader.read_string("text.scrim.ramp"), text_scrim_function: reader.read_string("text.scrim.function"), text_scrim_regular_weight: reader.read_bool("text.scrim.regular_weight"), text_min_contrast: reader.read_f32("text.min_contrast"), color_emoji: reader.read_bool("text.color_emoji"), embolden_inverse: reader.read_bool("text.embolden_inverse"), cursor_scrim: reader.read_bool("cursor.scrim"), cursor_outline: reader.read_bool("cursor.outline"), cursor_size_height: reader.read_f32("cursor.size.height"), cursor_size_width: reader.read_f32("cursor.size.width"), cursor_blink: reader.read_bool("cursor.blink"), cursor_animation: reader.read_string("cursor.animation"), cursor_animation_resume_s: reader.read_f32("cursor.animation_resume_s"), cursor_animation_idle_stop_s: reader.read_f32("cursor.animation_idle_stop_s"), cursor_blink_rate_s: reader.read_f32("cursor.blink_rate_s"), remember_size: reader.read_bool("window.remember_size"), columns: reader.read_usize("window.columns"), rows: reader.read_usize("window.rows"), remember_per_monitor: reader.read_bool("window.remember_per_monitor"), remember_maximized: reader.read_bool("window.remember_maximized"), resize_on_zoom: reader.read_bool("window.resize_on_zoom"), hide_single_tab: reader.read_bool("window.hide_single_tab"), menu_bar: reader.read_bool("window.menu_bar"), new_tab_beside: reader.read_bool("window.new_tab_next_to_current"), tab_text: reader.read_tab_text(), title_shows_tab: reader.read_bool("window.title_shows_tab"), idle_release: reader.read_bool("window.idle_release"), idle_release_hidden_min: reader.read_usize("window.idle_release_hidden_min"), idle_release_min: reader.read_usize("window.idle_release_min"), software_rendering: reader.read_bool("window.software_rendering"), tab_regular_pct: reader.read_f32("window.tab_regular_width_pct"), tab_max_pct: reader.read_f32("window.tab_max_width_pct"), tab_tip_max_s: reader.read_f32("window.tab_tip_max_s"), remembered_columns: reader.read_usize("window.remembered_columns"), remembered_rows: reader.read_usize("window.remembered_rows"), remembered_maximized: reader.read_bool("window.remembered_maximized"), remembered_font_zoom: reader.read_i64("window.remembered_font_zoom"), monitor_sizes: read_monitor_sizes(&reader), word_separators: reader.read_string("selection.word_separators"), selection_pairs: reader.read_string("selection.pairs"), command_line: reader.read_string("shell.command_line"), startup_directory: reader.read_string("shell.startup_directory"), copy_on_select: reader.read_bool("shell.copy_on_select"), shell_integration: reader.read_bool("shell.integration"), bash_prompt: reader.read_bool("shell.bash_prompt"), term: reader.read_string("shell.term"), tmux_new_session: reader.read_bool("shell.tmux.always_new_session"), tmux_session_name: reader.read_string("shell.tmux.session_name"), tmux_on_close: reader.read_string("shell.tmux.on_close"), hyperlinks: reader.read_bool("hyperlinks.enabled"), hyperlink_open_command: reader.read_string("hyperlinks.open_command"), option_as_alt: reader.read_string("keys.option_as_alt"), colors: RawColors { background: reader.read_string("colors.background"), from_wallpaper: reader.read_bool("colors.from_wallpaper"), foreground: reader.read_string("colors.foreground"), cursor: reader.read_string("colors.cursor"), highlight: reader.read_string("colors.highlight"), focus: reader.read_string("colors.focus"), menu_background: reader.read_string("colors.menu_background"), menu_foreground: reader.read_string("colors.menu_foreground"), dialog_background: reader.read_string("colors.dialog_background"), dialog_foreground: reader.read_string("colors.dialog_foreground"), gutter: reader.read_string("colors.gutter"), scrollbar_thumb: reader.read_string("colors.scrollbar_thumb"), scrollbar_trough: reader.read_string("colors.scrollbar_trough") }, user_themes: read_user_themes(reader.doc), shells: read_shells(reader.doc), keys: read_keys(&reader) };
 	(raw, reader.said.into_inner())
 }
@@ -14466,6 +14598,54 @@ mod tests {
 		for cites in [format!("couldn't be read line {now} "), format!("line {now}: indentation"), format!("`window.opacity` line {} ", now - 1)] {
 			assert!(said.iter().any(|m| m.contains(&cites)), "{cites}: {said:?}");
 		}
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	// A launch whose save was refused reads the file through its rewrites in memory, and those drop the old `shell.default` the file still has, so every line it named below that was one too low. A write after it named them the same way.
+	// Test ID: dgegp
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_launch_names_the_line_where_the_file_has_it_after_a_refused_save() {
+		// renamed, dropped, added, moved, and a rename beside a dropped line
+		assert_eq!(file_lines("a\nold: 1\nb\ndefault: z\nc\n", "a\nnew: 1\nb\nc\nd\n"), [1, 2, 3, 5, 0]);
+		assert_eq!(file_lines("a\nm: 1\nb\nc\n", "a\nb\nc\n\tm: 1\n"), [1, 3, 4, 2]);
+		assert_eq!(file_lines("a\ndefault: z\nold: 1\nb\n", "a\nnew: 1\nb\n"), [1, 3, 4]);
+		assert_eq!(FileLines::between("a\n", "a\n").of(7), 7, "a file read as it is");
+
+		let _guard = super::test_config_lock();
+		let dir = crate::testdir::run_dir().join(format!("silkterm_launchline_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("config.shcl");
+		let mut doc = shcl::Document::parse(default_config());
+		write_shells(&mut doc, &[], &[shell_entry("bash", "/bin/bash"), shell_entry("zsh", "/bin/zsh")]);
+		doc.put_string("shell.default", "/bin/zsh");
+		std::fs::write(&path, format!("{}shell:\n\t\tnn: 1\n\too: 2\n", doc.to_canonical())).unwrap();
+		set_config_override(path.clone());
+		let _ = load();
+		let disk = std::fs::read_to_string(&path).unwrap();
+		assert!(shcl::Document::parse(&disk).get_string("shell.default").is_ok(), "the save has to be refused for this: {disk}");
+		let said = || LAUNCH_SAID.lock().unwrap().clone().map(|(_, said)| said).unwrap_or_default();
+		let at = |text: &str, line: &str| text.lines().position(|l| l == line).unwrap() + 1;
+		// every line a message names has what the message is about
+		let check = |text: &str, said: &[String]| {
+			let stray = at(text, "\too: 2");
+			for cites in [format!("couldn't be read line {stray} "), format!(" line {stray}: indentation")] {
+				assert!(said.iter().any(|m| m.contains(&cites)), "{cites}: {said:?}");
+			}
+			let unread: Vec<&String> = said.iter().filter(|m| m.contains("nothing reads `")).collect();
+			assert!(!unread.is_empty(), "{said:?}");
+			for m in unread {
+				let key = m.split('`').nth(1).unwrap().rsplit('.').next().unwrap();
+				let line: usize = m.split(" line ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+				assert!(text.lines().nth(line - 1).is_some_and(|l| l.trim_start().starts_with(key)), "{m}: {:?}", text.lines().nth(line - 1));
+			}
+		};
+		check(&disk, &said());
+
+		let above = format!("## typed by hand\n{disk}");
+		let restated = restated_launch_messages(&path, &above);
+		check(&above, &restated);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

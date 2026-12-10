@@ -2795,7 +2795,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - A launch's messages name a line one above where the file has it, after a refused save
 	- ID: 2026112612350000
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261126-123500
 	- Opened by: CC
@@ -2805,6 +2805,16 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Reproduced: 20261126, on b23 with the beta4 Linux build.
 	- Possible cause: The launch reads the file through `loaded_text`, which drops the old `shell.default` in memory. The refused save left it in the file, so every line below it is numbered one too low.
 	- Expected behavior: The messages name each line where the file has it.
+	- Actual cause: As the possible cause says. Every message a launch prints about the file numbers lines of the text it read, and that's the file through the rewrites it couldn't write, which can add, drop or move lines. A later write's restated messages did the same.
+	- Actual fix: The launch matches the lines of the text it read to the file's lines, and every message names the file's line. A line the rewrite changed in place, such as a renamed key, names the line it came from. A line the file doesn't have names none.
+	- Swept: every launch message that names a line: the unreadable lines, unquoted colors, keys set twice, keys nothing reads, the hotkey messages, the values that can't be used, and shcl's own errors. The messages a later write restates go the same way. The refused save notice already reads the file as it is. The not-UTF-8 message names lines of the old file, which the kept copy has, so it's right as it is. Other uses of the rewritten text report no lines.
+	- Test case: dgegp `a_launch_names_the_line_where_the_file_has_it_after_a_refused_save`. It failed on the unfixed code, naming `shell.nn` at the line above it, and passes now.
+	- Verified: dgegp, and the quick run's fmt, clippy, tests and docs areas.
+	- Branch: dec10b-2026112612350000
+	- Commit: 7f2c5c14
+	- Acceptance signoff: Self-closed: the test fails without the fix and passes with it, and nothing is left to judge.
+	- Closed: 20261210-093200
+	- Closed reason: Done
 
 - A pre-nesting file's look settings stop applying after it converts
 	- ID: 2026111917532694
