@@ -158,7 +158,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
 	- ID: 2026120908410002
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Avg
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -173,14 +173,25 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
 	- Decisions:
 		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: A new entry the list puts above an existing one still rewrites the whole list, since shcl adds a new block at the end. That only happens when this window moved something too.
 	- Notes:
 		- Code review 20261209 item 2.
 		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `write_shells` compared the file's keys with the list's in order, so any change of length read as a reorder, and every entry was taken out and written again.
+	- Actual fix: The list is written again whole only when the entries that stay change order, or a new one would go above an old one. Otherwise a dropped entry's block is removed, a new one is added at the end, and the rest are edited where they are.
+	- Swept: Themes edit in place since 685388af. Monitor sizes set each number in place. The `kept` block is the program's own. The other `write_shells` callers, the launch's regrown file, the 2.x rebuild and the `shell.default` adoption, go through the same check.
+	- Verified: dgdfv failed with the old reorder check and passes with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfv `a_new_shell_leaves_the_other_entries_comments_alone`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161315
+	- Closed reason: Done
 
 - Setting a value back to its default in Settings drops the comment at the end of its line
 	- ID: 2026120908410005
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -193,14 +204,25 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Sweep: `disabled_text` comments the line out and keeps the note.
 	- Decisions:
 		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: The template's line, with the note after it, rather than the default value set in place. A value set in place would pin today's default, which the knobs update stopped storing on purpose.
 	- Notes:
 		- Code review 20261209 item 5.
 		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `reverted_text` put the template's line in place of the value's whole line, note included, and dropped the line outright when the template's commented line was already beside it.
+	- Actual fix: A note after the value is kept after the template's line. A value with a note keeps its line even beside the template's own, so 2 commented lines can stand for one setting. The template's own trailing comment, such as `## Default`, isn't taken for a note.
+	- Swept: `disabled_text` keeps the note. `refresh_superseded_default` leaves a line with a note alone. The 2.x and pre-nesting rebuild drops an old trailing note on purpose, since the template's comments describe the setting there. `with_setting_value` keeps it.
+	- Verified: dgdfx and dgdfy failed with the note ignored and pass with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfx `a_value_set_back_to_its_default_keeps_its_note`, and dgdfy `a_save_at_the_default_keeps_the_values_note` through a save.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261209-161327
+	- Closed reason: Done
 
 - A new shell whose key the settings file already has replaces that entry
 	- ID: 2026120908410006
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -214,9 +236,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
 	- Decisions:
 		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
+		- 20261209: A new entry with the same command as the file's entry under its key is the same shell, as when 2 windows' scans find one program, so it keeps the file's copy rather than adding a second. dd5fn pins that.
+		- 20261209: A save from the background scan, outside Settings, doesn't read the file again after a moved key. The window has the right list after the next peer notice or launch, and the scan's duplicate check drops a second copy of one program.
 	- Notes:
 		- Code review 20261209 item 6.
 		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. A new entry's key was checked only against the list the window loaded, so the save merged it into the file's entry of that key. A block with no command wasn't read at all.
+	- Actual fix: `shells_to_save` checks a new entry's key against every block in the file at save time, and moves it to the next free one, such as `python_2`, the way the list numbers a second shell of one name. The window and an open Settings dialog read the file again after a save that moved a key, through the flag themes already use.
+	- Swept: Themes use `theme::free_slug` the same way since 685388af. Monitor sizes are keyed by the monitor, so a shared key is the same monitor. Hotkeys have fixed keys.
+	- Verified: dgdfw failed with the key check taken out, where the other window's Python was written over, and passes with the fix. dd5fn still passes. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfw `a_new_shell_keeps_off_a_key_the_file_already_has`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161327
+	- Closed reason: Done
 
 - PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
 	- ID: 2026120816532870

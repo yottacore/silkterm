@@ -397,11 +397,15 @@ fn unique_slug(title: &str, existing: &[ShellEntry]) -> String {
 		trimmed => trimmed,
 	}
 	.to_string();
-	let taken = |s: &str| existing.iter().any(|e| e.slug == s);
-	if !taken(&base) {
-		return base;
+	free_slug(&base, |s| existing.iter().any(|e| e.slug == s))
+}
+
+/// `base`, or the first of `base_2`, `base_3` and on that isn't `taken`. A save uses it too, for a new entry whose key the file already has.
+pub(crate) fn free_slug(base: &str, taken: impl Fn(&str) -> bool) -> String {
+	if !taken(base) {
+		return base.to_string();
 	}
-	(2..=u32::from(u16::MAX)).map(|n| format!("{base}_{n}")).find(|slug| !taken(slug)).unwrap_or(base)
+	(2..=u32::from(u16::MAX)).map(|n| format!("{base}_{n}")).find(|slug| !taken(slug)).unwrap_or_else(|| base.to_string())
 }
 
 // Follow a resolved path to the real file, and case-fold it on Windows where 2
