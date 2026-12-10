@@ -34,6 +34,20 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ## Issues
 
+- A cicd GUI step left its Xvfb on :99 running after the run ended
+	- ID: 2026120918044456
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-180444
+	- Opened by:
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
+	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
+	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
+	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
+
 - Add a contributor license agreement, like nano-git-db's
 	- ID: 2026101906582193
 	- Type: Task
