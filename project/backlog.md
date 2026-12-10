@@ -312,7 +312,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Wayland: check a hidden window lets go on GNOME and KDE
 	- ID: 2026120816385516
 	- Type: Task
-	- Status: Queued
+	- Status: Closed
 	- Priority: Avg
 	- Opened: 20261208-163855
 	- Opened by: CC
@@ -322,6 +322,15 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Requirements:
 		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
 	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
+	- Test environment: headless gnome-shell 49.10 (mutter 49.8) and kwin_wayland 6.7.6 with its virtual backend, in a Fedora 43 container, with software rendering
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows per desktop, waits of 1 and 240 minutes. On both GNOME and KDE, a minimized window and one moved to the second workspace each logged "occluded, as the desktop says" within 3 to 6 s and let go 60 s after it. Brought back, each logged "no longer occluded" and took its device back. A window left on screen stayed unoccluded until the screen was locked, then logged it and let go 60 s later. On GNOME the check made the shell's own lock screen, since with no display manager the shell doesn't make one.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs gnome-shell and KWin in an image of their own, about 630 MB, and takes about 3 minutes per desktop, which is past what a full run may add. The check is `wlsuspend/run.bash` in the private tools folder.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `wlsuspend/run.bash`, 11 checks per desktop, by hand.
+	- Branch: dec9-2026120816385516
+	- Acceptance signoff: Self-closed: every case the item names passed on both desktops, with the stand-in it names. No code changed.
+	- Closed: 20261209-170304
+	- Closed reason: Done
 
 - Release notes: downloads table at the top, under `## Downloads`
 	- ID: 2026120818220132
