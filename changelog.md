@@ -22,6 +22,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Other work
 -->
 
+## v1.0.0-rc.1 - 2026-12-10
+
+### Notes
+
+- This is the first release candidate for 1.0.
+
+### Changed
+
+- Windows that are out of sight give back their GPU memory and keep it given back, even while their shell prints.
+
+- On X11, a window on screen no longer stops drawing because of its desktop number, and a see-through overlay no longer counts as covering it.
+
+- Adding or removing a shell, or setting a value back to its default, keeps the comments in the settings file.
+
+- A few rare cases where a settings save or backup could overwrite another file or a shell entry are fixed.
+
+- The one-line Linux installer no longer exits without installing when there's no terminal to ask from.
+
+- On Windows, file associations recover from an interrupted registry write.
+
+- Messages at launch about the settings file name the line where the file has it.
+
+- Release notes list the downloads first, by OS and CPU.
+
 ## v1.0.0-beta4 - 2026-11-26
 
 ### Notes
