@@ -10,8 +10,11 @@
 //! [`Scratch`] gives, right under its base, with no link on the way, owned by
 //! us and on the base's filesystem, which the removal never leaves. A run
 //! folder is removed only with this process's owner mark in it.
+//!
+//! A folder is held open from its checks to its removal, and on unix it's walked by descriptor, so a link swapped in after the checks is never followed.
 
 use crate::time;
+use held::Held;
 use std::cell::Cell;
 use std::fs::{self, Metadata};
 use std::io::{self, ErrorKind, Write as _};
@@ -28,6 +31,7 @@ static RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 thread_local! {
 	static EXPECTING_PANIC: Cell<bool> = const { Cell::new(false) };
+	static BEFORE_REMOVAL: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
 }
 
 #[derive(Debug)]
@@ -138,6 +142,12 @@ pub fn catch_expected_panic<R>(body: impl FnOnce() -> R + std::panic::UnwindSafe
 	caught
 }
 
+/// For a test that changes a folder between its checks and its removal: [`remove_if_owned`] and [`safe_remove`] call `seam` with the folder's path on this thread once the checks pass. `None` takes it out.
+#[doc(hidden)]
+pub fn before_removal(seam: Option<fn(&Path)>) {
+	BEFORE_REMOVAL.set(seam);
+}
+
 /// A new run folder, `<base>/<stamp>_<NNN>`, mode 0700 on unix. A taken name
 /// counts up, so a folder or link planted at a name that's easy to guess is
 /// never adopted.
@@ -203,17 +213,23 @@ pub fn remove_if_owned(dir: &Path, project: &str, token: &str) -> Removal {
 	if !meta.is_dir() {
 		return Removal::NotOurs("not a folder");
 	}
-	let marker = dir.join(owner_file(project));
-	if !fs::symlink_metadata(&marker).is_ok_and(|meta| meta.is_file()) {
-		return Removal::NotOurs("no owner mark");
-	}
-	let Ok(text) = fs::read_to_string(&marker) else {
-		return Removal::NotOurs("owner mark unreadable");
+	let folder = match Held::open(dir, &meta) {
+		Ok(folder) => folder,
+		Err(e) if e.kind() == ErrorKind::NotFound => return Removal::NotOurs("it is gone"),
+		Err(e) => return Removal::Failed(e),
+	};
+	let text = match folder.read_file(&owner_file(project)) {
+		Ok(text) => text,
+		Err(e) if e.kind() == ErrorKind::NotFound => return Removal::NotOurs("no owner mark"),
+		Err(_) => return Removal::NotOurs("owner mark unreadable"),
 	};
 	if text.lines().next().map(str::trim) != Some(token) {
 		return Removal::NotOurs("another run's owner mark");
 	}
-	match remove_tree(dir, &meta, device(&meta)) {
+	if let Some(seam) = BEFORE_REMOVAL.get() {
+		seam(dir);
+	}
+	match folder.remove() {
 		Ok(()) => Removal::Removed,
 		Err(e) => Removal::Failed(e),
 	}
@@ -371,7 +387,11 @@ pub fn safe_remove(dir: &Path, base: &Path, prefix: &str) -> io::Result<()> {
 	if !owned_by_us(&meta) {
 		return refuse("not ours");
 	}
-	remove_tree(dir, &meta, device(&meta))
+	let folder = Held::open(dir, &meta)?;
+	if let Some(seam) = BEFORE_REMOVAL.get() {
+		seam(dir);
+	}
+	folder.remove()
 }
 
 // The base as itself, with no link in it, so a scratch path under it
@@ -407,27 +427,6 @@ fn pid_of(name: &str, prefix: &str) -> Option<u32> {
 	pid.parse().ok()
 }
 
-fn remove_tree(dir: &Path, meta: &Metadata, root_device: u64) -> io::Result<()> {
-	if device(meta) != root_device {
-		return Err(io::Error::other(format!("not removed, {} is on another filesystem", dir.display())));
-	}
-	make_listable(dir, meta)?;
-	for entry in fs::read_dir(dir)? {
-		let path = entry?.path();
-		let inner = fs::symlink_metadata(&path)?;
-		if inner.is_dir() && !is_link(&inner) {
-			remove_tree(&path, &inner, root_device)?;
-		} else if let Err(e) = fs::remove_file(&path) {
-			// a link to a folder on Windows is removed as a folder
-			if !(cfg!(windows) && is_link(&inner)) {
-				return Err(e);
-			}
-			fs::remove_dir(&path)?;
-		}
-	}
-	fs::remove_dir(dir)
-}
-
 fn is_link(meta: &Metadata) -> bool {
 	#[cfg(windows)]
 	{
@@ -438,34 +437,6 @@ fn is_link(meta: &Metadata) -> bool {
 		}
 	}
 	meta.file_type().is_symlink()
-}
-
-#[cfg(unix)]
-fn device(meta: &Metadata) -> u64 {
-	use std::os::unix::fs::MetadataExt as _;
-	meta.dev()
-}
-
-// Windows has no stable device number, so the same-filesystem check is unix only.
-#[cfg(not(unix))]
-fn device(_meta: &Metadata) -> u64 {
-	0
-}
-
-// A test can leave a folder it made read-only.
-#[cfg(unix)]
-fn make_listable(dir: &Path, meta: &Metadata) -> io::Result<()> {
-	use std::os::unix::fs::PermissionsExt as _;
-	if meta.permissions().mode() & 0o700 != 0o700 {
-		fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-	}
-	Ok(())
-}
-
-#[cfg(not(unix))]
-#[allow(clippy::unnecessary_wraps, reason = "matches the unix one")]
-fn make_listable(_dir: &Path, _meta: &Metadata) -> io::Result<()> {
-	Ok(())
 }
 
 #[cfg(unix)]
@@ -494,4 +465,179 @@ fn effective_uid() -> u32 {
 #[cfg(not(unix))]
 fn owned_by_us(_meta: &Metadata) -> bool {
 	true
+}
+
+// A folder held open from its checks to its removal, read and emptied through its own descriptor. A link swapped in after the checks is never opened, and a folder on another filesystem is left (2026120908410009).
+#[cfg(all(unix, not(miri)))]
+mod held {
+	use std::ffi::{CStr, CString, OsStr};
+	use std::fs::{self, File, Metadata};
+	use std::io::{self, ErrorKind, Read as _};
+	use std::os::fd::{AsRawFd as _, FromRawFd as _, IntoRawFd as _, OwnedFd};
+	use std::os::unix::ffi::OsStrExt as _;
+	use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
+	use std::path::Path;
+
+	pub(super) struct Held {
+		parent: File,
+		name: CString,
+		dir: File,
+	}
+
+	impl Held {
+		/// `meta` is what the checks read by path, and the folder opened has to be that one.
+		pub(super) fn open(path: &Path, meta: &Metadata) -> io::Result<Held> {
+			let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+				return Err(io::Error::other(format!("not removed, {} has no parent", path.display())));
+			};
+			let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+			let parent = fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY).open(parent)?;
+			let name = c_name(name)?;
+			let dir = open_dir_at(&parent, &name)?;
+			let now = dir.metadata()?;
+			if now.dev() != meta.dev() || now.ino() != meta.ino() {
+				return Err(io::Error::other(format!("not removed, {} changed while it was checked", path.display())));
+			}
+			Ok(Held { parent, name, dir })
+		}
+
+		/// A regular file right in the folder. `NotFound` for a link or anything else at the name.
+		pub(super) fn read_file(&self, name: &str) -> io::Result<String> {
+			let name = c_name(OsStr::new(name))?;
+			// O_NONBLOCK so a fifo at the name can't hang the open
+			// SAFETY: the folder's descriptor is open for as long as self, and name is a NUL-terminated string.
+			let fd = unsafe { libc::openat(self.dir.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+			let mut file = match owned(fd) {
+				Ok(fd) => File::from(fd),
+				Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(io::Error::new(ErrorKind::NotFound, "a link")),
+				Err(e) => return Err(e),
+			};
+			if !file.metadata()?.is_file() {
+				return Err(io::Error::new(ErrorKind::NotFound, "not a file"));
+			}
+			let mut text = String::new();
+			file.read_to_string(&mut text)?;
+			Ok(text)
+		}
+
+		pub(super) fn remove(self) -> io::Result<()> {
+			let device = self.dir.metadata()?.dev();
+			empty(&self.dir, device)?;
+			// Whatever is at the name now has to be an empty folder for this to take it.
+			unlink_at(&self.parent, &self.name, libc::AT_REMOVEDIR)
+		}
+	}
+
+	fn empty(dir: &File, device: u64) -> io::Result<()> {
+		let meta = dir.metadata()?;
+		if meta.dev() != device {
+			return Err(io::Error::other("not removed, a folder in it is on another filesystem"));
+		}
+		// a test can leave a folder it made read-only
+		if meta.mode() & 0o700 != 0o700 {
+			dir.set_permissions(fs::Permissions::from_mode(0o700))?;
+		}
+		for name in names(dir)? {
+			match open_dir_at(dir, &name) {
+				Ok(inner) => {
+					empty(&inner, device)?;
+					unlink_at(dir, &name, libc::AT_REMOVEDIR)?;
+				}
+				Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => unlink_at(dir, &name, 0)?,
+				Err(e) => return Err(e),
+			}
+		}
+		Ok(())
+	}
+
+	// A folder its owner can't read is made readable first, without following a link at the name. Where the C library can't do that (glibc before 2.32), the folder is left.
+	fn open_dir_at(parent: &File, name: &CStr) -> io::Result<File> {
+		let open = || {
+			// SAFETY: parent is an open descriptor, and name is a NUL-terminated string.
+			owned(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) }).map(File::from)
+		};
+		match open() {
+			Err(e) if e.kind() == ErrorKind::PermissionDenied => {
+				// SAFETY: as above.
+				if unsafe { libc::fchmodat(parent.as_raw_fd(), name.as_ptr(), 0o700, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+					return Err(e);
+				}
+				open()
+			}
+			opened => opened,
+		}
+	}
+
+	// Read through a descriptor of its own on the same folder, so the listing can't come from whatever is at the path now. A read error ends the list early, and the folder's removal then fails as not empty.
+	fn names(dir: &File) -> io::Result<Vec<CString>> {
+		let here = open_dir_at(dir, c".")?;
+		// SAFETY: here is an open folder descriptor, and fdopendir takes it over only when it succeeds.
+		let stream = unsafe { libc::fdopendir(here.as_raw_fd()) };
+		if stream.is_null() {
+			return Err(io::Error::last_os_error());
+		}
+		let _ = here.into_raw_fd();
+		let mut names = Vec::new();
+		loop {
+			// SAFETY: stream is open until the closedir below.
+			let entry = unsafe { libc::readdir(stream) };
+			if entry.is_null() {
+				break;
+			}
+			// SAFETY: readdir's entry stays valid until the next readdir on the stream, and d_name is NUL-terminated.
+			let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+			if name != c"." && name != c".." {
+				names.push(name.to_owned());
+			}
+		}
+		// SAFETY: stream came from fdopendir and isn't used again.
+		unsafe { libc::closedir(stream) };
+		Ok(names)
+	}
+
+	fn unlink_at(dir: &File, name: &CStr, flags: libc::c_int) -> io::Result<()> {
+		// SAFETY: dir is an open descriptor, and name is a NUL-terminated string.
+		if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+	}
+
+	fn owned(fd: libc::c_int) -> io::Result<OwnedFd> {
+		if fd < 0 {
+			return Err(io::Error::last_os_error());
+		}
+		// SAFETY: a descriptor openat just returned, owned by nothing else.
+		Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+	}
+
+	fn c_name(name: &OsStr) -> io::Result<CString> {
+		CString::new(name.as_bytes()).map_err(|_| io::Error::new(ErrorKind::InvalidInput, "a NUL in a name"))
+	}
+}
+
+// std's remove_dir_all works through handles on Windows and opens a junction as itself, so one swapped in is removed as a link. Under Miri it goes by path, which only tests reach.
+#[cfg(any(not(unix), miri))]
+mod held {
+	use std::fs::{self, Metadata};
+	use std::io::{self, ErrorKind};
+	use std::path::{Path, PathBuf};
+
+	pub(super) struct Held(PathBuf);
+
+	impl Held {
+		#[allow(clippy::unnecessary_wraps, reason = "matches the unix one")]
+		pub(super) fn open(path: &Path, _meta: &Metadata) -> io::Result<Held> {
+			Ok(Held(path.to_path_buf()))
+		}
+
+		pub(super) fn read_file(&self, name: &str) -> io::Result<String> {
+			let path = self.0.join(name);
+			if !fs::symlink_metadata(&path)?.is_file() {
+				return Err(io::Error::new(ErrorKind::NotFound, "not a file"));
+			}
+			fs::read_to_string(path)
+		}
+
+		pub(super) fn remove(self) -> io::Result<()> {
+			fs::remove_dir_all(&self.0)
+		}
+	}
 }

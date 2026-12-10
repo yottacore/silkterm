@@ -34,6 +34,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ## Issues
 
+- Adopting an old config can replace a config written at the new place meanwhile
+	- ID: 2026120916322716
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261209-163227
+	- Opened by: CC
+	- Related IDs: 2026111914450006
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
+	- Expected behavior: The move never replaces a file at the native name.
+	- Reproduced: No. Found by reading, while fixing 2026111914450006.
+	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
+
 - X11: check a window on another desktop lets go under KWin
 	- ID: 2026120915501138
 	- Type: Task
@@ -2606,7 +2621,9 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
 	- ID: 2026120908410009
 	- Type: Bug
-	- Status: Queued
+	- Status: Waiting on automated testing
+	- Needs local test suite run?: The Miri step, for dgdgm and dgdgn, which take std's removal by path under Miri.
+	- Needs external testing: The unit tests on a Windows box, where the removal is now std's `remove_dir_all`: dgdgm and dgdgn with a junction, plus dde3p and dde3s.
 	- Severity: Avg
 	- Opened: 20261209-084100
 	- Opened by: CC
@@ -2617,8 +2634,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Reproduced: 20261209, with a copy of the removal and the swap made between the check and the walk. The target's file was deleted.
 	- Origin: 131c0181, 20261201. A regression from the toolkit move. Not seen by an earlier round. Confirmed with a copy of the code.
 	- Sweep: `safe_remove`, `Scratch::drop`, and `sweep` check and then walk by path the same way. `make_listable` follows a link too.
+	- Swept: `safe_remove`, which `Scratch::drop` and `sweep` call, goes through the same held folder. `make_listable` is gone, and a mode change goes through the descriptor, or `fchmodat` without following a link. `only_marks` only reads. The scripts' own removal guards weren't touched.
+	- Actual cause: The checks read the folder by path, and the removal walked the same path again, so a link put at the name in between was followed.
+	- Actual fix: The folder is opened once without following a link, and has to be the one the checks read. The owner mark is read through it. On unix it's emptied by descriptor, and a link inside is never opened. On Windows the removal is std's `remove_dir_all`, as before the toolkit move, which opens a junction as itself.
 	- Decisions:
 		- 20261209: rc.2, since it touches only test runs and needs another local user working against it.
+		- 20261209: A walk by descriptor rather than `remove_dir_all` on unix, since that one doesn't make a read-only folder writable or stay on one filesystem. The toolkit takes `libc` on unix for it.
+		- 20261209: Fixed in this repo's toolkit copy. The shared copy in 0_common is the same file and needs the same change, then a re-copy to the other projects that have it.
+		- 20261209: Under Miri the removal is std's by path, since Miri has no `openat`. Only tests reach it there.
+		- 20261209: A folder its owner can't read is made readable only through `fchmodat` without following a link. Where the C library can't do that, as glibc before 2.32, the folder is left and the removal fails.
+	- Verified: 20261209. dgdgm and dgdgn failed on the old walk, with a seam added there, since the link's target was emptied. Both pass with the fix. dgdgp fails with the readable step taken out. The quick gate passed, 1555 unit tests included.
+	- Branch: dec9-2026120908410009
+	- Commit: 26b2a367
+	- Test case: dgdgm `a_run_folder_swapped_for_a_link_after_its_checks_is_not_followed`, dgdgn `a_scratch_folder_swapped_for_a_link_after_its_checks_is_not_followed`, and dgdgp `a_run_folder_with_folders_a_test_locked_is_removed`, all new.
 	- Notes:
 		- Code review 20261209 item 9.
 		- Detail: `detail_backlog.md`, under this ID.
@@ -3172,7 +3200,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - A config backup can overwrite a file that appears at its name
 	- ID: 2026111914450006
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261119-144500
 	- Opened by: CC
@@ -3180,7 +3208,19 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target version: rc.2
 	- Incorrect behavior: `backup_aside` in `config.rs` checks that the `.bak` name is free and then renames onto it. A file made at that name in between is overwritten.
 	- Expected behavior: The backup never replaces an existing file, as `backup_copy` already does with an exclusive create.
-	- Reproduced: No. Found by reading `config.rs`.
+	- Reproduced: 20261209, with a seam between the check and the move. A backup made at the name there was overwritten.
+	- Actual cause: The name was checked free and the config was then renamed onto it, and a rename replaces whatever is there.
+	- Actual fix: The name is claimed with an exclusive create first, and the rename only replaces that empty claim. A failed move takes the claim away.
+	- Swept: `keep_beta1_config` checked and renamed the same way, and now goes through the same code. `adopt_config_with` checks that the native config is missing and renames onto it, but a claim there would be read as a config, so it's 2026120916322716. The rename in `replace.rs` replaces its target on purpose.
+	- Decisions:
+		- 20261209: A claim file rather than a rename that refuses to replace, which is a different call on Linux, macOS and Windows and fails on some filesystems. A writer that ignores what's at the name can still clobber the claim, as it could any file.
+	- Verified: 20261209. dgdgr fails with the old free name check and passes with the fix. The 290 config and testdir tests pass, and so did the quick gate.
+	- Branch: dec9-2026120908410009
+	- Commit: 26b2a367
+	- Test case: dgdgr `a_reset_never_moves_onto_a_backup_made_meanwhile`, new.
+	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
+	- Closed: 20261209-163247
+	- Closed reason: Done
 	- Notes:
 		- Code fixup 20261119.
 

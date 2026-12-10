@@ -3875,6 +3875,8 @@ const RESTORE_PAUSE: std::time::Duration = std::time::Duration::from_millis(100)
 #[cfg(test)]
 thread_local! {
 	static RESTORE_PAUSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+	// Runs in move_to_free_name between picking the name and the move, for a test that makes a file there.
+	static MOVE_ASIDE_SEAM: std::cell::Cell<Option<fn(&std::path::Path)>> = const { std::cell::Cell::new(None) };
 }
 
 // Move a config aside to the first free `.bak` name, so doing it twice never
@@ -3884,23 +3886,44 @@ fn backup_aside(path: &std::path::Path) -> Option<PathBuf> {
 		return None;
 	}
 	let name = path.file_name()?.to_string_lossy().into_owned();
-	let backup = (1u32..=BACKUPS_MAX)
-		.map(|n| match n {
-			1 => path.with_file_name(format!("{name}.bak")),
-			_ => path.with_file_name(format!("{name}.bak{n}")),
-		})
-		.find(|candidate| !candidate.exists());
-	let Some(backup) = backup else {
-		eprintln!("{APP_NAME}: {BACKUPS_MAX} config backups already in {}; clear some out first", path.display());
-		return None;
-	};
-	match std::fs::rename(path, &backup) {
-		Ok(()) => Some(backup),
+	let names = (1u32..=BACKUPS_MAX).map(|n| match n {
+		1 => path.with_file_name(format!("{name}.bak")),
+		_ => path.with_file_name(format!("{name}.bak{n}")),
+	});
+	match move_to_free_name(path, names) {
+		Ok(Some(backup)) => Some(backup),
+		Ok(None) => {
+			eprintln!("{APP_NAME}: {BACKUPS_MAX} config backups already in {}; clear some out first", path.display());
+			None
+		}
 		Err(e) => {
 			eprintln!("{APP_NAME}: couldn't move {} aside: {e}", path.display());
 			None
 		}
 	}
+}
+
+// Moves a file to the first of `names` that nothing is at, or None when all are taken. The name is claimed with an exclusive create first, as backup_copy does, so the rename only replaces that empty claim and never a file made at the name meanwhile.
+fn move_to_free_name(from: &std::path::Path, names: impl IntoIterator<Item = PathBuf>) -> std::io::Result<Option<PathBuf>> {
+	for name in names {
+		match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
+			Ok(_) => {}
+			Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+			Err(e) => return Err(e),
+		}
+		#[cfg(test)]
+		if let Some(seam) = MOVE_ASIDE_SEAM.get() {
+			seam(from);
+		}
+		return match std::fs::rename(from, &name) {
+			Ok(()) => Ok(Some(name)),
+			Err(e) => {
+				let _ = std::fs::remove_file(&name);
+				Err(e)
+			}
+		};
+	}
+	Ok(None)
 }
 
 // Copy a config to the first free `.bak` name, for a rewrite that leaves the
@@ -6771,13 +6794,11 @@ fn import_beta1_config_from(native: &std::path::Path, olds: Vec<PathBuf>) {
 fn keep_beta1_config(old: &std::path::Path) -> Option<PathBuf> {
 	let stem = old.file_stem()?.to_string_lossy().into_owned();
 	let (stamp, _) = local_stamp();
-	let kept = (1..=BACKUPS_MAX)
-		.map(|attempt| {
-			let again = if attempt > 1 { format!("_{attempt}") } else { String::new() };
-			old.with_file_name(format!("{stem}_backup_{stamp}_beta1{again}.toml"))
-		})
-		.find(|name| name.symlink_metadata().is_err())?;
-	std::fs::rename(old, &kept).ok().map(|()| kept)
+	let names = (1..=BACKUPS_MAX).map(|attempt| {
+		let again = if attempt > 1 { format!("_{attempt}") } else { String::new() };
+		old.with_file_name(format!("{stem}_backup_{stamp}_beta1{again}.toml"))
+	});
+	move_to_free_name(old, names).ok().flatten()
 }
 
 // The template with every beta1 setting this build still has. Its flat names
@@ -14205,6 +14226,31 @@ mod tests {
 		assert_eq!(read("config.shcl.bak2"), "b");
 
 		assert_eq!(reset_config(), None);
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	// A conversion that backs up the same config while a reset is moving it aside keeps its copy.
+	// Test ID: dgdgr
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_reset_never_moves_onto_a_backup_made_meanwhile() {
+		fn copy_meanwhile(path: &std::path::Path) {
+			assert!(super::backup_copy(path, b"copied").is_some());
+		}
+		let _guard = super::test_config_lock();
+		let _ = settings();
+		let dir = crate::testdir::run_dir().join(format!("silkterm_reset_race_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).unwrap();
+		let path = dir.join("config.shcl");
+		set_config_override(path.clone());
+		std::fs::write(&path, "moved").unwrap();
+		super::MOVE_ASIDE_SEAM.set(Some(copy_meanwhile));
+		let moved_to = reset_config();
+		super::MOVE_ASIDE_SEAM.set(None);
+		let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+		let backups = [read("config.shcl.bak"), read("config.shcl.bak2")];
+		assert!(backups.contains(&"moved".to_string()) && backups.contains(&"copied".to_string()), "{moved_to:?} {backups:?}");
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

@@ -260,6 +260,68 @@ mod tests {
 		std::fs::remove_dir_all(&base).unwrap();
 	}
 
+	// Test ID: dgdgp
+	#[test]
+	#[cfg(unix)]
+	#[cfg_attr(miri, ignore = "under Miri the removal goes by path, with no mode change")]
+	fn a_run_folder_with_folders_a_test_locked_is_removed() {
+		use std::os::unix::fs::PermissionsExt as _;
+		let (base, dir, token) = marked_folder("locked");
+		for (name, mode) in [("no_write", 0o555), ("no_read", 0o311), ("nothing", 0o000)] {
+			let inner = dir.join(name);
+			std::fs::create_dir(&inner).unwrap();
+			std::fs::write(inner.join("file"), "x").unwrap();
+			std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(mode)).unwrap();
+		}
+		std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+		let got = remove_if_owned(&dir, "silkterm", &token);
+		assert!(matches!(got, Removal::Removed), "{got:?}");
+		assert!(std::fs::symlink_metadata(&dir).is_err());
+		std::fs::remove_dir_all(&base).unwrap();
+	}
+
+	// Moves the folder away and puts a link to the base's "elsewhere" at its name, as another user who owns the base could between the checks and the removal.
+	fn swap_for_link(dir: &Path) {
+		let base = dir.parent().unwrap();
+		std::fs::rename(dir, base.join("moved")).unwrap();
+		link_folder(&base.join("elsewhere"), dir);
+	}
+
+	// A base with a folder that holds a file, for swap_for_link to point at.
+	fn elsewhere(base: &Path) -> PathBuf {
+		let target = base.join("elsewhere");
+		std::fs::create_dir(&target).unwrap();
+		std::fs::write(target.join("file"), "x").unwrap();
+		target
+	}
+
+	// Test ID: dgdgm
+	#[test]
+	fn a_run_folder_swapped_for_a_link_after_its_checks_is_not_followed() {
+		let (base, dir, token) = marked_folder("late_swap");
+		std::fs::write(dir.join("ours"), "x").unwrap();
+		let target = elsewhere(&base);
+		toolkit::testdir::before_removal(Some(swap_for_link));
+		let got = remove_if_owned(&dir, "silkterm", &token);
+		toolkit::testdir::before_removal(None);
+		assert!(target.join("file").is_file(), "the link's target was emptied: {got:?}");
+		std::fs::remove_dir_all(&base).unwrap();
+	}
+
+	// Test ID: dgdgn
+	#[test]
+	fn a_scratch_folder_swapped_for_a_link_after_its_checks_is_not_followed() {
+		let base = base_for("scratch_swap");
+		let target = elsewhere(&base);
+		let scratch = toolkit::testdir::Scratch::new(&base, "silkterm_swap_", "late").unwrap();
+		std::fs::write(scratch.join("ours"), "x").unwrap();
+		toolkit::testdir::before_removal(Some(swap_for_link));
+		drop(scratch);
+		toolkit::testdir::before_removal(None);
+		assert!(target.join("file").is_file(), "the link's target was emptied");
+		std::fs::remove_dir_all(&base).unwrap();
+	}
+
 	// Started on its own by cicd/tests/testdir/run.bash, which checks the folder
 	// is kept and named. Does nothing in a normal run.
 	// Test ID: dde3t
