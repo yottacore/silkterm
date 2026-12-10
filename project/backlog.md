@@ -4274,7 +4274,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Opened by: CC
 	- Parent ID: 2026100907341818
 	- Target OS: All
-	- Target version: rc.2
+	- Target version: none
 	- Requirements:
 		- The 16 rows a profile sets follow the automatic settings design, with the Profile dropdown as their presets group control. This also brings the list and on or off controls the design describes.
 	- Notes:
@@ -4294,7 +4294,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 				- A: Keep them.
 		- 20261009: It's held. The Settings dialog is going to be rethought again, so the first 3 questions wait for that.
 	- Decisions:
-		- 20261210: JC kept it Deferred, so it's out of rc.1. Target version moved from rc.1 to rc.2.
+		- 20261210: JC: deferred indefinitely, so it's out of rc.1 and has no target version.
 
 - Windows Terminal handoff
 	- ID: 2026092810510800
