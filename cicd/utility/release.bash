@@ -10,7 +10,9 @@
 ##	   4. --push: push main + the tag
 ##	   5. --publish: also attach cicd/artifacts/release/* to a GitHub Release
 ##	      as plain uploads (gh CLI; no Actions)
-##	   6. --publish, when the private repo is beside this one: its release follows
+##	   6. --publish, when the private repo is beside this one: its release follows.
+##	      Its checks run before the tag, so one it would refuse stops this release
+##	      too. It's skipped when that repo can't be written from here.
 ##	- Syntax:
 ##	  cicd/utility/release.bash [--push] [--publish] [-y]
 ##	  With no flags it tags only and prints the remaining steps.
@@ -126,10 +128,37 @@ if ((doPublish)); then
 	notes="$(RELEASE_CHANGELOG="${root}/changelog.md" fReleaseNotes "${slug}" "${tag}" "${EXE_NAME}" "${ver}" "${buildId}" "${assets[@]}")"
 fi
 
+## fPrivateCheck <private release.bash> <public root>: its dry run. Returns 0 when it would pass, 3 with its skip line when that repo can't be written from here, and 1 with why when it would fail.
+fPrivateCheck(){
+	local out rc=0
+	out="$("${1}" --public "${2}" --dry-run 2>&1)" || rc=$?
+	case "${rc}" in
+		0) return 0 ;;
+		3) echo "${out##*$'\n'}"; return 3 ;;
+		*) echo "${out}"; return 1 ;;
+	esac
+}
+## Like cicd.bash --long, this takes the private repo only when it's checked out beside this one. Its release links back to this one, so it goes second, but its checks go first: a Mac build it would refuse after this release was out left a tag that a rerun refuses.
+privRelease=""; privSays="no"
+if ((doPublish)); then
+	privRelease="$(cd "${root}/../.." && pwd)/${PRIVATE_DIR}/repo/cicd/release.bash"
+	if [[ -x "${privRelease}" ]]; then
+		privRc=0; privWhy="$(fPrivateCheck "${privRelease}" "${root}")" || privRc=$?
+		case "${privRc}" in
+			0) privSays="yes, its checks pass" ;;
+			3) privSays="skipped - ${privWhy#private release: }"; privRelease="" ;;
+			*) fEcho_Clean "${privWhy}" >&2; fDie "the private release would fail, so nothing was tagged" ;;
+		esac
+	else
+		privRelease=""
+	fi
+fi
+
 fEcho_Clean
 fEcho_Clean "Release ${tag} from $(git rev-parse --short HEAD) on main${buildId:+, build ${buildId}}"
 fEcho_Clean "Artifacts:"; ls -1 "${artDir}/${EXE_NAME}-${ver}-"* | sed 's/^/  /'
 fEcho_Clean "Push: ${doPush}  Publish (gh): ${doPublish}"
+((! doPublish)) || fEcho_Clean "Private release: ${privSays}"
 if ((! assumeYes)); then read -r -p "Proceed? [y/N] " a; [[ "${a}" == [yY]* ]] || exit 1; fi
 
 ## 3. Tag the merge.
@@ -156,10 +185,9 @@ if ((doPublish)); then
 	fRemoteGh release create "${tag}" --repo "${slug}" --title "${APP_NAME} ${ver}" --notes "${notes}" \
 		"${prerelease[@]}" "${assets[@]}"
 	fEcho_Clean "GitHub Release ${tag} created with artifacts${prerelease:+ (pre-release)}"
-	## Like cicd.bash --long, this takes the private repo only when it's checked out beside this one. Its release links back to this one, so it goes second.
-	privRelease="$(cd "${root}/../.." && pwd)/${PRIVATE_DIR}/repo/cicd/release.bash"
-	if [[ -x "${privRelease}" ]]; then
-		"${privRelease}" --public "${root}" || fDie "the private release failed; ${tag} is published here, so rerun ${privRelease} --public ${root} once it's fixed"
+	if [[ -n "${privRelease}" ]]; then
+		privRc=0; "${privRelease}" --public "${root}" || privRc=$?
+		((privRc == 0 || privRc == 3)) || fDie "the private release failed; ${tag} is published here, so rerun ${privRelease} --public ${root} once it's fixed"
 	fi
 elif ((doPush)); then
 	fEcho_Clean "next (optional): gh release create ${tag} ${prerelease[*]} ${artDir}/${EXE_NAME}-${ver}-*"
@@ -171,3 +199,4 @@ fi
 ##		- 20261126: The notes start with the version's changelog section.
 ##		- 20261208: Refuses a release without the ARM64 binaries, which only --long or --arm builds.
 ##		- 20261208: --publish runs the private repo's release after this one, when it's beside this repo.
+##		- 20261210: The private release's checks run before the tag, and a private repo that can't be written from here is skipped.

@@ -119,6 +119,32 @@ fCheck "one with both is accepted" test -z "$(fMissingArm armArt 1.0)"
 unset CROSS_TARGETS
 fCheck "and a config with no cross targets wants none" test -z "$(fMissingArm armArt-none 1.0)"
 
+## The private release's checks run as a dry run before the tag, so a Mac build it would refuse stops the public release too, and a private repo that can't be written from here is skipped. A release went out once with its private half refused, and the tag then stopped a rerun.
+eval "$(sed -n '/^fPrivateCheck(){/,/^}/p' "${root}/utility/release.bash")"
+fCheck "release.bash has the private check" test -n "$(declare -F fPrivateCheck)"
+privAt="$(grep -n 'fPrivateCheck "${privRelease}"' "${root}/utility/release.bash" | head -1 | cut -d: -f1 || true)"
+tagAt="$(grep -n '^git tag -a' "${root}/utility/release.bash" | head -1 | cut -d: -f1 || true)"
+fCheck "and runs it before the tag" test -n "${privAt}" -a -n "${tagAt}" -a "${privAt:-0}" -lt "${tagAt:-0}"
+fakePriv="${work}/priv-release.bash"
+fFakePriv(){ printf '#!/bin/sh
+echo "$*" > "%s/priv-args"
+%s
+' "${work}" "${1}" > "${fakePriv}"; chmod +x "${fakePriv}"; }
+privRc=0; privOut=""
+fPriv(){ privRc=0; privOut="$(fPrivateCheck "${fakePriv}" /the/public/root)" || privRc=$?; }
+fFakePriv 'echo "release v1 in x/y"; exit 0'
+fPriv
+fCheck "a private release that would pass goes ahead" test "${privRc}" = 0
+fCheck "and was asked for a dry run" test "$(cat "${work}/priv-args")" = "--public /the/public/root --dry-run"
+fFakePriv 'echo "a line before"; echo "private release: skipped, since x/y can'"'"'t be written from here"; exit 3'
+fPriv
+fCheck "one that can't be written is skipped" test "${privRc}" = 3
+fCheck "and says why, on one line" test "${privOut}" = "private release: skipped, since x/y can't be written from here"
+fFakePriv 'echo "private release: no silkterm-1-macos-arm64 in /dist" >&2; exit 1'
+fPriv
+fCheck "one that would fail stops the release" test "${privRc}" = 1
+fCheck "and says why" bash -c '[[ "$1" == *"no silkterm-1-macos-arm64"* ]]' _ "${privOut}"
+
 ## The release notes name the build, read out of the binary's --version by
 ## release.bash's own pattern, lifted here so the two can't drift apart.
 pattern="$(sed -n "s/^[[:space:]]*buildId=.*sed -n '\\(.*\\)' || true)\"$/\\1/p" "${root}/utility/release.bash")"
@@ -215,3 +241,4 @@ echo "all passed"
 ##		- 20260908 JC: Created.
 ##		- 20260917 JC: The installers' own verify functions, and install.ps1 through verify-sign.ps1.
 ##		- 20261208: The ARM64 binaries are looked for by name.
+##		- 20261210: The private release's dry run before the tag.
