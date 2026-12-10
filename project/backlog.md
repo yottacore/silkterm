@@ -76,7 +76,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - X11: check a window on another desktop lets go under KWin
 	- ID: 2026120915501138
 	- Type: Task
-	- Status: Queued
+	- Status: Closed
 	- Severity: Avg
 	- Opened: 20261209-155011
 	- Opened by: CC
@@ -85,6 +85,17 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target version: rc.1
 	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
 	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
+	- Test environment: kwin_x11 6.3.6 on Xvfb in a Debian 13 container, compositing on through OpenGL with software rendering, 2 desktops
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows, waits of 1 and 240 minutes. A window sent to the second desktop stayed mapped, logged "on another desktop", and let go 60 s later. Brought back, it logged "seen again" and took its device back. A window left on the current desktop kept its device past 80 s. Once the current desktop was switched away from it, it stayed mapped, logged "on another desktop", let go 61 s later, and took its device back once switched back. A minimized window let go at 60 s.
+		- Control: a build with the KWin name check made to never match failed 4 of those checks. Neither window on another desktop let go.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs kwin_x11 in an image of its own, about 1.1 GB, and takes about 3 minutes, as with 2026120816385516. The check is `kwinx11/run.bash` in the private tools folder.
+	- Note: 20261209, KWin 6.3 here unmapped a minimized window, so it logs "unmapped, as on another desktop" rather than "minimized". It lets go on time either way.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `kwinx11/run.bash`, 11 checks, by hand.
+	- Branch: dec10-2026120915501138
+	- Acceptance signoff: Self-closed: every case the item names passed under KWin with the stand-in it names, and the control failed. No code changed.
+	- Closed: 20261209-184200
+	- Closed reason: Done
 
 - A cicd GUI step left its Xvfb on :99 running after the run ended
 	- ID: 2026120918044456
