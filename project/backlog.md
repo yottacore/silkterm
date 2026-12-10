@@ -124,7 +124,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 - Adopting an old config can replace a config written at the new place meanwhile
 	- ID: 2026120916322716
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: Low
 	- Opened: 20261209-163227
 	- Opened by: CC
@@ -133,8 +133,21 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target version: rc.2
 	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
 	- Expected behavior: The move never replaces a file at the native name.
-	- Reproduced: No. Found by reading, while fixing 2026111914450006.
+	- Reproduced: 20261209, with a seam between the check and the move. A config written at the native name there was replaced by the old one.
 	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
+	- Actual cause: The native name was checked free and the old config was then renamed onto it, and a rename replaces whatever is there.
+	- Decisions:
+		- 20261209: A hard link to the native name, then removing the old name, rather than a rename that refuses to replace. A hard link never replaces its target on any platform, and `write_new_file` already uses it that way. A filesystem with no hard links, or a move across volumes, takes the existing copy path, which never replaces a file either.
+		- 20261209: A crash between the link and the remove leaves the same file under both names. The next launch uses the native one and says the old one is being ignored, as it does for any 2 configs.
+	- Actual fix: The old config is hard linked to the native name and then removed. When something is already there, the link fails, and the launch keeps that file and says the old one is being ignored.
+	- Swept: The only other rename onto a name checked free in config.rs is `move_to_free_name`, which `backup_aside` and `keep_beta1_config` go through, fixed with a claim in 2026111914450006. `write_new_file` and `copy_whole` already link or create new.
+	- Verified: 20261209. dgdmg fails with the old rename and passes with the fix. dfeh1, the quick gate in all 5 areas (1557 unit tests), and clippy for Windows and macOS pass. The tests ran on Linux only, and the code has no platform branch.
+	- Branch: dec10-2026120916322716
+	- Commit: 12866baf
+	- Test case: dgdmg `adopting_an_old_config_never_replaces_one_written_meanwhile`, new.
+	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
+	- Closed: 20261209-183041
+	- Closed reason: Done
 
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
