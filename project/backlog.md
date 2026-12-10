@@ -1120,7 +1120,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- ID: 2026111715155480
 	- Type: Feature
 	- Status: Closed
-	- Needs external testing: On b26, at a shell prompt under `cat -v`, with the Option key setting on Left acts as Alt: left Option+f shows `^[f`, right Option+f still shows the composed character, and the change works without a restart. Set back to Types special characters, left Option+f types the composed character again. The rig is `b26_optmeta.bash` in the private tools folder.
 	- Priority: Avg
 	- Opened: 20261117-151554
 	- Opened by: CC
@@ -1148,6 +1147,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Swept: the one `encode` caller in `app.rs`, and the window attributes, which only the terminal window sets. The Settings dialog's own windows don't take shell keys.
 	- Verified: The unit suite on Linux, 1516 tests, and the quick gate. clippy for macOS and Windows is clean. None of it ran on a Mac.
 		- 20261119: On b26 at 2a97eb46, release build, US layout, reading the bytes the shell got. With Left acts as Alt, left Option+f sent ESC f and right Option+f typed "ƒ". Set to Types special characters through `--reload-settings`, both sides typed "ƒ". With Both act as Alt, both sent ESC f. It was the same window the whole time.
+		- 20261210: Verified: `b26_optmeta.bash` on b26 at dev ada51c23, release build, macOS 15.8.3, US layout, all 6 checks passed. Left: `1b 66` then `c6 92`. Off: `c6 92` on both sides. Both: `1b 66` on both sides. The settings changed in one running window.
 	- Branch: nov18-2026111715155480
 	- Commit: a162ca4d, df3b970e
 	- Acceptance signoff: Self-closed: passed on b26 for each side and each choice, with the setting changed in a running window.
@@ -4272,8 +4272,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Today the profile is stored, "Choose automatically" picks it from a hardware test, a slow display steps it down for the session, Remote lays itself over it for the session, and the rows keep the user's own values under it for Custom to bring back. Under the design nothing is stored for a group, and no value is kept while automatic.
 	- Progress log:
 		- 20261009: Q: Is automatic for each row the rated profile's value, so the step down and Remote still reach every row left automatic?
-			- JC asked for it in plainer words.
-			- Q: A row with nothing stored needs a value to use. Should that be its value in the profile the program picks on its own: the one the hardware test rated, a step lower while the display is slow, or Standard terminal under Remote? Then the step down and Remote keep reaching every row that is still automatic. The other way is a fixed value, like the High profile's, and then the step down and Remote need another way in.
+			- A row with nothing stored needs a value to use. Should that be its value in the profile the program picks on its own: the one the hardware test rated, a step lower while the display is slow, or Standard terminal under Remote? Then the step down and Remote keep reaching every row that is still automatic. The other way is a fixed value, like the High profile's, and then the step down and Remote need another way in.
 		- 20261009: Q: Does picking a profile store each row's value, so a later step down no longer reaches them, or make them automatic under that profile?
 			- A: JC pointed to the design doc. It says so already: "A preset picked: every member stores that preset's value", in the specification and in the table under "Changing a setting". So picking Low stores Low's values in all 16 rows, and from then on the step down and Remote no longer reach them.
 		- 20261009: Q: Where does "Choose automatically" go, given a group has one control?
