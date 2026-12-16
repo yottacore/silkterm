@@ -2685,6 +2685,24 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- install.bash fails where BusyBox wget is the only downloader
+	- ID: 2026121610101784
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261216-101017
+	- Opened by: CC
+	- Target OS: Linux
+	- Version and build: installer 1.3.4
+	- Target version: rc.2
+	- Steps to reproduce: As root on Alpine, or anything else with BusyBox and no curl, run `bash install.bash --yes`.
+	- Incorrect behavior: It stops with "couldn't read the release list", says to check the network, and prints BusyBox's usage text.
+	- Expected behavior: It installs with BusyBox wget, or says plainly that it needs curl or GNU wget.
+	- Reproduced: 20261216, as root in the `bash:3.2` image, which is Alpine with BusyBox and no curl. tuksnap's copy fails the same way, and it installed fine once curl was added.
+	- Possible cause: The wget calls pass `--content-on-error`, `--https-only`, and `--show-progress`, which only GNU wget has.
+	- Estimated effort: Low
+	- Sweep: Every project whose installer was copied from this one. tuksnap has it as 2026121610071000.
+
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
 	- Type: Feature
