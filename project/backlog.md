@@ -211,17 +211,6 @@ Round target: rc.1
 	- Prereq IDs: 2026122123464004
 	- 20261221: The retry failed its check too, on quoted paths, so nothing from it was merged. The work is on wip/dec21-1-2026122118102802, and what's left is in 2026122123464004.
 
-- Solid bar progress meters have very faint lines between the blocks
-	- ID: 2026122210501101
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261222-105011
-	- Opened by: JC
-	- Related IDs: 2026122210501102
-	- Target version: rc.1
-	- Incorrect behavior: Solid bar progress meters: the blocks don't joint perfectly. There are some very faint lines in between.
-
 - The Wayland clipboard test's double-click check fails now and then
 	- ID: 2026122209131201
 	- Type: Bug
@@ -919,33 +908,6 @@ Round target: rc.1
 	- Notes:
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
-
-- Draw the powerline separators in SilkTerm instead of taking them from a font
-	- ID: 2026122210501102
-	- Type: Enhancement
-	- Status: Queued
-	- Priority: Avg
-	- Opened: 20261222-105011
-	- Opened by: CC
-	- Related IDs: 2026122210501101, 2026122210501103
-	- Target version: rc.1
-	- Requirements:
-		- U+E0B0 to U+E0B3 fill the whole cell and meet the colored blocks beside them without a gap.
-		- `text.min_contrast` leaves their color alone, so an arrow matches its block.
-
-- A powerline style for the git-aware prompts in bash and PowerShell
-	- ID: 2026122210501103
-	- Type: Feature
-	- Status: Queued
-	- Priority: Avg
-	- Opened: 20261222-105011
-	- Opened by: JC
-	- Related IDs: 2026122210501102
-	- Target version: rc.1
-	- Requirements:
-		- The git-aware prompt uses the powerline font background shapes, like [powerline-shell](https://github.com/b-ryan/powerline-shell).
-		- In Settings, it defaults to powerline if the font is available.
-		- If the font isn't available, add a small button, something like "show install command". It opens a dialog with the command and a "copy to clipboard" icon.
 
 - On X11, a hotkey over an open menu opens another X connection, and the window waits on it
 	- ID: 2026122202102939
@@ -5706,6 +5668,29 @@ Round target: rc.1
 	- Closed: 20261004-194634
 	- Closed reason: Done
 
+- Solid bar progress meters have very faint lines between the blocks
+	- ID: 2026122210501101
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-105011
+	- Opened by: JC
+	- Related IDs: 2026122210501102
+	- Target version: rc.1
+	- Incorrect behavior: Solid bar progress meters: the blocks don't joint perfectly. There are some very faint lines in between.
+	- Reproduced: Yes, 20261222 on b23. In a bar of full blocks, the joints were about 18 of 255 levels darker than the bar.
+	- Actual cause: The blocks came from the font. A cell is a fraction of a pixel wide, so each block had a soft edge where it met the next.
+	- Actual fix: The block elements are drawn as quads that share their edges with the cells beside them. They're in `cellshapes.rs`.
+	- Decisions:
+		- 20261222: All the solid block characters are drawn this way, half and quarter blocks included, since they had the same lines. The 3 shades stay with the font.
+	- Verified: 20261222 on b23 in a window. The joints are within 1 level of the bar, which is the dither.
+	- Branch: powerline
+	- Commit: 39a9f496
+	- Test case: dgzfe, dgzff, dgzfg
+	- Acceptance signoff: Self-closed: measured before and after in a real window.
+	- Closed: 20261222-111331
+	- Closed reason: Done
+
 - The safe removal guard takes HOST_TEMP when its name ends in a line break
 	- ID: 2026122203494082
 	- Type: Bug
@@ -8390,6 +8375,52 @@ Round target: rc.1
 	- Acceptance signoff: JC, 20261013.
 	- Closed: 20261013
 	- Closed reason: Moot
+
+- Draw the powerline separators in SilkTerm instead of taking them from a font
+	- ID: 2026122210501102
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261222-105011
+	- Opened by: CC
+	- Related IDs: 2026122210501101, 2026122210501103
+	- Target version: rc.1
+	- Requirements:
+		- U+E0B0 to U+E0B3 fill the whole cell and meet the colored blocks beside them without a gap.
+		- `text.min_contrast` leaves their color alone, so an arrow matches its block.
+	- Verified: 20261222 on b23 in a window. Before, an arrow between 2 close colors came out near white. Now each one matches its block, with no gap.
+	- Branch: powerline
+	- Commit: 39a9f496, dbfc60fb
+	- Test case: dgzft, dgzfe, dgzfg, ddj83
+	- Acceptance signoff: Self-closed: seen before and after in a real window, and each test fails with its part broken.
+	- Closed: 20261222-111331
+	- Closed reason: Done
+
+- A powerline style for the git-aware prompts in bash and PowerShell
+	- ID: 2026122210501103
+	- Type: Feature
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261222-105011
+	- Opened by: JC
+	- Related IDs: 2026122210501102
+	- Target version: rc.1
+	- Requirements:
+		- The git-aware prompt uses the powerline font background shapes, like [powerline-shell](https://github.com/b-ryan/powerline-shell).
+		- In Settings, it defaults to powerline if the font is available.
+		- If the font isn't available, add a small button, something like "show install command". It opens a dialog with the command and a "copy to clipboard" icon.
+	- Decisions:
+		- 20261222: JC: SilkTerm draws the separators itself, so any font works. The font check, the install button, and its dialog were dropped.
+		- 20261222: Powerline is the default for both prompts. The bash prompt itself is still off by default.
+		- 20261222: The style applies only to panes in SilkTerm. PowerShell's profile loads in other terminals too, where the font may not have the arrows.
+	- Actual fix: `shell.prompt_style`, and "Git-aware prompt style" on the Shell tab. The bash half was made in x9ps1-git first, then copied here.
+	- Verified: 20261222 on b23 in a window, in bash with both styles and in PowerShell 7.6. Windows PowerShell 5.1 and Git Bash weren't run.
+	- Branch: powerline
+	- Commit: dbfc60fb
+	- Test case: dgzfn, dgzfp
+	- Acceptance signoff: Self-closed: seen in real windows, and the tests fail with the code broken.
+	- Closed: 20261222-111331
+	- Closed reason: Done
 
 - Automatic text color: the block cursor is fainter on a black background
 	- ID: 2026122200073453

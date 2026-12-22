@@ -32,6 +32,7 @@
 	- [The Settings dialog](#the-settings-dialog)
 	- [The shell list and how it is filled](#the-shell-list-and-how-it-is-filled)
 	- [What a pane's shell inherits](#what-a-panes-shell-inherits)
+	- [Block characters and powerline separators are drawn, not typeset (2026-12-22)](#block-characters-and-powerline-separators-are-drawn-not-typeset-2026-12-22)
 	- [A prompt is offered to bash, never installed (2026-08-30)](#a-prompt-is-offered-to-bash-never-installed-2026-08-30)
 	- [Opening files from Explorer on Windows (2026-09-30)](#opening-files-from-explorer-on-windows-2026-09-30)
 	- [One tip system, 4 places that draw it (2026-08-30)](#one-tip-system-4-places-that-draw-it-2026-08-30)
