@@ -8425,7 +8425,7 @@ Round target: rc.1
 		- 20261222: JC: SilkTerm draws the separators itself, so any font works. The font check, the install button, and its dialog were dropped.
 		- 20261222: Powerline is the default for both prompts. The bash prompt itself is still off by default.
 		- 20261222: JC: The path block is dark blue with light text. It's a fixed color, since a theme's own blue is often light.
-		- 20261222: JC: The path block is a softer pastel blue, still with light text. This replaces the dark blue.
+		- 20261222: JC: The path block is a softer pastel blue, still with light text. It's an RGB color, since the 256 have no dark pastel blue. This replaces the dark blue.
 		- 20261222: JC: The day of the week is before the time. It's in both styles, so they show the same things.
 		- 20261222: JC: The style row is indented under the bash prompt's in Settings.
 		- 20261222: The style applies only to panes in SilkTerm. PowerShell's profile loads in other terminals too, where the font may not have the arrows.
