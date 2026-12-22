@@ -174,7 +174,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
 				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
 				# a fixed soft blue, since a theme's own blue can be too light for the text
-				, @('48;5;67', 97, $dir)
+				, @('48;2;64;98;146', 97, $dir)
 			)
 			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
 			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }

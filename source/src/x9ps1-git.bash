@@ -414,7 +414,7 @@ function fX9ps1Git_Build() {
 		if [[ "${blockBranchBg}" == "42" ]]; then branchText="${onLight}"; fi
 		fX9ps1Git_AddBlock blocks blockBg 100         "${onDark}"  "${Time24}"
 		fX9ps1Git_AddBlock blocks blockBg "${hostBg}" "${hostText}"  "${UserName}@${HostName}"
-		fX9ps1Git_AddBlock blocks blockBg "48;5;67"   "${onDark}"  "${WorkingDir}"
+		fX9ps1Git_AddBlock blocks blockBg "48;2;64;98;146" "${onDark}"  "${WorkingDir}"
 		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg 45 "${onDark}" "${blockRepo}"; fi
 		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${branchText}" "${blockBranch}"; fi
 		fX9ps1Git_EndBlocks blocks "${blockBg}"

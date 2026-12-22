@@ -853,7 +853,7 @@ mod tests {
 			for text in [&inside, &plain] {
 				assert!(["Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat ", "Sun "].iter().any(|day| text.contains(day)), "{program}: no day: {text:?}");
 			}
-			assert!(inside.contains("[0;97;48;5;67m"), "{program}: the path block: {inside:?}");
+			assert!(inside.contains("[0;97;48;2;64;98;146m"), "{program}: the path block: {inside:?}");
 			// each piece is `<codes>m<text>`, and an arrow's text color is the background before it, less 10
 			let mut last = String::new();
 			for piece in inside.split("\u{1b}[").filter(|piece| !piece.starts_with("0m")) {
