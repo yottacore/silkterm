@@ -211,6 +211,17 @@ Round target: rc.1
 	- Prereq IDs: 2026122123464004
 	- 20261221: The retry failed its check too, on quoted paths, so nothing from it was merged. The work is on wip/dec21-1-2026122118102802, and what's left is in 2026122123464004.
 
+- Solid bar progress meters have very faint lines between the blocks
+	- ID: 2026122210501101
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-105011
+	- Opened by: JC
+	- Related IDs: 2026122210501102
+	- Target version: rc.1
+	- Incorrect behavior: Solid bar progress meters: the blocks don't joint perfectly. There are some very faint lines in between.
+
 - The Wayland clipboard test's double-click check fails now and then
 	- ID: 2026122209131201
 	- Type: Bug
@@ -908,6 +919,33 @@ Round target: rc.1
 	- Notes:
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
+
+- Draw the powerline separators in SilkTerm instead of taking them from a font
+	- ID: 2026122210501102
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261222-105011
+	- Opened by: CC
+	- Related IDs: 2026122210501101, 2026122210501103
+	- Target version: rc.1
+	- Requirements:
+		- U+E0B0 to U+E0B3 fill the whole cell and meet the colored blocks beside them without a gap.
+		- `text.min_contrast` leaves their color alone, so an arrow matches its block.
+
+- A powerline style for the git-aware prompts in bash and PowerShell
+	- ID: 2026122210501103
+	- Type: Feature
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261222-105011
+	- Opened by: JC
+	- Related IDs: 2026122210501102
+	- Target version: rc.1
+	- Requirements:
+		- The git-aware prompt uses the powerline font background shapes, like [powerline-shell](https://github.com/b-ryan/powerline-shell).
+		- In Settings, it defaults to powerline if the font is available.
+		- If the font isn't available, add a small button, something like "show install command". It opens a dialog with the command and a "copy to clipboard" icon.
 
 - On X11, a hotkey over an open menu opens another X connection, and the window waits on it
 	- ID: 2026122202102939
