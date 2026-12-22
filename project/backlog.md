@@ -2675,8 +2675,8 @@ Round target: rc.1
 		- 20261222: Fixed in the program rather than by moving the test's pointer, since anyone using the arrow keys can meet it.
 		- 20261222: A move counts once it reaches another whole pixel. The report that comes with the focus drops the fraction a real move has, so an exact compare would miss it.
 	- Test case: dgyne `cicd/tests/find/run.bash` ("a hotkey left the row the arrow keys picked"), dgzby `a_pointer_told_where_it_already_was_went_nowhere`, and dgzbz `a_resting_pointer_leaves_an_open_list_alone`.
-	- Branch: dec21-1-2026122208583950
-	- Commit: 6aee2b0f
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
 	- Closed: 20261222-091809
 	- Closed reason: Done
@@ -2698,8 +2698,8 @@ Round target: rc.1
 	- Decisions:
 		- 20261222: ab_glyph moves to 0.2.33 along with owned_ttf_parser 0.25.3, since no release that isn't yanked builds with 0.2.32. Only those 2 lock entries change.
 	- Actual fix: ab_glyph 0.2.32 -> 0.2.33 and owned_ttf_parser 0.25.1 -> 0.25.3 in Cargo.lock.
-	- Branch: dec21-1
-	- Commit: 935ea602
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Verified: 20261222. The advisory, license, ban, and source checks, de5jx, defme, `--backlog-run-quick` with all 5 areas, and a release build pass.
 	- Test case: de5jx and defme, which failed on the old lock.
 	- Acceptance signoff: Self-closed: mechanical dependency bump, and the failing checks pass.
@@ -2730,8 +2730,8 @@ Round target: rc.1
 	- Swept: The one wheel handler over the text covers the scrollback, mouse reports, and arrow keys, and the tab strip already took either direction. The dialogs keep the sideways scroll with Shift, as Mac windows do.
 	- Test case: dgys8 `shift_and_the_wheel_go_up_and_down_on_macos`. It fails without the fix and passes with it.
 	- Needs hand testing: On b26, turn a real mouse's wheel with Shift held. Up scrolls back, and down returns. Then swipe up and down on the touchpad with Shift held, which should scroll too. If it doesn't, the system turns swipes as well, and `unturn_wheel` has to cover them.
-	- Branch: dec21-1-2026122122254711
-	- Commit: c60f09a5, d55439c0
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Verified: 20261221, on Linux only. In a window taking the macOS path, Shift with a sideways notch sent the arrow keys on the alt screen, but didn't send anything to a mouse program. A sideways swipe with Shift didn't send anything. The Linux build ignored the sideways notch.
 	- Verified: 20261222, on b26, at 8b52304d. With Shift held, a sideways notch up went back 3 lines and one down returned. It did the same with a program taking the mouse, which got no report. Without Shift, the same notches did nothing. The events were sent by a program, not a real wheel.
 	- Acceptance signoff: Self-closed: the check on b26 passed, and failed on the build from before. A real wheel is left as a hand test.
@@ -2763,10 +2763,10 @@ Round target: rc.1
 		- 20261221: One slow notch of a plain mouse on macOS scrolls Wheel lines in the scrollback, as the setting says. It was 1 line.
 	- Swept: every caller of `Scroll::wheel`: the wheel, a page by the scrollbar track, and a selection dragged past the edge, which now asks the wheel whether there's room left. The same fix covers a slow swipe or a hi-res wheel on Linux and Windows. With smooth scrolling off, steps under half a line were lost, and now add up.
 	- Related IDs: 2026122122254711
-	- Branch: dec21-1-2026112016030012
+	- Branch: dec21
 	- Test case: dgyqn `a_touchpad_swipe_goes_as_far_as_the_fingers` and dgyqp `parts_of_a_notch_add_up_to_the_notch`, both failing before the fix. dgyqq `tracked_text_stays_under_the_fingers` and dgyqr `the_wheel_says_when_it_has_nowhere_to_go`, each failing with its part of the fix taken out.
 	- Needs hand testing: On b26, swipe slowly, then flick, in SilkTerm and in Terminal.app side by side, in the scrollback and in `vim` with the mouse on. Both should move about as far, and the text should stay under the fingers.
-	- Commit: 43d6c799
+	- Commit: a65d09f1
 	- Verified: 20261221, on Linux only. On Wayland, 2-pixel steps 300 ms apart moved the text 2 lines for 2.2 lines of travel, where the build before went 12. Frame by frame, a steady swipe and whole notches move exactly as they did before. In 6,000 random gestures the text never ended more than a line from the fingers for each turn, and always came to rest on a line.
 	- 20261221: At least 1 step per event is a likely part of this, so 2026112016030013 goes first.
 	- Verified: 20261222, on b26 with macOS 15.8.3, at 8b52304d. A line is 13.5 points at the default font size. In the scrollback, 60 steps of 2 points went 9 lines, both 50 ms and 8 ms apart, and 20 steps 300 ms apart went 3. A mouse program got 8 reports, and 20 sideways steps added none. `less` moved 8 lines, and a plain notch 3. The events were sent by a program, not a real touchpad.
@@ -4116,8 +4116,8 @@ Round target: rc.1
 	- Note: 20261222, the cursor on black measured 1.99:1, from 2.54:1. It's fainter but still easy to find. 2026122200073453 looked at getting it back, and closed with it as it is.
 	- Swept: `derive` in autotheme.rs is the only place text color is worked out from a picture. The wallpaper design doc, the glossary, the flyover help, and the config template were checked for the old rule.
 	- Needs hand testing: Whether the new text looks right over a dark wallpaper and a light one.
-	- Branch: dec21-1
-	- Commit: 74d00e9f
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Test case: `on_black_the_text_is_the_themes_color_a_little_dimmer` (dgytq), `a_bright_patch_in_a_dark_picture_stops_the_easing` (dgytr), `dark_text_on_paper_eases_much_less_than_light_text_on_black` (dgyts), `the_easing_never_costs_the_floor_or_jumps` (dgytt), `no_theme_eases_past_its_limit_or_loses_its_cursor_text` (dgyv6), and `a_speck_of_light_leaves_the_easing_on_and_a_patch_ends_it` (dgyv7).
 	- Acceptance signoff: Self-closed: the tests pin what was asked for, and only the look is left to judge.
 	- Closed: 20261221-235902
@@ -5690,8 +5690,8 @@ Round target: rc.1
 	- Verified: 20261222. dehwp fails 10 checks with the old code and passes with the new. Over about 172,000 made-up cases the guard took nothing the one on dec21-1 refuses, and it refuses in bash 3.2 too. The quick gate and the cleanup, hooks, ci-mac, and container tests pass.
 	- Verified: 20261222. Each of the 4 files, put back alone, fails its own checks in dehwp. Over about 155,000 new made-up cases the guard took nothing the one on dec21-1 refuses. install.bash's folder and the resolver also work in bash 3.2. The end of a test run had no check, so dehwp has one now, and it fails with the old `_testdir.bash`.
 	- Test case: dehwp `cicd/tests/saferm/run.bash`.
-	- Branch: dec21-1-2026121610101784
-	- Commit: a74ab056
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
 	- Closed: 20261222-040750
 	- Closed reason: Done
@@ -5721,8 +5721,8 @@ Round target: rc.1
 	- Verified: 20261222. dehwp fails 15 checks with the old guard, a folder left in the clone among them, and passes with the new one. The hooks test and the quick gate pass. All of it used a stand-in for cygpath, on Linux.
 	- Verified: 20261222. On Linux, over about 142,000 made-up cases, the guard never gave a different result from the one on dec21-1. With HOST_TEMP as a drive path, over about 230,000 more, it took nothing that one refuses for the same folder. In the 94,000 of those where the stricter results were sorted, each was for a HOST_TEMP that starts with `//` or a name with a line break in it. dehwp passes, and fails the same 15 checks with the old guard. Drive paths resolve in bash 3.2 too. Still with a stand-in for cygpath.
 	- Test case: dehwp `cicd/tests/saferm/run.bash`.
-	- Branch: dec21-1-2026122203465989
-	- Commit: e6a6afc8, 5cec7bda
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Verified: 20261222, in Git Bash on b29w. With HOST_TEMP as `C:\...`, `C:/...`, with a backslash at the end, and as `/c/...`, the run folder was made in HOST_TEMP and removed, and nothing was left in the clone. The guard refused HOST_TEMP and the project's folder in it under both their `/tmp` and `/c` names. The pre-commit hook formatted a staged file and left nothing behind. dehwp has a stand-in for that mkdir, and 6 of its checks fail without the second fix.
 	- Acceptance signoff: Self-closed: the check in Git Bash on b29w passed.
 	- Closed: 20261222-063800
@@ -5750,8 +5750,8 @@ Round target: rc.1
 	- Verified: 20261222. The check passes in ddazx. With the temp dir read-only, `cargo test -p toolkit` fails on this branch, and with `--tests` it passes. Both forms list the same Rust tests. ddazx still fails its 2 rotate checks on this host, which is 2026121612352933.
 	- Verified: 20261222. ddazx run again: the check passes, and only the same 2 rotate checks fail. `cargo test` lists the same 1,674 tests with and without `--tests`.
 	- Test case: ddazx `cicd/tests/testdir/run.bash`.
-	- Branch: dec21-1-2026122203465989
-	- Commit: 382c4ade
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: mechanical, and its check failed before it.
 	- Closed: 20261222-050208
 	- Closed reason: Done
@@ -5781,8 +5781,8 @@ Round target: rc.1
 	- Verified: 20261222. With 2 real accounts in a container, each got its own folder and removed it, and a link planted at the name wasn't used. The new checks in dehwp, dcrj6, and ddrp2 pass, and fail with the old scripts.
 	- Verified: 20261222. The new checks in dehwp, dcrj6, and ddrp2 fail with the old scripts and pass with the new ones. With 2 accounts and root, each got its own folder in 5 forms of the temp folder, and with 60 runs at once. A folder or link another account planted at the name wasn't used.
 	- Test case: dehwp `cicd/tests/saferm/run.bash`, dcrj6 `cicd/tests/hooks/run.bash`, ddrp2 `cicd/tests/container/run.bash`.
-	- Branch: dec21-1-2026121610101784
-	- Commit: e04692bc
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
 	- Closed: 20261222-034713
 	- Closed reason: Done
@@ -5812,8 +5812,8 @@ Round target: rc.1
 	- Verified: 20261222. The new checks in dehwp pass, and 5 of them fail with the old installer. With TMPDIR as `//` or with `..` in a name, both folders go. A `..` part is still refused.
 	- Verified: 20261222. In dehwp, 5 checks fail on the old installer and pass on the new one. With 15 other forms of TMPDIR, relative ones and `/` included, both folders went. Paths with a `..` part, through a link, or outside the parent were refused.
 	- Test case: dehwp `cicd/tests/saferm/run.bash`, its install.bash checks.
-	- Branch: dec21-1-2026121610101784
-	- Commit: b4594dab
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
 	- Closed: 20261222-034713
 	- Closed reason: Done
@@ -5850,8 +5850,8 @@ Round target: rc.1
 	- Verified: 20261222. Those display checks failed 6 of 6 times with the old script and passed 6 of 6 with the new one, idle and loaded. The whole test passed 3 times alone and 3 times with its cores loaded. A start killed partway left its server with the old script, and not with the new one.
 	- Verified: 20261222, for the second try. The display checks passed 7 of 7 times. The first try's script failed 2 of them, then hung. One lock was taken 480 times by 8 processes with no overlap. A start killed while asking the window manager didn't hold up the next stop. The quick gate passed in all 5 areas. The installer cases in dcbdz weren't run.
 	- Note: "a killed run had a server" itself never failed here, in either version. The check after it is the one that did.
-	- Branch: dec21-1-2026122202470873
-	- Commit: 284344c7, 0b72d88d
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: the test fails before and passes after.
 	- Closed: 20261222-060753
 	- Closed reason: Done
@@ -5881,7 +5881,7 @@ Round target: rc.1
 	- Verified: 20261222, under xfwm4. dgyne's checks for a hotkey over an open menu and over a tab rename fail on the old build and pass on the new one. The check for a focus that moves during the grab fails with the repeated look taken out.
 	- Verified: 20261222, with the server stopped for 3 s, killed, or grabbed while the menu was up, and on a display over TCP. The menu stays open, and the program ends as before when the server goes. Asking takes about 2 ms of CPU a second while a key is held. What a slow new connection does is in 2026122202102939.
 	- Swept: The right-click menu, the menu bar's menus, and the tab rename share one check. Settings, Find, and the notices only put away a tip. Settings' own lists are 2026122200204590, which can use the same check.
-	- Branch: dec21-1-2026122201365858
+	- Branch: dec21
 	- Test case: dgyne `cicd/tests/find/run.bash` ("a hotkey left the menu open", "a hotkey left a tab rename open", and "a menu closes when the focus moves while the keyboard is held").
 	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
 	- Closed: 20261222-015227
@@ -5889,7 +5889,7 @@ Round target: rc.1
 	- Decisions:
 		- 20261222: While the grab lasts the server is asked again every 0.1 s, since a focus that moves during it, as with Alt+Tab, doesn't send anything more. It stops once the focus is back or the menu closes.
 		- 20261222: Only menus and the tab rename ask. The rest of what a lost focus does, such as dimming the copy boxes, still happens for the length of the grab, as before.
-	- Commit: a7689504
+	- Commit: a65d09f1
 
 - Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
 	- ID: 2026120908410002
@@ -6363,9 +6363,9 @@ Round target: rc.1
 	- Swept: `swap_panes` has one caller, the drop. The other pane-id drags (`selecting`, `bar_dragging`, `map_dragging`, `link_arm`) look the pane up in the shown tab and do nothing when it isn't there. `resizing` was left alone, as the Sweep row says.
 	- Verified: 20261222, dgyvc fails on the old build and passes on the new one. dgyvf fails with the layout check taken out and passes with it.
 	- Verified: 20261222, the case where the shell ends also fails on the old build when run by itself. In the whole test an earlier failure hides it there.
-	- Branch: dec21-1-2026111713374909
+	- Branch: dec21
 	- Test case: dgyvc `cicd/tests/panedrag/run.bash` and dgyvf `a_swap_with_a_pane_not_in_the_tree_moves_nothing`. dd5q5 still pins the plain swap.
-	- Commit: 8e9554de
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: reproduced, and its tests fail before the fix and pass after.
 	- Closed: 20261222-003228
 	- Closed reason: Done
@@ -6406,8 +6406,8 @@ Round target: rc.1
 	- Verified: 20261222, dgyx8 fails with the fallback turned off, and dgyx9 with 2 keys swapped in the table. dgywn fails on its menu checks when an open menu no longer counts.
 	- Note: On Windows, Ctrl and the left Alt with a key that has an AltGr character, such as E on Greek, didn't send anything before, and now send ESC and the control code. The AltGr key itself still types the character. That's from reading winit, not from a run.
 	- Note: A letter key that types a sign with Shift, such as + on Lao, can still trigger another hotkey. That's 2026122201171231.
-	- Branch: dec21-1-2026111713374913
-	- Commit: 0adc9aae, 66db4363
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: reproduced, and its tests fail without the fix and pass with it.
 	- Closed: 20261222-010531
 	- Closed reason: Done
@@ -6501,10 +6501,10 @@ Round target: rc.1
 	- Decisions:
 		- 20261221: Left pages the strip toward the first tab, as up does. A sideways scroll isn't passed on to mouse programs as the sideways wheel buttons, since that would be a new feature.
 	- Swept: the wheel report, the arrow keys, the scrollback, and the tab strip in app.rs. The dialogs already read both directions.
-	- Branch: dec21-1-2026112016030012
+	- Branch: dec21
 	- Test case: dgyqh `a_sideways_scroll_is_not_a_step_down`, and dgyrm `cicd/tests/wheel/run.bash`, which sends sideways swipes and tilts to a real window. Both fail with the old rule and pass with the fix.
 	- Verified: 20261221, in a window on Wayland and X11. Sideways steps don't send anything to a mouse program or as arrow keys, and don't move the scrollback. Over the tab strip, left and right page opposite ways. The build before sent each sideways step as a down.
-	- Commit: be02ae86
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after. The Mac check is in 2026122118102801.
 	- Closed: 20261221-224748
 	- Closed reason: Done
@@ -6535,10 +6535,10 @@ Round target: rc.1
 		- 20261221: On macOS a plain mouse reports one slow notch as 0.1. It counts as a whole notch there, or a slow turn would take 10 notches to send one.
 		- 20261221: The strip moves one tab per step, so an event of 3 notches now moves it 3 tabs rather than 1.
 	- Swept: the wheel report, the arrow keys, and the tab strip all go through the sum. The scrollback keeps its own fraction, and starts the sum over. The dialogs scroll by the pixel and don't round.
-	- Branch: dec21-1-2026112016030012
+	- Branch: dec21
 	- Test case: dgyqj `small_wheel_steps_add_up_to_whole_ones` and dgyqk `part_steps_start_over_on_a_turn_or_a_move`, both failing with the old rounding put back. dgyqm `one_slow_notch_on_macos_is_a_whole_one`. dgyrm `cicd/tests/wheel/run.bash` checks the same in a real window, and 9 of its 14 checks fail on the build before the fix.
 	- Verified: 20261221, in a window. On Wayland, 120 pixels in 2-pixel steps on an 18-pixel line sent 6 reports, where the build before sent 60, and 6 arrow keys, where it sent none. On X11, single notches in turn over 2 panes, and across a change from arrow keys to the mouse and back, all arrived in the right place. Over 20,000 random runs of steps, no whole one was lost or repeated.
-	- Commit: 11e28149
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after. The Mac check is in 2026122118102801.
 	- Closed: 20261221-224748
 	- Closed reason: Done
@@ -6569,12 +6569,12 @@ Round target: rc.1
 		- 20261222: The check asks for the option rather than the name, so an old GNU wget without it is refused too, and any other wget that has it is taken.
 	- Swept: every wget call in install.bash. Nothing else in the repo that a user runs calls wget.
 	- Test case: dcbdz `cicd/tests/install/run.bash`, its "with only BusyBox wget" and "BusyBox's real wget" checks.
-	- Branch: dec21-1-2026121610101784
+	- Branch: dec21
 	- Verified: dcbdz's wget cases pass on bash 5 and in the `bash:3.2` image, with its own BusyBox wget. Of those, 4 failed on the old installer. GNU wget with no curl still installs, from a stand-in.
 	- Acceptance signoff: Self-closed: the item allows either result, and its test failed before the fix.
 	- Closed: 20261222-024655
 	- Closed reason: Done
-	- Commit: 73eba8a0
+	- Commit: a65d09f1
 
 - After a paste is refused in Settings, the box is closed and the next key replaces its text
 	- ID: 2026122201365858
@@ -6597,12 +6597,12 @@ Round target: rc.1
 	- Actual fix: The notice keeps the open box aside, and puts it back when it closes, by OK, Enter, Space, or Escape.
 	- Verified: dgyy7 fails with the box not put back, and passes with the fix.
 	- Swept: The path, search, and shell boxes all go through `refuse_paste`. The theme name box says it in its own line and never closed. The other notice, about file types, comes from a button, so no box is open under it.
-	- Branch: dec21-1-2026122201365858
+	- Branch: dec21
 	- Test case: dgyy7 `a_refused_paste_leaves_the_box_open_where_it_was`
 	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
 	- Closed: 20261222-015227
 	- Closed reason: Done
-	- Commit: 61c8da08
+	- Commit: a65d09f1
 
 - Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
 	- ID: 2026120908410009
@@ -12817,11 +12817,12 @@ Round target: rc.1
 	- Verified: The 3 tests failed before the fix and pass now. The quick gate passed. 20261222: Both messages show in full on screen, over the search results too. dgyy0 passes.
 	- Note: What the box does after a refused paste is in child 2026122201365858.
 	- Swept: Theme name, shell name, shell command, path, and search boxes share one cap rule, for typing and pasting.
-	- Commit: b618bb59
+	- Commit: a65d09f1
 	- Test case: dgyxm `a_pasted_line_break_or_tab_is_a_space`, dgyxn `a_paste_too_long_for_its_box_is_refused_whole`, dgyxp `a_name_too_long_to_paste_says_so_in_the_box`, dgyy0 `a_paste_is_measured_in_bytes_in_every_free_text_box`
 	- Acceptance signoff: Self-closed: the tests pin what was asked for. Only the notice's wording is left to judge.
 	- Closed: 20261222-013202
 	- Closed reason: Done
+	- Branch: dec21
 
 - Paste decides on bracketed paste from the mode seen at the last frame
 	- ID: 2026111713374930
@@ -12846,11 +12847,12 @@ Round target: rc.1
 	- Actual fix: The paste reads the mode from the terminal as it's sent.
 	- Verified: dgyxk failed with the old read and passes now. The quick gate passed. 20261222: In a window, a paste sent right after the mode was turned on was bracketed 5 of 25 times with the old read, and 25 of 25 now. Right after it was turned off, it was plain 7 of 25 times, and 25 of 25 now.
 	- Swept: Every other use of the kept mode in `pane.rs` and `app.rs` is for the scrollbar, minimap, mouse reports, wheel, or app cursor keys, where being late is harmless. The right-click, middle-click, and hotkey pastes all go through `Pane::paste`.
-	- Commit: 19a86517
+	- Commit: a65d09f1
 	- Test case: dgyxk `a_paste_goes_by_the_mode_set_since_the_last_frame`
 	- Acceptance signoff: Self-closed: the intent was clear, and its test passes.
 	- Closed: 20261222-013202
 	- Closed reason: Done
+	- Branch: dec21
 
 - Windows: install.ps1 can leave the install without a binary when the last move fails
 	- ID: 2026111713374943
@@ -12881,8 +12883,8 @@ Round target: rc.1
 	- Swept: install.bash's `mv -f` and the Linux side of install.ps1 replace in one step. n8runterm.ps1 copies to a temp name and moves that into place.
 	- Test case: dgz08 `cicd/tests/install/swapin.ps1`, run by dcbdz, and dd2n3.
 	- Verified: dgz08 passes with pwsh on Linux, and 2 of its checks fail with the old delete put back.
-	- Branch: dec21-1-2026121610101784
-	- Commit: 65ef5486, 2dd6074a
+	- Branch: dec21
+	- Commit: a65d09f1
 	- Verified: 20261222, on b29w. dd2n3 passes under pwsh and Windows PowerShell 5.1, the upgrade with the new program held open included, and dgz08 passes. The user PATH was the same after.
 	- Acceptance signoff: Self-closed: dd2n3 passed on b29w in both shells.
 	- Closed: 20261222-063800
@@ -12920,9 +12922,9 @@ Round target: rc.1
 	- Verified: 20261222. dehwp passes, the checks that failed included. Over about 36,000 made-up cases, the guard never took a path the one on dec21-1 refuses, and the resolver never differed from `realpath -m`. The first fix took 41 of 4,290. The refusals hold in bash 3.2 with no realpath. Where a HOST_TEMP link points under itself, `realpath` never returns, and the resolver refuses it.
 	- Verified: 20261222: The hosted macOS run 51091789149 passed at 4184315b, with no refused removal in its log.
 	- Test case: dehwp `cicd/tests/saferm/run.bash`, desrb `cicd/tests/ci-mac/run.bash`, dcrj6 `cicd/tests/hooks/run.bash`.
-	- Branch: dec21-1-2026121610101784
+	- Branch: dec21
 	- Needs external testing: No
-	- Commit: eb3e7ca4, 9cef5556, a74ab056
+	- Commit: a65d09f1
 	- Progress log:
 		- 20261222: Checked again, and it isn't done. saferm.bash no longer refuses HOST_TEMP or a whole folder in it when HOST_TEMP starts with `//`, or was made after the guard loaded and was given with a trailing slash or behind a link. The old guard refused all of those. A run folder made in such a late HOST_TEMP behind a link isn't removed either. dehwp has a failing check for each. Finding F32.
 		- 20261222: Fixed. The guard refuses each of those again, and the run folder goes. Finding F32.
@@ -12956,9 +12958,9 @@ Round target: rc.1
 	- Verified: 20261222, dgyne's new menu check fails on the old build and passes on the new one. Its checks that Find and Settings open from a menu pass on the new one.
 	- Verified: 20261222, a menu opened by the click that gives the window the focus stays open, under xfwm4, Metacity, and Compiz, and under sway on Wayland.
 	- Note: On X11 a volume key or another program's hotkey also closes the menu, filed as 2026122200322842.
-	- Branch: dec21-1-2026111713374909
+	- Branch: dec21
 	- Test case: dgyne `cicd/tests/find/run.bash` ("a menu left open closed with the focus, and typing after goes to the shell", and "a menu opened by the click that gave the focus back stayed open").
-	- Commit: e4a319e5
+	- Commit: a65d09f1
 	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
 	- Closed: 20261222-003228
 	- Closed reason: Done
