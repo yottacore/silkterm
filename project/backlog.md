@@ -32,6 +32,8 @@
 
 Going forward, new issues in the new template at the bottom of this file will go in the '## Issues' section only. No more status emojis. Refer to '## Template' for sort order. Issues in the old format (with status emojis) won't be refactored, but will continue to be worked until moved to closed, canceled, or deferred sections, and emojis updated. (Eventually this will all be moved to nano-git-db anyway. This new template is an intermediate effort to make issues going forward more structured and importable.)
 
+Round target: rc.1
+
 ## Issues
 
 - Add a contributor license agreement, like nano-git-db's
