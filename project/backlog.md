@@ -133,7 +133,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- ID: 2026122118173000
 	- Type: Enhancement
 	- Status: Queued
-	- Priority: Avg
+	- Priority: High
 	- Opened: 20261221-181730
 	- Opened by: JC
 	- Target version: rc.1
