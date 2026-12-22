@@ -121,7 +121,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- ID: 2026122118102802
 	- Type: Bug
 	- Status: Queued
-	- Severity: Avg
+	- Severity: High
 	- Opened: 20261221-181028
 	- Opened by: JC
 	- Target version: rc.1
