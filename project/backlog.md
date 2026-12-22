@@ -89,6 +89,46 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
+- The Muffer "Jump to bottom" mouse wheel scroll bug is back
+	- ID: 2026122118102800
+	- Type: Bug
+	- Status: Queued
+	- Severity: Critical
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Related IDs: 2026101415085143
+	- Target version: rc.1
+	- Incorrect behavior: The Muffer "Jump to bottom" mouse wheel scroll bug is back.
+	- Requirements:
+		- Need to stamp this one out once and for all.
+	- Notes:
+		- Pre-next-cut.
+
+- Touchpad scroll is way too sensitive on macOS
+	- ID: 2026122118102801
+	- Type: Bug
+	- Status: Queued
+	- Severity: High
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: Touchpad scroll is way too sensitive on macOS.
+	- Notes:
+		- Pre-next-cut.
+
+- URL and file-path selection includes an ending '.'
+	- ID: 2026122118102802
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Target version: rc.1
+	- Expected behavior: URL and file-path selection doesn't include an ending '.'. Files and URLs usually don't end with that, and is more often a sentence period for a sentence that ends with a URL or path.
+	- Notes:
+		- Pre-next-cut.
+
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
 	- Type: Bug
