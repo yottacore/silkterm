@@ -63,7 +63,7 @@ keys![
 	NewTabNextToCurrent, IdleRelease, IdleHiddenMin, IdleMin, SoftwareRendering,
 	TmuxNewSession, TmuxSessionName, TmuxOnClose,
 	TabTemplate, TitleShowsTab,
-	Shells, StartupDirectory, ShellIntegration, BashPrompt, CopyOnSelect, Hyperlinks, LinkOpenCommand,
+	Shells, StartupDirectory, ShellIntegration, BashPrompt, PromptStyle, CopyOnSelect, Hyperlinks, LinkOpenCommand,
 	SmoothScroll, ScrollEaseIn, ScrollRampUp, SingleScreenTau, ScrollRampDown,
 	ScrollEaseOut, SmoothApps, WheelLines, BgFolder,
 	Scrollbar, ScrollbarThickness, ScrollbarAutoHide, Minimap, MinimapWidth,

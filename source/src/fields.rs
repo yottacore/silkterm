@@ -199,6 +199,7 @@ pub static FIELDS: &[Field] = &[
 	line!(StartupDirectory, startup_directory),
 	flag!(ShellIntegration, shell_integration),
 	flag!(BashPrompt, bash_prompt),
+	word!(PromptStyle, prompt_style),
 	flag!(CopyOnSelect, copy_on_select),
 	flag!(Hyperlinks, hyperlinks),
 	line!(LinkOpenCommand, hyperlink_open_command),

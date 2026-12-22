@@ -1164,6 +1164,14 @@ rows:
 		setting: shell.bash_prompt
 		help: "Use the x9ps1-git prompt in new bash panes. It shows the git branch and status. It replaces the .bashrc prompt without changing any files."
 
+	PromptStyle:
+		label: "Git-aware prompt style"
+		aliases: ["ps1", "git prompt", "powerline"]
+		kind: radio
+		options: ["Powerline", "Plain"]
+		setting: shell.prompt_style
+		help: "How the git-aware prompts in bash and PowerShell look in new panes. Powerline is colored blocks joined by arrows, and works with any font. Plain is colored text."
+
 	## What Explorer opens a file type with, per user. Register writes it and
 	## saves what was there; the revert arrow puts that back. Both act at once,
 	## so Cancel doesn't undo them. Neither is a setting in the config file:

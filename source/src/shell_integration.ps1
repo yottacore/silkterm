@@ -30,7 +30,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 	# Code points rather than literal glyphs, because 5.1 reads a file without a
 	# byte-order mark as ANSI. Both marks are the light ones, since a light check
 	# beside the heavy cross reads as 2 different weights, which is what they are.
-	$global:__SilkTermGlyphs = @{ Yes = [string][char]0x2713; No = [string][char]0x2717; Up = [string][char]0x2191; Down = [string][char]0x2193 }
+	$global:__SilkTermGlyphs = @{ Yes = [string][char]0x2713; No = [string][char]0x2717; Up = [string][char]0x2191; Down = [string][char]0x2193; Join = [string][char]0xE0B0 }
 	# Root gets a different decorator, the way a unix prompt does.
 	$global:__SilkTermAdmin = $false
 	try {
@@ -50,6 +50,21 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 	function global:__SilkTermPaint {
 		param([string]$Code, [string]$Text)
 		"$([char]27)[${Code}m$Text$([char]27)[0m"
+	}
+
+	# Colored blocks joined by arrows, from (background, text color, text) rows. An
+	# arrow is the last block's background drawn as text, and those codes are 10
+	# apart.
+	function global:__SilkTermBlocks {
+		param([object[]]$Blocks)
+		$out = ''
+		$last = 0
+		foreach ($block in $Blocks) {
+			if ($last) { $out += __SilkTermPaint "0;$($last - 10);$($block[0])" $global:__SilkTermGlyphs.Join }
+			$out += __SilkTermPaint "0;$($block[1]);$($block[0])" " $($block[2]) "
+			$last = $block[0]
+		}
+		$out + (__SilkTermPaint "0;$($last - 10)" $global:__SilkTermGlyphs.Join)
 	}
 
 	# The working tree this directory is in, or $null. Walking up for a .git
@@ -136,6 +151,36 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 			$dir = '~' + $dir.Substring($home_.Length)
 		}
 		$v = $PSVersionTable.PSVersion
+		$git = $null
+		if ($global:__SilkTermHasGit -and $PWD.Provider.Name -eq 'FileSystem') {
+			$root = __SilkTermRepoRoot $PWD.ProviderPath
+			if ($root) { $git = __SilkTermGitState $root }
+		}
+		$counts = ''
+		if ($git) {
+			if ($git.Ahead) { $counts += $global:__SilkTermGlyphs.Up + $git.Ahead }
+			if ($git.Behind) { $counts += $global:__SilkTermGlyphs.Down + $git.Behind }
+		}
+		# SilkTerm sets this in its own panes, and draws the arrows itself. This
+		# profile loads in other terminals too, where the font may not have them.
+		if ($env:X9PS1_STYLE -eq 'powerline') {
+			# The host's color is the background here. White is the default, so
+			# that one is blue.
+			$hostBg = 44
+			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') { $hostBg = [int]$Matches[1] + 10 }
+			$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
+			$blocks = @(
+				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'HH:mm:ss')")
+				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
+				, @(47, 30, $dir)
+			)
+			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
+			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }
+			$marks = foreach ($ok in $git.Clean, $git.Synced) { if ($ok) { $global:__SilkTermGlyphs.Yes } else { $global:__SilkTermGlyphs.No } }
+			$text = "$($git.Branch) $(-join $marks) $counts".TrimEnd()
+			$blocks += , @($(if ($git.Clean) { 42 } else { 41 }), $(if ($git.Clean) { 30 } else { 97 }), $text)
+			return (__SilkTermBlocks $blocks) + "`n" + (__SilkTermPaint '2;37' $dec) + ' '
+		}
 		# The version, because 2 PowerShells look alike at a prompt.
 		$out = __SilkTermPaint '2;37' "[PS $($v.Major).$($v.Minor)]"
 		$out += ' ' + (__SilkTermPaint '2;36' (Get-Date -Format 'HH:mm:ss'))
@@ -144,11 +189,6 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		$out += (__SilkTermPaint $global:__SilkTermHostColor ([Environment]::MachineName))
 		$out += (__SilkTermPaint '2;37' ':')
 		$out += (__SilkTermPaint '0;37' $dir)
-		$git = $null
-		if ($global:__SilkTermHasGit -and $PWD.Provider.Name -eq 'FileSystem') {
-			$root = __SilkTermRepoRoot $PWD.ProviderPath
-			if ($root) { $git = __SilkTermGitState $root }
-		}
 		if ($git) {
 			$mark = { param($ok) __SilkTermPaint $(if ($ok) { '7;32' } else { '7;31' }) $(if ($ok) { $global:__SilkTermGlyphs.Yes } else { $global:__SilkTermGlyphs.No }) }
 			$out += ' ' + (__SilkTermPaint '2;37' '[') + ' '
@@ -156,12 +196,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 			$out += (__SilkTermPaint '1;36' $git.Branch) + ' '
 			# One mark for everything committed, and one for level with the upstream.
 			$out += (& $mark $git.Clean) + (& $mark $git.Synced)
-			if ($git.Ahead -or $git.Behind) {
-				$counts = ''
-				if ($git.Ahead) { $counts += $global:__SilkTermGlyphs.Up + $git.Ahead }
-				if ($git.Behind) { $counts += $global:__SilkTermGlyphs.Down + $git.Behind }
-				$out += ' ' + (__SilkTermPaint '1;32' $counts)
-			}
+			if ($counts) { $out += ' ' + (__SilkTermPaint '1;32' $counts) }
 			$out += ' ' + (__SilkTermPaint '2;37' ']')
 			# The first line is long in a repository, so the typing starts on its own.
 			$out += "`n"

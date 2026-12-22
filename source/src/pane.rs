@@ -507,6 +507,11 @@ fn skel_rows(grid: &Grid<Cell>, lines: usize, cols: usize, out: &mut Vec<u64>) {
 	out.extend((0..lines as i32).map(|i| row_skel(&grid[Line(i)], cols)));
 }
 
+// The color `c` is drawn in over `behind`: lifted off it to stay readable, unless its color has to match the cell beside it.
+fn ink_color(c: char, fg: [u8; 3], behind: [u8; 3], settings: &config::Settings, readable: &mut palette::Readable) -> [u8; 3] {
+	if cellshapes::keeps_color(c) { fg } else { readable.get(fg, behind, settings.min_contrast()) }
+}
+
 // One styled cell for the strip. Colors resolve the way build()'s cell loop
 // does, minus the transient bell flash and selection, which don't belong in a
 // retained row.
@@ -526,9 +531,7 @@ fn strip_cell(cell: &Cell, colors: &Colors, settings: &config::Settings, readabl
 	if flags.contains(Flags::DIM) {
 		fg = [fg[0] / 2 + fg[0] / 4, fg[1] / 2 + fg[1] / 4, fg[2] / 2 + fg[2] / 4];
 	}
-	if !cellshapes::keeps_color(cell.c) {
-		fg = readable.get(fg, cell_bg, settings.min_contrast());
-	}
+	fg = ink_color(cell.c, fg, cell_bg, settings, readable);
 	let rules = cell_rules(cell, fg, cell_bg, colors, settings, readable);
 	StripCell { c: cell.c, fg, rules, bg: (cell_bg != settings.bg).then_some(cell_bg), bold: flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE)), italic: flags.contains(Flags::ITALIC), wide: if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 } }
 }
@@ -2155,9 +2158,7 @@ impl Pane {
 				// where there is one. The bell flash rides on top of the result, so
 				// a flash can brighten but never undoes the lift.
 				let behind = if selected { config::SELECTION_BG } else { cell_bg };
-				if !cellshapes::keeps_color(cell.c) {
-					fg = self.readable.get(fg, behind, settings.min_contrast());
-				}
+				fg = ink_color(cell.c, fg, behind, &settings, &mut self.readable);
 				let mut cell_lines = cell_rules(cell, fg, behind, colors, &settings, &mut self.readable);
 				if bell > 0.0 {
 					fg = bell_brighten(fg, bell); // visual-bell flash
@@ -4594,7 +4595,7 @@ mod vhist_probe;
 
 #[cfg(test)]
 mod tests {
-	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip};
+	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip};
 	use crate::{config, palette};
 	use alacritty_terminal::event::{Event, EventListener};
 	use alacritty_terminal::grid::Dimensions;
@@ -8098,6 +8099,18 @@ mod tests {
 		assert_eq!(strikes[0].color, [200; 3]);
 		let strip = strip_cell(&row[Column(6)], term.colors(), &settings, &mut readable);
 		assert_eq!(strip.rules.under.map(|(rule, _)| rule), Some(Rule::Curly));
+	}
+
+	// Two close greys, where text gets lifted off its background and a separator has to match the block before it.
+	// Test ID: dgzft
+	#[test]
+	fn a_powerline_separator_keeps_its_color_and_text_is_lifted() {
+		let settings = config::Settings::default();
+		let mut readable = palette::Readable::default();
+		let (fg, behind) = ([88; 3], [68; 3]);
+		assert_ne!(ink_color('a', fg, behind, &settings, &mut readable), fg);
+		assert_ne!(ink_color('\u{2588}', fg, behind, &settings, &mut readable), fg);
+		assert_eq!(ink_color('\u{e0b0}', fg, behind, &settings, &mut readable), fg);
 	}
 
 	// SGR 21 is a double underline, as in ECMA-48 and xterm, and bold stays on.

@@ -173,7 +173,7 @@ Text can be particularly hard to read, for example when using light text on a no
 
 - **Automatically finds your system's shells**. bash, zsh, fish, PowerShell, cmd, Nushell, WSL distributions and more show up under New tab with shell.
 
-- **A git-aware prompt for bash and PowerShell**. It shows the branch, whether everything is committed, and how far ahead or behind the upstream you are. For bash it's a switch in Settings, and nothing is written to your `.bashrc`. PowerShell gets it only if your prompt is still the stock one.
+- **A git-aware prompt for bash and PowerShell**. It shows the branch, whether everything is committed, and how far ahead or behind the upstream you are. For bash it's a switch in Settings, and nothing is written to your `.bashrc`. PowerShell gets it only if your prompt is still the stock one. It comes in a powerline style that works with any font, and a plain one.
 
 - **Opens scripts and folders from Explorer on Windows**. A double-click on a `.bat`, `.cmd`, `.ps1`, or `.vbs` file runs it in a SilkTerm pane, and folders get an "Open in SilkTerm" entry on the right-click menu. Each one is a button in Settings, and can be put back the way it was.
 

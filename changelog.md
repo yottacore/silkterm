@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 	- Find next and Find previous, on the Edit menu, repeat the last search with the dialog closed. They can be given hotkeys on the Keys tab. On macOS they're Command+G and Shift+Command+G.
 
+- The git-aware prompts have a powerline style, with colored blocks joined by arrows. It's the default, and "Git-aware prompt style" on the Shell tab of Settings, or `shell.prompt_style`, switches back to plain.
+
+- The powerline separators are drawn by SilkTerm, so they work with any font, in other prompts too.
+
 ### Changed
 
 - SilkTerm windows that can't be seen, release their GPU memory - even while their shells might be printing.
@@ -43,6 +47,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Config file: Adding or removing a shell, or setting a value back to its default, retains the comments.
 
 - Fixed: A few rare cases where a settings save or backup could overwrite another file or a shell entry.
+
+- Fixed: Solid progress bars and other block characters had faint lines between the blocks.
+
+- Fixed: The arrows in a powerline prompt could be a different color from the block beside them.
 
 - Fixed: On macOS, a touchpad scrolled much too far in programs that use the mouse, such as `vim` and `tmux`, and a slow swipe went too far everywhere.
 

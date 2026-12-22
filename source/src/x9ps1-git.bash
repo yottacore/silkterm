@@ -37,6 +37,9 @@
 ##		- If you want to revert to a typical linux terminal prompt at any time temporarily,
 ##		  set X9PS1_STANDARD=1.
 ##
+##		- For colored blocks joined by arrows, set X9PS1_STYLE=powerline. The terminal has
+##		  to draw U+E0B0 itself, or use a font that has it, such as a Nerd Font.
+##
 ##	Note:
 ##		If you run this script in a way not outlined above, and it produces garbage on the CLI,
 ##		just close the terminal and open up a new one.
@@ -88,6 +91,25 @@ function fX9ps1Git_ConfigValue() {
 		val=""
 	fi
 	printf -v "${1}" '%s' "${val}"
+}
+
+## Adds one powerline block to the prompt in the variable named by $1. $2 names the one with the last block's background, empty before the first.
+## $3 is the background code, $4 the text color, and $5 the text.
+function fX9ps1Git_AddBlock() {
+	local built="${!1}"
+	local -r lastBg="${!2}"
+	local -r arrow=$'\xee\x82\xb0'  ## U+E0B0 as bytes, since bash 3.2 has no \u
+	## An arrow is the last block's background, drawn as text on this one. The codes for the 2 are 10 apart.
+	if [[ -n "${lastBg}" ]]; then built="${built}\\[\\e[0;$((lastBg - 10));${3}m\\]${arrow}"; fi
+	built="${built}\\[\\e[0;${4};${3}m\\] ${5} "
+	printf -v "${1}" '%s' "${built}"
+	printf -v "${2}" '%s' "${3}"
+}
+
+## Closes the last block with an arrow onto the terminal's own background.
+function fX9ps1Git_EndBlocks() {
+	local -r arrow=$'\xee\x82\xb0'
+	printf -v "${1}" '%s' "${!1}\\[\\e[0;$((${2} - 10))m\\]${arrow}\\[\\e[0m\\]"
 }
 
 function fX9ps1Git_Build() {
@@ -189,6 +211,12 @@ function fX9ps1Git_Build() {
 	local colorStatus_Yes="       ${styleReverse}     ; ${fgGreen}   "
 	local colorStatus_Not="       ${styleReverse}     ; ${fgRed}     "
 
+	## The powerline host block uses the host's color above as its background. White is the default there, so it's blue here.
+	local hostBg="${colorHostname//[!0-9;]/}"
+	hostBg="${hostBg##*;}"
+	if [[ -z "${hostBg}" || "${hostBg}" == "37" ]]; then hostBg=34; fi
+	hostBg=$((hostBg + 10))
+
 	## Clean up and properly format
 	local -r colorUsername="${ColorBegin}${colorUsername// /}${ColorEnd}"
 	local -r colorAt="${ColorBegin}${colorAt// /}${ColorEnd}"
@@ -210,6 +238,7 @@ function fX9ps1Git_Build() {
 	local encodedPartial_Branch=""
 	local encodedPartial_GitStatus=""
 	local final_Git=""
+	local blockRepo=""  blockBranch=""  blockBranchBg=""
 
 	## Generate fully encoded primitives
 	local -r final_Time="${colorTime}${Time24}${colorRESET}"
@@ -229,8 +258,8 @@ function fX9ps1Git_Build() {
 
 		## One call answers the branch, whether it's committed, and where it stands against its upstream.
 		## The porcelain form is the same in every language, where the plain status text is translated.
-		## A downloaded repository can name a command in core.fsmonitor, which a plain status would run.
 		local gitStatus=""
+		## A downloaded repository can name a command in core.fsmonitor, which a plain status would run.
 		gitStatus="$(exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null)" || true
 		if [[ -n "${gitStatus}" ]]; then
 
@@ -290,11 +319,24 @@ function fX9ps1Git_Build() {
 			if [[ -n "${gitRepo}" ]]; then
 				fX9ps1Git_PromptSafe safeText "${gitRepo}"
 				encodedPartial_Repo="${colorRepo}${safeText}${colorRESET}"
+				blockRepo="${safeText}"
 			fi
 			if [[ -n "${gitBranch}" ]]; then
 				fX9ps1Git_PromptSafe safeText "${gitBranch}"
 				encodedPartial_Branch="${colorBranch}${safeText}${colorRESET}"
+				blockBranch="${safeText} "
 			fi
+
+			## The powerline branch block says the same as the marks below, and is green once everything is committed
+			if ((isCommitted));          then blockBranch="${blockBranch}${unicodeCheckmark}"; blockBranchBg=42
+			else                              blockBranch="${blockBranch}${unicodeXmark}";     blockBranchBg=41
+			fi
+			if ((isInSyncWithUpstream)); then blockBranch="${blockBranch}${unicodeCheckmark}"
+			else                              blockBranch="${blockBranch}${unicodeXmark}"
+			fi
+			if ((gitAhead || gitBehind)); then blockBranch="${blockBranch} "; fi
+			((gitAhead == 0))  || blockBranch="${blockBranch}${unicodeUp}${gitAhead}"
+			((gitBehind == 0)) || blockBranch="${blockBranch}${unicodeDown}${gitBehind}"
 
 			## Encoded status
 			if ((isCommitted));          then encodedPartial_GitStatus="${colorStatus_Yes}${unicodeCheckmark}"
@@ -339,15 +381,30 @@ function fX9ps1Git_Build() {
 	#### Build final output string
 
 	local -a tmpArray=()
-	tmpArray+=("${final_Time}")
-	tmpArray+=(" ")
-	tmpArray+=("${final_Username}")
-	tmpArray+=("${final_delim_At}")
-	tmpArray+=("${final_Hostname}")
-	tmpArray+=("${final_delim_Colon}")
-	tmpArray+=("${final_Path}")
-	if [[ -n "${final_Git}" ]]; then
+	if [[ "${X9PS1_STYLE:-}" == "powerline" ]]; then
+		## Black text on the light backgrounds, and bright white on the dark ones
+		local -r onDark=97  onLight=30
+		local blocks=""  blockBg=""  hostText="${onDark}"  branchText="${onDark}"
+		case "${hostBg}" in 42|43|46|47|10[1-7]) hostText="${onLight}" ;; esac
+		if [[ "${blockBranchBg}" == "42" ]]; then branchText="${onLight}"; fi
+		fX9ps1Git_AddBlock blocks blockBg 100         "${onDark}"  "${Time24}"
+		fX9ps1Git_AddBlock blocks blockBg "${hostBg}" "${hostText}"  "${UserName}@${HostName}"
+		fX9ps1Git_AddBlock blocks blockBg 47          "${onLight}"  "${WorkingDir}"
+		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg 45 "${onDark}" "${blockRepo}"; fi
+		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${branchText}" "${blockBranch}"; fi
+		fX9ps1Git_EndBlocks blocks "${blockBg}"
+		tmpArray+=("${blocks}")
+	else
+		tmpArray+=("${final_Time}")
+		tmpArray+=(" ")
+		tmpArray+=("${final_Username}")
+		tmpArray+=("${final_delim_At}")
+		tmpArray+=("${final_Hostname}")
+		tmpArray+=("${final_delim_Colon}")
+		tmpArray+=("${final_Path}")
 		tmpArray+=("${final_Git}")
+	fi
+	if [[ -n "${final_Git}" ]]; then
 		((addArrowToEnd))  &&  tmpArray+=("\n${colorAttn}${unicodeArrow}${colorRESET}")
 	fi
 	if ((addNewlineToEnd)); then
@@ -402,3 +459,4 @@ set +eE
 ##		- 20260917 JC: Git part shows with any remote or none, reads the porcelain status, and shows ahead/behind counts.
 ##		- 20261006 JC: Can be sourced, then PROMPT_COMMAND calls fX9ps1Git_SetPs1. Outside a git working tree it starts no process, and inside one only two git calls.
 ##		- 20261007 JC: On macOS the arrow before the second line is U+279C, since no Mac font has U+1F846.
+##		- 20261222 JC: Added X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more.

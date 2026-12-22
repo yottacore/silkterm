@@ -396,9 +396,7 @@ fn install_into_with(profile: &Path, record: Option<&Path>) {
 }
 
 // The prompt script itself, compiled in so the binary is the one source of it.
-// x9ps1-git is a separate MIT project by the same author, and this is a copy of its `bin/x9ps1-git`, with the version in its own header. There are 2 local changes, to keep when the copy is taken again:
-// - Its host color table is cut to a commented example, so no machine names are included.
-// - Its `git status` runs with fsmonitor and optional locks off (dgz3a), until x9ps1-git has the same.
+// x9ps1-git is a separate MIT project by the same author, and this is a copy of its `bin/x9ps1-git`, with the version in its own header. There's one local change, to keep when the copy is taken again: its host color table is cut to a commented example, so no machine names are included.
 const BASH_PROMPT: &str = include_str!("x9ps1-git.bash");
 
 // What the script is called once it's on disk. No extension, since it also
@@ -455,20 +453,39 @@ fn bash_prompt_path() -> Option<&'static Path> {
 	.as_deref()
 }
 
-/// The environment a pane about to run `command` should start with, on top of
-/// what it inherits. Empty for anything that isn't bash, and for a bash pane
-/// when the setting is off.
+/// How the git-aware prompts look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptStyle {
+	Powerline,
+	Plain,
+}
+
+impl config::Choice for PromptStyle {
+	// the order the dialog's options are in
+	const ALL: &'static [Self] = &[Self::Powerline, Self::Plain];
+
+	fn key(self) -> &'static str {
+		match self {
+			Self::Powerline => "powerline",
+			Self::Plain => "plain",
+		}
+	}
+}
+
+fn gets_bash_prompt(on: bool, command: Option<&[String]>) -> bool {
+	on && command.and_then(<[String]>::first).is_some_and(|program| is_bash(program))
+}
+
+/// The environment a pane about to run `command` should start with, on top of what it inherits. Every pane gets the prompt style, since PowerShell can be started from any shell, and a window opened from another's pane would inherit that one's. Only bash gets the prompt itself, and only when the setting is on.
 pub fn pane_env(command: Option<&[String]>) -> Vec<(String, String)> {
-	if !config::settings().bash_prompt {
-		return Vec::new();
+	let settings = config::settings();
+	let mut env = vec![("X9PS1_STYLE".to_string(), config::Choice::key(settings.prompt_style).to_string())];
+	if gets_bash_prompt(settings.bash_prompt, command)
+		&& let Some(path) = bash_prompt_path()
+	{
+		env.push(("PROMPT_COMMAND".to_string(), prompt_command(path)));
 	}
-	let Some(program) = command.and_then(<[String]>::first) else {
-		return Vec::new();
-	};
-	if !is_bash(program) {
-		return Vec::new();
-	}
-	bash_prompt_path().map(|path| vec![("PROMPT_COMMAND".to_string(), prompt_command(path))]).unwrap_or_default()
+	env
 }
 
 #[cfg(test)]
@@ -653,7 +670,7 @@ mod tests {
 		let branch = "$(touch${IFS}PWNED1)`touch${IFS}PWNED2`${HOME}";
 		let remote = "https://example.com/$(touch PWNED3)/`touch PWNED4`/a\\b.git";
 		let run = |program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = Command::new(program).args(args).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -691,7 +708,7 @@ mod tests {
 		std::fs::write(&script, BASH_PROMPT).expect("write script");
 
 		let run = |cwd: &Path, program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -795,7 +812,7 @@ mod tests {
 		let dir = crate::testdir::run_dir().join(format!("silkterm_x9ps1shown_{}", std::process::id()));
 		let (outside, deep, script) = prompt_fixture(&dir);
 		let shown = |cwd: &Path| {
-			let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+			let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
 			assert!(out.status.success(), "{out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -805,6 +822,64 @@ mod tests {
 
 		assert!(inside.contains("prompttest"), "no branch: {inside:?}");
 		assert!(!away.contains('\u{2714}') && !away.contains('\u{2718}'), "git part outside a repository: {away:?}");
+	}
+
+	// The style comes through the environment, and both git-aware prompts read it. A block's arrow has to be the last block's background on the next one's, or the join shows.
+	// Test ID: dgzfn
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_powerline_style_joins_blocks_with_matching_arrows() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_powerline_{}", std::process::id()));
+		let (outside, deep, script) = prompt_fixture(&dir);
+		let block = dir.join("block.ps1");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
+		let shown = |program: &str, args: &[&str], cwd: &Path, style: &str| {
+			let out = std::process::Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", style).env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+			assert!(out.status.success(), "{out:?}");
+			String::from_utf8_lossy(&out.stdout).replace(['\u{1}', '\u{2}'], "")
+		};
+		let bash = ["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#];
+		let pwsh_script = format!(". '{}'\nWrite-Host 'PROMPT'\n__SilkTermPrompt", block.display());
+		let pwsh = ["-NoProfile", "-NonInteractive", "-Command", &pwsh_script];
+		let shells = [prompt_bash_or_skip().map(|bash_path| (bash_path, &bash[..])), a_pwsh().map(|pwsh_path| (pwsh_path, &pwsh[..]))];
+		for (program, args) in shells.into_iter().flatten() {
+			let prompt = |cwd: &Path, style: &str| shown(program, args, cwd, style).rsplit("PROMPT").next().unwrap_or_default().to_string();
+			let inside = prompt(&deep, "powerline");
+			assert!(inside.contains("prompttest"), "{program}: {inside:?}");
+			assert_eq!((inside.matches('\u{e0b0}').count(), prompt(&outside, "powerline").matches('\u{e0b0}').count()), (4, 3), "{program}: {inside:?}");
+			assert!(!prompt(&deep, "plain").contains('\u{e0b0}'), "{program}: arrows in the plain style");
+			// each piece is `<codes>m<text>`, and an arrow's text color is the background before it, less 10
+			let mut last = 0;
+			for piece in inside.split("\u{1b}[").filter(|piece| !piece.starts_with("0m")) {
+				let (codes, text) = piece.split_once('m').unwrap_or_default();
+				let codes: Vec<i32> = codes.split(';').filter_map(|code| code.parse().ok()).collect();
+				if text.starts_with('\u{e0b0}') {
+					assert_eq!(codes[1], last - 10, "{program}: {inside:?}");
+				} else if codes.len() == 3 {
+					last = codes[2];
+				}
+			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	// Test ID: dgzfp
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn every_pane_is_told_the_prompt_style_and_only_bash_can_get_a_prompt() {
+		use crate::config::Choice;
+		assert_eq!(crate::config::Settings::default().prompt_style, super::PromptStyle::Powerline);
+		assert_eq!(super::PromptStyle::parse(" Plain "), Some(super::PromptStyle::Plain));
+		assert_eq!(super::PromptStyle::parse("fancy"), None);
+		for command in [None, Some(vec!["pwsh".to_string()]), Some(vec!["fish".to_string()])] {
+			let env = super::pane_env(command.as_deref());
+			assert_eq!(env.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["X9PS1_STYLE"], "{command:?}");
+			assert!(!super::gets_bash_prompt(true, command.as_deref()), "{command:?}");
+		}
+		let bash = ["/usr/bin/bash".to_string()];
+		assert!(super::gets_bash_prompt(true, Some(&bash)));
+		assert!(!super::gets_bash_prompt(false, Some(&bash)));
 	}
 
 	// No font that comes with a Mac has U+1F846, so the second line in a
@@ -821,7 +896,7 @@ mod tests {
 		let dir = crate::testdir::run_dir().join(format!("silkterm_x9ps1arrow_{}", std::process::id()));
 		let (_outside, deep, script) = prompt_fixture(&dir);
 		let shown = |ostype: &str| {
-			let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&deep).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("OSTYPE", ostype).env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+			let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&deep).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("OSTYPE", ostype).env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
 			assert!(out.status.success(), "{out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -1009,7 +1084,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 
 		let run = |cwd: &Path, program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -1098,7 +1173,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		let index = std::fs::read(repo.join(".git/index")).expect("read index");
 		let script = dir.join(super::BASH_PROMPT_FILE);
 		std::fs::write(&script, BASH_PROMPT).expect("write script");
-		let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+		let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
 		let shown = String::from_utf8_lossy(&out.stdout).into_owned();
 		let (set_off, index_after) = (ran.exists(), std::fs::read(repo.join(".git/index")).expect("read index"));
 		let _ = std::fs::remove_dir_all(&dir);
@@ -1123,7 +1198,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 		let quoted = |path: &Path| path.to_string_lossy().replace('\'', "''");
 		let script = format!(". '{}'\nSet-Location -LiteralPath '{}'\n__SilkTermPrompt", quoted(&block), quoted(&repo));
-		let out = std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").output().expect("run pwsh");
+		let out = std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().expect("run pwsh");
 		let shown = String::from_utf8_lossy(&out.stdout).into_owned();
 		let (set_off, index_after) = (ran.exists(), std::fs::read(repo.join(".git/index")).expect("read index"));
 		let _ = std::fs::remove_dir_all(&dir);
