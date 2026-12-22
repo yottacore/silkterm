@@ -625,7 +625,7 @@ mod tests {
 	// Test ID: ddkjk
 	#[test]
 	fn the_bash_prompt_script_is_whole_and_defines_what_the_pane_calls() {
-		assert!(BASH_PROMPT.starts_with("#!/bin/bash"));
+		assert!(BASH_PROMPT.starts_with("#!/usr/bin/env bash"));
 		assert!(BASH_PROMPT.contains("x9ps1-git v"));
 		assert!(BASH_PROMPT.contains(&format!("function {}()", super::BASH_PROMPT_FN)));
 	}
@@ -853,7 +853,7 @@ mod tests {
 			for text in [&inside, &plain] {
 				assert!(["Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat ", "Sun "].iter().any(|day| text.contains(day)), "{program}: no day: {text:?}");
 			}
-			assert!(inside.contains("[0;97;48;5;18m"), "{program}: the path block: {inside:?}");
+			assert!(inside.contains("[0;97;48;5;67m"), "{program}: the path block: {inside:?}");
 			// each piece is `<codes>m<text>`, and an arrow's text color is the background before it, less 10
 			let mut last = String::new();
 			for piece in inside.split("\u{1b}[").filter(|piece| !piece.starts_with("0m")) {

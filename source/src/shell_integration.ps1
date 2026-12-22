@@ -173,8 +173,8 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 			$blocks = @(
 				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
 				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
-				# a fixed dark blue, since a theme's own blue is often light
-				, @('48;5;18', 97, $dir)
+				# a fixed soft blue, since a theme's own blue can be too light for the text
+				, @('48;5;67', 97, $dir)
 			)
 			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
 			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }
