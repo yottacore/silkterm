@@ -2523,8 +2523,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261120 item 23.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- **Stop here to work on releasing rc.1**.
-
 - The rotate test's fork check fails on the host, at about one fork per file
 	- ID: 2026121612352933
 	- Type: Bug
@@ -4367,7 +4365,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Opened by: CC
 	- Parent ID: 2026100907341818
 	- Target OS: All
-	- Target version: none
+	- Target version: TBD
 	- Requirements:
 		- The 16 rows a profile sets follow the automatic settings design, with the Profile dropdown as their presets group control. This also brings the list and on or off controls the design describes.
 	- Notes:
@@ -4400,6 +4398,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Target OS: Windows
 	- Test environment:
 	- Version and build:
+	- Target version: TBD
 	- Requirements:
 		- In order to register as the "default terminal" in Windows, several unusual things are required.
 		- I closed the webpage that describes exactly what, before copying the URL, so do research again.
@@ -15250,10 +15249,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ### Features and enhancements
 
-- **Stop here to work on releasing rc.1**.
-
-- **Stop here to work on releasing v1.0.0**.
-
 ### Done
 
 #### Done - bugs
@@ -21068,7 +21063,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 	- Canceled and Deferred are statuses of their own, with no Closed reason.
 
-	- Target version is the release an item is meant for. Set it on every open item and every closed item that belongs to the next release.
+	- Target version is the release an item is meant for, such as `rc.1`, `rc.2`, or `v1.0.0`. Every item has one. Use `TBD` when it isn't known yet.
 
 	- As issues are worked, and statuses change, place them in correct sorting order within the list:
 		- First by status: Waiting for answers, Waiting on UAT, Testing, Waiting on automated testing, Waiting on a full CICD run, Stalled, Reopened, Started, Queued, Closed, Deferred, Canceled
