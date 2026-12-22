@@ -99,8 +99,8 @@ function fX9ps1Git_AddBlock() {
 	local built="${!1}"
 	local -r lastBg="${!2}"
 	local -r arrow=$'\xee\x82\xb0'  ## U+E0B0 as bytes, since bash 3.2 has no \u
-	## An arrow is the last block's background, drawn as text on this one. The codes for the 2 are 10 apart.
-	if [[ -n "${lastBg}" ]]; then built="${built}\\[\\e[0;$((lastBg - 10));${3}m\\]${arrow}"; fi
+	## An arrow is the last block's background, drawn as text on this one. The codes for the 2 are 10 apart, 48;5;n and 38;5;n included.
+	if [[ -n "${lastBg}" ]]; then built="${built}\\[\\e[0;$((${lastBg%%;*} - 10))${lastBg#"${lastBg%%;*}"};${3}m\\]${arrow}"; fi
 	built="${built}\\[\\e[0;${4};${3}m\\] ${5} "
 	printf -v "${1}" '%s' "${built}"
 	printf -v "${2}" '%s' "${3}"
@@ -109,7 +109,7 @@ function fX9ps1Git_AddBlock() {
 ## Closes the last block with an arrow onto the terminal's own background.
 function fX9ps1Git_EndBlocks() {
 	local -r arrow=$'\xee\x82\xb0'
-	printf -v "${1}" '%s' "${!1}\\[\\e[0;$((${2} - 10))m\\]${arrow}\\[\\e[0m\\]"
+	printf -v "${1}" '%s' "${!1}\\[\\e[0;$((${2%%;*} - 10))${2#"${2%%;*}"}m\\]${arrow}\\[\\e[0m\\]"
 }
 
 function fX9ps1Git_Build() {
@@ -138,7 +138,7 @@ function fX9ps1Git_Build() {
 	local -r HostName="\h"
 	local -r WorkingDir="\w"
 	local -r UsrOrRootDecorator="\\\$"
-	local -r Time24="\t"
+	local -r Time24="\D{%a} \t"  ## Such as "Mon 14:05:09", with the day in the locale's language
 	local -r Time12="\@"
 	local -r Newline="\\n"
 	local -r EscBegin="\\["
@@ -382,14 +382,14 @@ function fX9ps1Git_Build() {
 
 	local -a tmpArray=()
 	if [[ "${X9PS1_STYLE:-}" == "powerline" ]]; then
-		## Black text on the light backgrounds, and bright white on the dark ones
+		## Black text on the light backgrounds, and bright white on the dark ones. The path's dark blue is a fixed color, since a theme's own blue is often light.
 		local -r onDark=97  onLight=30
 		local blocks=""  blockBg=""  hostText="${onDark}"  branchText="${onDark}"
 		case "${hostBg}" in 42|43|46|47|10[1-7]) hostText="${onLight}" ;; esac
 		if [[ "${blockBranchBg}" == "42" ]]; then branchText="${onLight}"; fi
 		fX9ps1Git_AddBlock blocks blockBg 100         "${onDark}"  "${Time24}"
 		fX9ps1Git_AddBlock blocks blockBg "${hostBg}" "${hostText}"  "${UserName}@${HostName}"
-		fX9ps1Git_AddBlock blocks blockBg 47          "${onLight}"  "${WorkingDir}"
+		fX9ps1Git_AddBlock blocks blockBg "48;5;18"   "${onDark}"  "${WorkingDir}"
 		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg 45 "${onDark}" "${blockRepo}"; fi
 		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${branchText}" "${blockBranch}"; fi
 		fX9ps1Git_EndBlocks blocks "${blockBg}"

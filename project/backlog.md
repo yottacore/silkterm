@@ -925,6 +925,18 @@ Round target: rc.1
 	- Estimated effort: Low
 	- Origin: a7689504. F27 in the findings ledger. Confirmed.
 
+- Per-theme, customizable powerline block colors
+	- ID: 2026122212100646
+	- Type: Feature
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261222-121006
+	- Opened by: JC
+	- Related IDs: 2026122210501103
+	- Target version: rc.2
+	- Requirements:
+		- Per-theme, customizable powerline block colors.
+
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
 	- Type: Feature
@@ -8412,6 +8424,9 @@ Round target: rc.1
 	- Decisions:
 		- 20261222: JC: SilkTerm draws the separators itself, so any font works. The font check, the install button, and its dialog were dropped.
 		- 20261222: Powerline is the default for both prompts. The bash prompt itself is still off by default.
+		- 20261222: JC: The path block is dark blue with light text. It's a fixed color, since a theme's own blue is often light.
+		- 20261222: JC: The day of the week is before the time. It's in both styles, so they show the same things.
+		- 20261222: JC: The style row is indented under the bash prompt's in Settings.
 		- 20261222: The style applies only to panes in SilkTerm. PowerShell's profile loads in other terminals too, where the font may not have the arrows.
 	- Actual fix: `shell.prompt_style`, and "Git-aware prompt style" on the Shell tab. The bash half was made in x9ps1-git first, then copied here.
 	- Verified: 20261222 on b23 in a window, in bash with both styles and in PowerShell 7.6. Windows PowerShell 5.1 and Git Bash weren't run.
