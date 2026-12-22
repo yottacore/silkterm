@@ -835,7 +835,7 @@ mod tests {
 		let block = dir.join("block.ps1");
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 		let shown = |program: &str, args: &[&str], cwd: &Path, style: &str| {
-			let out = std::process::Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", style).env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+			let out = std::process::Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", style).env("LC_ALL", "C.UTF-8").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 			assert!(out.status.success(), "{out:?}");
 			String::from_utf8_lossy(&out.stdout).replace(['\u{1}', '\u{2}'], "")
 		};
@@ -848,16 +848,21 @@ mod tests {
 			let inside = prompt(&deep, "powerline");
 			assert!(inside.contains("prompttest"), "{program}: {inside:?}");
 			assert_eq!((inside.matches('\u{e0b0}').count(), prompt(&outside, "powerline").matches('\u{e0b0}').count()), (4, 3), "{program}: {inside:?}");
-			assert!(!prompt(&deep, "plain").contains('\u{e0b0}'), "{program}: arrows in the plain style");
+			let plain = prompt(&deep, "plain");
+			assert!(!plain.contains('\u{e0b0}'), "{program}: arrows in the plain style");
+			for text in [&inside, &plain] {
+				assert!(["Mon ", "Tue ", "Wed ", "Thu ", "Fri ", "Sat ", "Sun "].iter().any(|day| text.contains(day)), "{program}: no day: {text:?}");
+			}
+			assert!(inside.contains("[0;97;48;5;18m"), "{program}: the path block: {inside:?}");
 			// each piece is `<codes>m<text>`, and an arrow's text color is the background before it, less 10
-			let mut last = 0;
+			let mut last = String::new();
 			for piece in inside.split("\u{1b}[").filter(|piece| !piece.starts_with("0m")) {
 				let (codes, text) = piece.split_once('m').unwrap_or_default();
-				let codes: Vec<i32> = codes.split(';').filter_map(|code| code.parse().ok()).collect();
 				if text.starts_with('\u{e0b0}') {
-					assert_eq!(codes[1], last - 10, "{program}: {inside:?}");
-				} else if codes.len() == 3 {
-					last = codes[2];
+					assert!(format!("{codes};").starts_with(&format!("0;{last};")), "{program}: {codes} after {last} in {inside:?}");
+				} else if let Some(back) = codes.splitn(3, ';').nth(2) {
+					let (first, rest) = back.split_at(back.find(';').unwrap_or(back.len()));
+					last = format!("{}{rest}", first.parse::<i32>().unwrap() - 10);
 				}
 			}
 		}

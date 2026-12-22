@@ -36,6 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The git-aware prompts have a powerline style, with colored blocks joined by arrows. It's the default, and "Git-aware prompt style" on the Shell tab of Settings, or `shell.prompt_style`, switches back to plain.
 
+- The git-aware prompts show the day of the week before the time.
+
 - The powerline separators are drawn by SilkTerm, so they work with any font, in other prompts too.
 
 ### Changed

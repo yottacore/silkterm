@@ -43,11 +43,11 @@ To switch the whole thing off before it ever runs, set `shell.integration: false
 Once the block is in place, a stock prompt reads like this. Inside SilkTerm the same parts are in colored blocks, as below.
 
 ~~~text
-[PS 7.6] 09:41:22 you@yourbox:~/projects/silkterm [ github.com:you/silkterm.git:dev ✓✘ ]
+[PS 7.6] Mon 09:41:22 you@yourbox:~/projects/silkterm [ github.com:you/silkterm.git:dev ✓✘ ]
 >
 ~~~
 
-Left to right: which PowerShell this is, because 2 of them look alike at a prompt; the time the prompt was drawn; who and where; and the directory, with your home folder shortened to `~`.
+Left to right: which PowerShell this is, because 2 of them look alike at a prompt; the day and time the prompt was drawn; who and where; and the directory, with your home folder shortened to `~`.
 
 The part in brackets only appears inside a git working tree, and the 2 marks at the end of it are a check or a cross:
 
@@ -128,17 +128,18 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 
 	# Colored blocks joined by arrows, from (background, text color, text) rows. An
 	# arrow is the last block's background drawn as text, and those codes are 10
-	# apart.
+	# apart, 48;5;n and 38;5;n included.
 	function global:__SilkTermBlocks {
 		param([object[]]$Blocks)
 		$out = ''
-		$last = 0
+		$last = ''
 		foreach ($block in $Blocks) {
-			if ($last) { $out += __SilkTermPaint "0;$($last - 10);$($block[0])" $global:__SilkTermGlyphs.Join }
+			if ($last) { $out += __SilkTermPaint "0;$last;$($block[0])" $global:__SilkTermGlyphs.Join }
 			$out += __SilkTermPaint "0;$($block[1]);$($block[0])" " $($block[2]) "
-			$last = $block[0]
+			$first, $rest = "$($block[0])" -split ';', 2
+			$last = "$([int]$first - 10)" + $(if ($rest) { ";$rest" })
 		}
-		$out + (__SilkTermPaint "0;$($last - 10)" $global:__SilkTermGlyphs.Join)
+		$out + (__SilkTermPaint "0;$last" $global:__SilkTermGlyphs.Join)
 	}
 
 	# The working tree this directory is in, or $null. Walking up for a .git
@@ -244,9 +245,10 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') { $hostBg = [int]$Matches[1] + 10 }
 			$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
 			$blocks = @(
-				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'HH:mm:ss')")
+				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
 				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
-				, @(47, 30, $dir)
+				# a fixed dark blue, since a theme's own blue is often light
+				, @('48;5;18', 97, $dir)
 			)
 			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
 			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }
@@ -257,7 +259,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		}
 		# The version, because 2 PowerShells look alike at a prompt.
 		$out = __SilkTermPaint '2;37' "[PS $($v.Major).$($v.Minor)]"
-		$out += ' ' + (__SilkTermPaint '2;36' (Get-Date -Format 'HH:mm:ss'))
+		$out += ' ' + (__SilkTermPaint '2;36' (Get-Date -Format 'ddd HH:mm:ss'))
 		$out += ' ' + (__SilkTermPaint '0;32' ([Environment]::UserName))
 		$out += (__SilkTermPaint '2;37' '@')
 		$out += (__SilkTermPaint $global:__SilkTermHostColor ([Environment]::MachineName))
