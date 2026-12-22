@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 # shellcheck disable=2004  ## Inappropriate complaining of "$/${} is unnecessary on arithmetic variables."
 # shellcheck disable=2028  ## echo may not expand escape sequences. Use printf. (This is bad advice for ANSI escape sequences.)
@@ -205,6 +205,7 @@ function fX9ps1Git_Build() {
 	local -r fgPurple="       35"
 	local -r fgCyan="         36"
 	local -r fgWhite="        37"
+	local -r fgOrange="       38;5;215"  ## Pastel. Any 256-color number works this way.
 
 	## Specific element colors "${STYLE} ${COLOR}"; Spaces are OK for visual formatting, will be removed later.
 	local colorUsername="         ${styleRegular}     ; ${fgGreen}   "
@@ -233,9 +234,13 @@ function fX9ps1Git_Build() {
 
 	## The powerline host block uses the host's color above as its background. White is the default there, so it's blue here.
 	local hostBg="${colorHostname//[!0-9;]/}"
-	hostBg="${hostBg##*;}"
-	if [[ -z "${hostBg}" || "${hostBg}" == "37" ]]; then hostBg=34; fi
-	hostBg=$((hostBg + 10))
+	if [[ "${hostBg}" == *"38;5;"* ]]; then
+		hostBg="48;5;${hostBg##*;}"
+	else
+		hostBg="${hostBg##*;}"
+		if [[ -z "${hostBg}" || "${hostBg}" == "37" ]]; then hostBg=34; fi
+		hostBg=$((hostBg + 10))
+	fi
 
 	## Clean up and properly format
 	local -r colorUsername="${ColorBegin}${colorUsername// /}${ColorEnd}"
@@ -402,14 +407,14 @@ function fX9ps1Git_Build() {
 
 	local -a tmpArray=()
 	if fX9ps1Git_WantsBlocks; then
-		## Black text on the light backgrounds, and bright white on the dark ones. The path's dark blue is a fixed color, since a theme's own blue is often light.
+		## Black text on the light backgrounds, and bright white on the dark ones. The path's soft blue is a fixed color, since a theme's own blue can be too light for the text. A 256-color host is taken to be a light one.
 		local -r onDark=97  onLight=30
 		local blocks=""  blockBg=""  hostText="${onDark}"  branchText="${onDark}"
-		case "${hostBg}" in 42|43|46|47|10[1-7]) hostText="${onLight}" ;; esac
+		case "${hostBg}" in 42|43|46|47|10[1-7]|"48;5;"*) hostText="${onLight}" ;; esac
 		if [[ "${blockBranchBg}" == "42" ]]; then branchText="${onLight}"; fi
 		fX9ps1Git_AddBlock blocks blockBg 100         "${onDark}"  "${Time24}"
 		fX9ps1Git_AddBlock blocks blockBg "${hostBg}" "${hostText}"  "${UserName}@${HostName}"
-		fX9ps1Git_AddBlock blocks blockBg "48;5;18"   "${onDark}"  "${WorkingDir}"
+		fX9ps1Git_AddBlock blocks blockBg "48;5;67"   "${onDark}"  "${WorkingDir}"
 		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg 45 "${onDark}" "${blockRepo}"; fi
 		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${branchText}" "${blockBranch}"; fi
 		fX9ps1Git_EndBlocks blocks "${blockBg}"
@@ -479,4 +484,4 @@ set +eE
 ##		- 20260917 JC: Git part shows with any remote or none, reads the porcelain status, and shows ahead/behind counts.
 ##		- 20261006 JC: Can be sourced, then PROMPT_COMMAND calls fX9ps1Git_SetPs1. Outside a git working tree it starts no process, and inside one only two git calls.
 ##		- 20261007 JC: On macOS the arrow before the second line is U+279C, since no Mac font has U+1F846.
-##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more.
+##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more. Hosts can have a 256-color color.
