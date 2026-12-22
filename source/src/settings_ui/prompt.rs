@@ -6,7 +6,7 @@
 //! every click and key while it is up, so the panel behind it can be left exactly
 //! as it was.
 
-use super::{Dlg, NO_RECT, PROMPT_ROW, SettingsDialog, TextItem, ThemeBtn, border, lay, quad};
+use super::{Dlg, EditState, NO_RECT, PROMPT_ROW, SettingsDialog, TextItem, ThemeBtn, border, lay, quad};
 use crate::gfx::RectInstance;
 use crate::pane::Rect;
 use std::borrow::Cow;
@@ -34,7 +34,8 @@ pub(super) struct Prompt {
 	pub(super) job: PromptJob,
 	pub(super) title: String,
 	pub(super) focus: PromptFocus,
-	pub(super) warn: Option<String>, // why OK is refusing (a blank or taken name)
+	pub(super) warn: Option<String>,      // why OK is refusing (a blank or taken name)
+	pub(super) resume: Option<EditState>, // the field a notice came up over, open again once it closes
 }
 
 impl Prompt {
@@ -85,10 +86,13 @@ impl SettingsDialog {
 	}
 
 	pub(super) fn prompt_close(&mut self) {
-		self.prompt = None;
+		let resume = self.prompt.take().and_then(|p| p.resume);
 		self.emenu = None;
 		if self.edit.as_ref().is_some_and(|e| e.row == PROMPT_ROW) {
 			self.edit = None;
+		}
+		if resume.is_some() {
+			self.edit = resume;
 		}
 	}
 
@@ -120,7 +124,7 @@ impl SettingsDialog {
 		Some(Rect { x: r.x + lay().pad, y: r.y + lay().pad + self.line_h + lay().row_pad, w: r.w - lay().pad * 2.0, h: self.field_h() })
 	}
 
-	fn prompt_btn_rect(&self, part: PromptFocus) -> Rect {
+	pub(super) fn prompt_btn_rect(&self, part: PromptFocus) -> Rect {
 		let r = self.prompt_rect();
 		let h = self.btn_h();
 		let x_ok = r.x + r.w - lay().pad - self.btn_w;
@@ -331,6 +335,24 @@ mod tests {
 		assert!(d.prompt.as_ref().unwrap().warn.is_some(), "and saying why");
 		// typing again clears the complaint
 		d.char_input('x');
+		assert!(d.prompt.as_ref().unwrap().warn.is_none());
+	}
+
+	// The box stays up with its name as it was, and says why. A notice would have taken its place.
+	// Test ID: dgyxp
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_name_too_long_to_paste_says_so_in_the_box() {
+		let mut d = on_theme("Matrix");
+		d.theme_action(super::super::ThemeBtn::SaveAs);
+		d.select_all();
+		d.insert_str("Mine");
+		d.insert_str(&"x".repeat(61));
+		let prompt = d.prompt.as_ref().expect("still asking");
+		assert!(prompt.has_field() && prompt.warn.is_some());
+		assert_eq!(d.edit.as_ref().unwrap().buf, "Mine");
+		d.insert_str(" too");
+		assert_eq!(d.edit.as_ref().unwrap().buf, "Mine too");
 		assert!(d.prompt.as_ref().unwrap().warn.is_none());
 	}
 }

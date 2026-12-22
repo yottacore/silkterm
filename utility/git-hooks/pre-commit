@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Keep staged Rust files rustfmt-clean before every commit (rustfmt.toml governs
 # style; intentional data tables carry #[rustfmt::skip]). Formats what's staged
 # and writes it back to the index, so a file with only some of its changes staged
@@ -18,7 +18,7 @@ command -v rustfmt >/dev/null 2>&1 || PATH="${HOME}/.cargo/bin:${PATH}"
 command -v rustfmt >/dev/null 2>&1 || { echo "pre-commit: rustfmt not found; skipping format" >&2; exit 0; }
 
 files="$(git diff --cached --name-only --diff-filter=ACM -- '*.rs')"
-[ -n "${files}" ] || exit 0
+[[ -n "${files}" ]] || exit 0
 
 root="$(git rev-parse --show-toplevel)"
 # The staged copy is formatted outside the tree, so the config is named explicitly.
@@ -28,17 +28,19 @@ fFmtConfig(){
 	fmtDir="$(dirname -- "${1}")"
 	while :; do
 		fmtAt="${root}/${fmtDir}"
-		if [ "${fmtDir}" = "." ]; then fmtAt="${root}"; fi
-		if [ -f "${fmtAt}/rustfmt.toml" ]; then echo "${fmtAt}/rustfmt.toml"; return 0; fi
-		if [ -f "${fmtAt}/.rustfmt.toml" ]; then echo "${fmtAt}/.rustfmt.toml"; return 0; fi
+		if [[ "${fmtDir}" == "." ]]; then fmtAt="${root}"; fi
+		if [[ -f "${fmtAt}/rustfmt.toml" ]]; then echo "${fmtAt}/rustfmt.toml"; return 0; fi
+		if [[ -f "${fmtAt}/.rustfmt.toml" ]]; then echo "${fmtAt}/.rustfmt.toml"; return 0; fi
 		fmtUp="$(dirname -- "${fmtDir}")"
-		if [ "${fmtDir}" = "." ] || [ "${fmtUp}" = "${fmtDir}" ]; then return 0; fi
+		if [[ "${fmtDir}" == "." ]] || [[ "${fmtUp}" == "${fmtDir}" ]]; then return 0; fi
 		fmtDir="${fmtUp}"
 	done
 }
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT INT TERM
+# shellcheck source=cicd/utility/include/rundir.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../cicd/utility/include/rundir.bash"
+work=""; fRunDir_Temp work
+trap 'fSafeRm "${work}" || true' EXIT
 
 oldIFS=${IFS}
 IFS='
@@ -46,7 +48,7 @@ IFS='
 for f in ${files}; do
 	blob="$(git rev-parse --verify --quiet ":${f}")" || continue
 	mode="$(git ls-files --stage -- "${f}" | cut -c1-6)"
-	[ -n "${mode}" ] || continue
+	[[ -n "${mode}" ]] || continue
 	# one name per path, so 2 files called mod.rs can't tread on each other
 	tmp="${work}/$(printf '%s' "${f}" | tr '/' '_')"
 	git cat-file blob "${blob}" >"${tmp}"
@@ -55,19 +57,19 @@ for f in ${files}; do
 	# Through stdin: given a file, rustfmt follows its `mod` lines, which name
 	# files that aren't beside the copy, so a crate root couldn't commit.
 	fmtcfg="$(fFmtConfig "${f}")"
-	if [ -n "${fmtcfg}" ]; then
+	if [[ -n "${fmtcfg}" ]]; then
 		rustfmt --edition 2024 --config-path "${fmtcfg}" <"${tmp}" >"${tmp}.fmt"
 	else
 		rustfmt --edition 2024 <"${tmp}" >"${tmp}.fmt"
 	fi || { echo "pre-commit: rustfmt failed on ${f}" >&2; IFS=${oldIFS}; exit 1; }
 	mv -- "${tmp}.fmt" "${tmp}"
 	new="$(git hash-object -w -- "${tmp}")"
-	[ "${new}" = "${blob}" ] && continue
+	[[ "${new}" == "${blob}" ]] && continue
 	git update-index --cacheinfo "${mode},${new},${f}"
 	# Nothing unstaged in this file: the working copy is the old staged content,
 	# so replace it and the 2 stay in step. Otherwise leave it, since those edits
 	# aren't part of this commit and reformatting around them would drag them in.
-	if [ "${whole}" = "1" ]; then
+	if [[ "${whole}" == "1" ]]; then
 		cp -- "${tmp}" "${root}/${f}"
 	else
 		echo "pre-commit: formatted the staged part of ${f}; the working copy has unstaged changes and was left alone" >&2
@@ -78,3 +80,4 @@ exit 0
 
 ##	History:
 ##		- 20260628: First commit.
+##		- 20261222: Bash, and its folder goes through the safe removal guard.

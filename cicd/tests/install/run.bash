@@ -41,6 +41,14 @@ else
 	echo "  skip the ps1's temp folder step (no pwsh)"
 fi
 
+## The Windows swap, which only runs there, driven here on plain files.
+if command -v pwsh >/dev/null 2>&1; then
+	fCheck "the ps1's Windows swap keeps the old program when the new one can't move in" \
+		pwsh -NoProfile -File "${meDir}/swapin.ps1" -Installer "${root}/install.ps1"
+else
+	echo "  skip the ps1's Windows swap (no pwsh)"
+fi
+
 ## Everything below installs for real. One scratch tree, thrown away at the end.
 work="$(mktemp -d)"
 trap 'rc=$?; fTestDir_Rm "${work}" || true; fTestDir_End "${rc}"' EXIT
@@ -118,6 +126,8 @@ fInstall() {
 	local home="${1}" rc=0; shift
 	local -a args=() run=() kv=()
 	read -r -a args <<<"${INSTALL_ARGS:-}"
+	## STUB_BIN has the stand-ins, and BASE_PATH is what comes after it.
+	local bin="${STUB_BIN:-${stubDir}}" base="${BASE_PATH:-/usr/bin:/bin}"
 	if [[ "${INSTALLER:-bash}" = "ps1" ]]; then
 		run=(pwsh -NoProfile -NonInteractive -File "${meDir}/stubrun.ps1" -Installer "${root}/install.ps1")
 	elif [[ "${INSTALLER:-bash}" = "bash32" ]]; then
@@ -128,14 +138,14 @@ fInstall() {
 		run=(docker run --rm -i --network none --memory 512m --memory-swap 512m --oom-score-adj 1000
 			--label silkterm-test=install -u "$(id -u):$(id -g)"
 			-v "${work}:${work}" -v "${root}/install.bash:/install.bash:ro"
-			-e HOME="${home}" -e TMPDIR="${home}/.tmp" -e PATH="${stubDir}:/usr/local/bin:/usr/bin:/bin"
+			-e HOME="${home}" -e TMPDIR="${home}/.tmp" -e PATH="${bin}:/usr/local/bin:/usr/bin:/bin"
 			-e STUB_DIR="${STUB_DIR:-${relDir}}" -e STUB_API_CODE="${STUB_API_CODE:-200}"
 			-e STUB_LOG="${home}/.tmp/calls.log" "${kv[@]}" "${bash32Image}" bash /install.bash --yes)
 	else
 		run=(bash "${root}/install.bash" --yes)
 	fi
 	mkdir -p "${home}" "${home}/.tmp"
-	env -i PATH="${stubDir}:/usr/bin:/bin:${pwshDir}" HOME="${home}" TMPDIR="${home}/.tmp" \
+	env -i PATH="${bin}:${base}:${pwshDir}" HOME="${home}" TMPDIR="${home}/.tmp" \
 		STUB_DIR="${STUB_DIR:-${relDir}}" STUB_API_CODE="${STUB_API_CODE:-200}" \
 		STUB_LOG="${home}/.tmp/calls.log" "${@}" \
 		"${run[@]}" "${args[@]}" >"${home}/out.log" 2>&1 || rc=$?
@@ -416,6 +426,59 @@ for kind in "${stdinKinds[@]}"; do
 	fCheck "${kind}: the script on stdin with --yes installs" fInstalled "${h}" 9.9.9
 done
 
+## With no curl, GNU wget installs, and one that can't keep a download on https,
+## such as BusyBox's, is refused by name before anything is fetched. The host's
+## own tools are linked into a folder without either, and the stand-in answers
+## an option it doesn't know as BusyBox does.
+noCurl="${work}/nocurl"
+mkdir -p "${noCurl}/tools" "${noCurl}/gnu" "${noCurl}/busybox" "${noCurl}/none"
+find /usr/bin /bin/ -maxdepth 1 ! -type d ! -name 'curl' ! -name 'wget' -exec ln -sf -t "${noCurl}/tools" {} +
+cat > "${noCurl}/gnu/wget" <<'STUB'
+#!/usr/bin/env bash
+out=""; url=""
+echo "wget ${*}" >>"${STUB_LOG}"
+while [[ "$#" -gt 0 ]]; do
+	case "$1" in
+		--help) echo "  --content-on-error  --https-only  --show-progress"; exit 0 ;;
+		-O|-qO) out="$2"; shift 2 ;;
+		https://*) url="$1"; shift ;;
+		*) shift ;;
+	esac
+done
+case "${url}" in */releases\?*) cat "${STUB_DIR}/releases.json" ;; *) cat "${STUB_DIR}/${url##*/}" ;; esac >"${out}"
+STUB
+cat > "${noCurl}/busybox/wget" <<'STUB'
+#!/bin/sh
+echo "wget $*" >>"${STUB_LOG}"
+for a in "$@"; do case "${a}" in --help) break ;; --*) echo "wget: unrecognized option: ${a#--}" >&2; break ;; esac; done
+printf 'BusyBox v1.37.0 multi-call binary.\n\nUsage: wget [-cqS] [--spider] [-O FILE] URL...\n' >&2
+case "${1:-}" in --help) exit 0 ;; esac
+exit 1
+STUB
+chmod +x "${noCurl}/gnu/wget" "${noCurl}/busybox/wget"
+cp "${stubDir}/uname" "${noCurl}/none/"
+h="${work}/bash-gnu-wget"
+STUB_BIN="${noCurl}/gnu" BASE_PATH="${noCurl}/tools" fInstall "${h}" || true
+fCheck "bash: with GNU wget and no curl it installs" fInstalled "${h}" 9.9.9
+fCheck "bash: and every fetch was held to https" test -z "$(grep -v -e '--https-only' -e '--help' "${h}/.tmp/calls.log")"
+h="${work}/bash-busybox-wget"
+rc=0; STUB_BIN="${noCurl}/busybox" BASE_PATH="${noCurl}/tools" fInstall "${h}" || rc=$?
+fCheck "bash: with only BusyBox wget it fails" test "${rc}" -ne 0
+fCheck "bash: and says it needs curl or GNU wget" fSaid "${h}" "Install curl or GNU wget"
+fCheck "bash: without BusyBox's usage text or a word about the network" test -z "$(grep -iE 'usage:|unrecognized|network' "${h}/out.log")"
+fCheck "bash: and it fetched nothing" fAbsent 'https://' "${h}/.tmp/calls.log"
+fCheck "bash: with one blank line on each side" fSpaced "${h}"
+h="${work}/bash-no-fetcher"
+rc=0; STUB_BIN="${noCurl}/none" BASE_PATH="${noCurl}/tools" fInstall "${h}" || rc=$?
+fCheck "bash: with neither it still says neither is installed" fSaid "${h}" "neither curl nor wget is installed"
+## The image is Alpine's, so this one is BusyBox's own wget.
+if [[ " ${stdinKinds[*]} " == *" bash32 "* ]]; then
+	h="${work}/bash32-busybox-wget"
+	rc=0; INSTALLER=bash32 STUB_BIN="${noCurl}/none" fInstall "${h}" || rc=$?
+	fCheck "bash32: BusyBox's real wget is refused" test "${rc}" -ne 0
+	fCheck "bash32: and the message says what to install" fSaid "${h}" "Install curl or GNU wget"
+fi
+
 ## A relative TMPDIR, read from the folder the installer runs in. Its temp
 ## folder still goes at the end.
 h="${work}/bash-relative-tmp"
@@ -530,18 +593,64 @@ if command -v Xvfb >/dev/null && command -v xdpyinfo >/dev/null; then
 
 	## A run that ends without its stop, or is killed, takes its server with it. The `; true` keeps bash from exec'ing the rig, which would make this shell the owner.
 	fWatchGone(){ local _; for _ in {1..60}; do [[ -d "/proc/${1}" ]] || return 0; sleep 0.1; done; return 1; }
+	## The first run's short sleeps are long ones, so its watcher is still cleaning up when the killed run starts on the same number. The kill waits for that watcher to finish, since what it took from the new run is what's checked.
+	slow="$(mktemp -d)"
+	printf '#!/bin/sh\n[ "$1" = 0.1 ] && set -- 2\nexec "%s" "$@"\n' "$(command -v sleep)" >"${slow}/sleep"; chmod +x "${slow}/sleep"
 	n="$(fFreeDisplay 250)"
-	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1; true' _ "${sandboxUser}" "${n}" "${headless}"
+	PATH="${slow}:${PATH}" bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1; true' _ "${sandboxUser}" "${n}" "${headless}"
 	server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"
 	fCheck "a run that ends without its stop had a server" test -n "${server}"
 	fCheck "and the server goes with it" fWatchGone "${server:-0}"
-	n="$(fFreeDisplay 250)"
+	firstServer="${server:-0}"
 	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1; sleep 60' _ "${sandboxUser}" "${n}" "${headless}" &
 	killed=$!
-	server=""; for _ in {1..100}; do server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"; [[ -n "${server}" ]] && DISPLAY=":${n}" xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+	server=""; for _ in {1..100}; do server="$(tr -dc '0-9' 2>/dev/null <"/tmp/.X${n}-lock" || true)"; [[ -n "${server}" ]] && DISPLAY=":${n}" xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+	for _ in {1..100}; do pgrep -f "gui-headless.* _watch .* ${firstServer} " >/dev/null || break; sleep 0.1; done
 	kill -9 "${killed}" 2>/dev/null || true; wait "${killed}" 2>/dev/null || true
 	fCheck "a killed run had a server" test -n "${server}"
 	fCheck "and the server goes with it" fWatchGone "${server:-0}"
+	fTestDir_Rm "${slow}"
+
+	## A start killed while it asks a server that never answers. The xdpyinfo it leaves behind mustn't keep the number's lock, or every later start and stop waits on it.
+	stuck="$(mktemp -d)"
+	printf '#!/bin/sh\necho $$ >"%s/pid"\nexec sleep 60\n' "${stuck}" >"${stuck}/xdpyinfo"; chmod +x "${stuck}/xdpyinfo"
+	n="$(fFreeDisplay 250)"
+	PATH="${stuck}:${PATH}" bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start >/dev/null 2>&1 & echo "$!" >"$4/start"; wait' _ "${sandboxUser}" "${n}" "${headless}" "${stuck}" &
+	killed=$!
+	for _ in {1..100}; do [[ -s "${stuck}/pid" ]] && break; sleep 0.1; done
+	server="$(tr -dc '0-9' 2>/dev/null <"/tmp/.X${n}-lock" || true)"
+	fCheck "a start is waiting on its server" test -s "${stuck}/pid"
+	kill -9 "$(<"${stuck}/start")" "${killed}" 2>/dev/null || true; wait "${killed}" 2>/dev/null || true
+	rc=0; USER="${sandboxUser}" CICD_HEADLESS_DISPLAY=":${n}" timeout 15 "${headless}" stop >/dev/null 2>&1 || rc=$?
+	fCheck "a stop isn't held up by what a killed start left running" test "${rc}" -eq 0
+	fCheck "and the killed start's server is gone" fWatchGone "${server:-0}"
+	[[ ! -s "${stuck}/pid" ]] || kill "$(<"${stuck}/pid")" 2>/dev/null || true
+	fWatchGone "${server:-0}" || kill "${server}" 2>/dev/null || true
+	rm -f "${stuck}/pid"
+
+	## The same with the start still alive: a stop gives up and says who is in the way, and so does the start, once its server has had long enough.
+	n="$(fFreeDisplay 250)"
+	PATH="${stuck}:${PATH}" USER="${sandboxUser}" CICD_HEADLESS_DISPLAY=":${n}" CICD_HEADLESS_SIZE=320x200x24 "${headless}" start >/dev/null 2>&1 &
+	starting=$!
+	for _ in {1..100}; do [[ -s "${stuck}/pid" ]] && break; sleep 0.1; done
+	server="$(tr -dc '0-9' 2>/dev/null <"/tmp/.X${n}-lock" || true)"
+	rc=0; out="$(CICD_HEADLESS_LOCK_WAIT=1 fRig "${n}" stop 2>&1)" || rc=$?
+	fCheck "a stop during a start gives up in the end" test "${rc}" -ne 0
+	fCheck "and names the start it waited for" bash -c '[[ "$1" == *"(pid $2)"* ]]' _ "${out}" "${starting}"
+	kill -9 "${starting}" 2>/dev/null || true
+	rc=0; CICD_HEADLESS_LOCK_WAIT=1 fRig "${n}" stop >/dev/null 2>&1 || rc=$?
+	fCheck "and goes ahead once that start is dead" test "${rc}" -eq 0
+	fCheck "and its server is gone" fGone "${server:-0}"
+	wait "${starting}" 2>/dev/null || true
+	[[ ! -s "${stuck}/pid" ]] || kill "$(<"${stuck}/pid")" 2>/dev/null || true
+
+	n="$(fFreeDisplay 250)"
+	printf '#!/bin/sh\n[ "$1" = --foreground ] && { shift 2; set -- 1 "$@"; }\nexec "%s" "$@"\n' "$(command -v timeout)" >"${stuck}/timeout"; chmod +x "${stuck}/timeout"
+	rc=0; PATH="${stuck}:${PATH}" CICD_HEADLESS_SIZE=320x200x24 USER="${sandboxUser}" CICD_HEADLESS_DISPLAY=":${n}" timeout 100 "${headless}" start >/dev/null 2>&1 || rc=$?
+	fCheck "a start whose server never answers fails" test "${rc}" -eq 1
+	fCheck "and leaves no server" test ! -e "/tmp/.X${n}-lock"
+	fTestDir_Rm "${stuck}"
+
 	n="$(fFreeDisplay 250)"
 	bash -c 'USER="$1" CICD_HEADLESS_DISPLAY=":$2" CICD_HEADLESS_SIZE=320x200x24 "$3" start --keep >/dev/null 2>&1; true' _ "${sandboxUser}" "${n}" "${headless}"
 	server="$(tr -dc '0-9' <"/tmp/.X${n}-lock" 2>/dev/null || true)"
@@ -569,3 +678,6 @@ echo "all passed"
 ##		               bad target value.
 ##		- 20261118 JC: An upgrade keeps a launcher edited by hand.
 ##		- 20261120 JC: And one that wraps the program in sh -c or names it bare.
+##		- 20261222: GNU wget and BusyBox wget, with no curl. The ps1's Windows swap.
+##		- 20261222: The killed run starts while the last run's watcher is still cleaning up.
+##		- 20261222: A stop after a start that was killed waiting on its server, or that is still waiting.

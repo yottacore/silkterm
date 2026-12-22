@@ -248,7 +248,7 @@ What each tab says, written as a template under Tab text on the Window tab. Macr
 
 ## Text colors from the wallpaper
 
-A switch on the Themes tab that takes the text and cursor colors from the picture behind them rather than from the theme. The text goes as far from the picture's brightest areas as the screen allows, in a hue complementary to the picture's own, and the cursor follows it a third of the way around the color circle. While it is on, the Foreground and Cursor rows gray out and keep showing the colors that come back when it goes off. Colors picked this way aren't saved, and they follow whatever picture is up.
+A switch on the Themes tab that takes the text and cursor colors from the picture behind them rather than from the theme. The text goes as far from the picture's brightest areas as the screen allows, in a hue complementary to the picture's own, and the cursor follows it a third of the way around the color circle. Where the background is dark all over, the text is a little dimmer than the theme's own. While it is on, the Foreground and Cursor rows show the colors in use, and changing either one turns it off. Colors picked this way aren't saved, and they follow whatever picture is up.
 
 ## Text outline
 

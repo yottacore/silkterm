@@ -58,9 +58,10 @@ fOneStamped(){
 
 ##	A: the Rust suite, with the temp dir read-only. Built first with the normal
 ##	environment, so rustc and the linker never write there.
+##	--tests leaves the doctests out, since rustdoc makes a folder of its own in the temp dir even when a crate has none.
 if ! ( cd "${root}" && cargo test --no-run ) >"${work}/build.log" 2>&1; then fShowTail "${work}/build.log"; echo "the test build failed"; exit 1; fi
 baseA="$(mktemp -d "${TMPDIR}/${longName}XXX")"; fLocked "${baseA}"
-rc=0; ( cd "${root}" && SILKTERM_TEST_DIR="${baseA}/r" TMPDIR="${baseA}" TEMP="${baseA}" TMP="${baseA}" cargo test ) >"${work}/a.log" 2>&1 || rc=$?
+rc=0; ( cd "${root}" && SILKTERM_TEST_DIR="${baseA}/r" TMPDIR="${baseA}" TEMP="${baseA}" TMP="${baseA}" cargo test --tests ) >"${work}/a.log" 2>&1 || rc=$?
 fCheck "the Rust suite passes with the temp dir read-only" test "${rc}" -eq 0
 ((rc == 0)) || grep -m 20 -E 'FAILED|panicked' "${work}/a.log" | sed 's/^/      /' || true
 fCheck "and writes nothing beside the run folder" fOnlyRun "${baseA}"
@@ -137,7 +138,7 @@ fHelper(){
 			pid=""; read -r pid <"${dir}/run.pid"; [[ "${pid}" == "$$" ]] && pid=pid
 			echo "$(ls -A "$(dirname "${dir}")" | wc -l) $(stat -c %a "${dir}") ${real} ${pid}"' _ "${tests}/_testdir.bash" ;;
 		python) python3 -c 'import os, sys, tempfile; sys.path.insert(0, sys.argv[1]); import _testdir; _testdir.use(); print(os.environ["SILKTERM_TEST_DIR"]); print(tempfile.mkdtemp())' "${tests}" ;;
-		pwsh)   pwsh -NoProfile -NonInteractive -Command ". '${tests}/_testdir.ps1'; fTestDir_Use; \$env:SILKTERM_TEST_DIR; [System.IO.Path]::GetTempPath()" ;;
+		pwsh)   pwsh -NoProfile -NonInteractive -Command ". '${tests//\'/\'\'}/_testdir.ps1'; fTestDir_Use; \$env:SILKTERM_TEST_DIR; [System.IO.Path]::GetTempPath()" ;;
 	esac
 }
 declare -a langs=(bash python)
@@ -373,3 +374,4 @@ echo "all passed"
 ##		- 20261031: cicd.bash's run folder is in HOST_TEMP/silkterm, and goes failed or not.
 ##		- 20261031: Each case that sets TMPDIR sets TEMP and TMP with it, as the pipeline does.
 ##		- 20261101: A lone run's folder is HOST_TEMP/silkterm/YYYYmmDD-HHMMSS_NNN, with a run.pid.
+##		- 20261222: The Rust suite with the temp dir read-only leaves out the doctests.

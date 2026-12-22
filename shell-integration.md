@@ -142,11 +142,13 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 	# Branch, clean, and in step with the upstream, from one call. The v2 format
 	# gives all 3. The branch header lines start with #, and any other line is a
 	# change, such as a modified file or an untracked one.
+	# A downloaded repository can name a command in core.fsmonitor, which a plain
+	# git status would run just from a cd into it.
 	function global:__SilkTermGitState {
 		param([string]$Root)
 		$prev = $ErrorActionPreference
 		$ErrorActionPreference = 'Continue'
-		$lines = & git status --porcelain=v2 --branch 2>$null
+		$lines = & git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>$null
 		$ErrorActionPreference = $prev
 		if (-not $lines) { return $null }
 		$branch = ''

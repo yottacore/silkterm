@@ -80,6 +80,8 @@ For prose, comments, naming, and Rust conventions, see [`style-guide.md`](../sty
 
 - On macOS the 2 auto-copy switches are the Copy on select and Copy on output rows in Edit, checked to follow the focused pane. The system menu bar doesn't have a place for a control that isn't a menu.
 
+- Find next and Find previous are on Edit only. The right-click menu has `Find…` alone, since its dialog has both as buttons.
+
 - The right-click menu is the pane's own menu. It's a selection from the bar rather than a copy of it. It has the actions worth having without a trip to the bar, plus items that only make sense at the pointer, such as the 2 link actions that appear only when the click was on a link. It also has 2 window-chrome rows, Menu bar and Bare window under it, because with the bar hidden nothing else can bring it back or leave a bare window.
 
 - On macOS the right-click menu doesn't have a Menu bar row, since there isn't an in-window bar to bring back.
@@ -210,6 +212,10 @@ The dialog is declared in `settings_ui.shcl`, which is the file to edit when add
 
 - OK is the default in every prompt, including a confirmation to delete. Nothing SilkTerm deletes is unrecoverable enough to justify making the reader reach for the other button every time.
 
+- Find's buttons go Close, Previous, Next, as they do in xfce4-terminal. Previous is the default and is outlined, though it isn't last. Both are gray while there's nothing to look for.
+
+- A dialog blocks the terminal while it's open. Find is the exception, since it's used along with the text it searches.
+
 - A question with more than one answer names each answer on its own button, with Cancel first and the default last, at the bottom right. Closing a pane SilkTerm started in tmux asks Cancel, End, or Detach, and Detach is the default, since it loses nothing. A "Don't ask me next time" box above the buttons stores the answer given in the setting the question stands for.
 
 - A red mark is only for removal. Nothing else in the interface is red.
@@ -312,7 +318,7 @@ Rules that go with them:
 - The shell gets the keystroke unless the interface has a specific claim on it. When in doubt, it goes to the shell.
 
 - Program shortcuts take Ctrl+Shift where the plain Ctrl form belongs to the shell. Plain Ctrl is used only where nothing sensible would want it.
-	- Ctrl+Shift+C copy, Ctrl+Shift+V paste.
+	- Ctrl+Shift+C copy, Ctrl+Shift+V paste, Ctrl+Shift+F find.
 	- Ctrl+Shift+T new tab, Ctrl+Shift+W or Ctrl+F4 close tab, Ctrl+Shift+N new window.
 	- Ctrl+PageUp and Ctrl+PageDown walk the tabs, and with Shift they move the tab along.
 	- Ctrl+Plus, Ctrl+Minus, and Ctrl+0 size the font for this session.
@@ -325,6 +331,7 @@ Rules that go with them:
 - On macOS the program's chords are Command ones, Apple's standard shortcut where an action has one, as a key and on the menu row. No Ctrl chord is the program's there, so every one goes to the shell.
 	- Command+N new window, Command+T new tab, Command+W close tab.
 	- Command+C copy, Command+V paste.
+	- Command+F find, Command+G find next, Shift+Command+G find previous.
 	- Command+Shift+[ and Command+Shift+] walk the tabs. So do Command+PageUp and Command+PageDown, and Shift with those 2 moves the tab along.
 	- Command+Plus, Command+Minus, and Command+0 size the font.
 	- Command+, opens Settings, Control+Command+F is fullscreen, Command+Q quits. Command+H and Option+Command+H hide, and Command+M minimizes.
@@ -339,6 +346,10 @@ Rules that go with them:
 	- Only Alt alone does it, and the title underlines show only then. With Shift, Ctrl, or Super held too, the letter is some other chord or goes to the shell.
 
 - Every hotkey above can be changed or turned off under `keys:` in the config file, apart from Alt plus a menu title's letter. A menu row shows the first chord bound to its hotkey, so a change shows there too. The Settings dialog's Keys tab lists every one and changes them the same way.
+
+- On a layout that types another script, such as Russian or Arabic, a chord goes by the Latin letter at the same place on a US keyboard. So Ctrl+Shift+C is the C key there too, and the letters that pick a menu row work the same way.
+	- Typing isn't changed, and neither is any layout that types Latin letters, such as Dvorak or German.
+	- A hotkey set on the Keys tab from such a layout is saved with the Latin letter.
 
 - In an open menu, arrows move, Right enters a submenu, Left leaves one or steps to the next dropdown, Enter picks, Escape closes, and a letter picks the row with it.
 

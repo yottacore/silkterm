@@ -193,6 +193,8 @@ Text can be particularly hard to read, for example when using light text on a no
 
 - **Smart double-click text selection**. Recognizes paths, URLs, git remotes, quoted text, bracketed text, etc.
 
+- **Find in the scrollback**. Ctrl+Shift+F (Command+F on macOS) searches everything the pane still has, and scrolls to each match. It can match case, whole words, or a regular expression, and it finds text across a wrapped line. The terminal stays usable while it's open.
+
 - **Copy on select, and/or copy on output**. Both optional, both per-pane. Copy-on-output grabs what a command printed without the prompt around it. A program in the pane you're using can set the clipboard too, the way tmux and editors over ssh do.
 
 - **Themes**. Comes with 4 color themes - each with a dark and a light variant, which can follow the system's setting. Or create and save your own.

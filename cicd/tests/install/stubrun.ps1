@@ -11,8 +11,9 @@
 	web cmdlets are replaced by functions of the same name, which the block
 	finds first. They return files from the folder in STUB_DIR, and the API
 	returns the status in STUB_API_CODE. STUB_ONE_OBJECT=1 hands the release
-	list over as one object, the way Windows PowerShell 5.1 does, and
-	STUB_NO_YES=1 leaves out -Yes.
+	list over as one object, the way Windows PowerShell 5.1 does,
+	STUB_NO_YES=1 leaves out -Yes, and STUB_HOLD_STAGED=1 keeps the staged
+	program open, as antivirus does, so Windows won't move it.
 .PARAMETER Installer
 	Path to install.ps1.
 .PARAMETER Rest
@@ -58,6 +59,14 @@ function Invoke-WebRequest {
 	Copy-Item -LiteralPath (Join-Path $env:STUB_DIR ($Uri -replace '^.*/', '')) -Destination $OutFile -ErrorAction Stop
 }
 
+if ($env:STUB_HOLD_STAGED) {
+	function Copy-Item {
+		param([string]$LiteralPath, [string]$Destination)
+		Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -ErrorAction Stop
+		if ($Destination -match '-new-') { $script:held = [System.IO.File]::Open($Destination, 'Open', 'Read', 'Read') }
+	}
+}
+
 ##	A stub that breaks has to show as a failed run, not a line of noise.
 $ErrorActionPreference = 'Stop'
 
@@ -69,3 +78,4 @@ if ($Rest) { for ($i = 0; $i -lt $Rest.Count; $i += 2) { $options[$Rest[$i].Trim
 ##		- 20260925 JC: Created.
 ##		- 20260926 JC: STUB_ONE_OBJECT and STUB_NO_YES.
 ##		- 20261006 JC: Help block, StrictMode Latest, typed stand-in parameters.
+##		- 20261222: STUB_HOLD_STAGED.

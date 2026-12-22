@@ -453,7 +453,7 @@ impl State {
 		self.tab_labels.fit(self.tabs.len());
 		let tabs = only.map_or(0..self.tabs.len(), |index| index..index + 1);
 		for index in tabs {
-			let edit = self.tab_edit.as_ref().filter(|edit| edit.tab == index).map(|edit| edit.text.as_str());
+			let edit = self.tab_edit.as_ref().filter(|edit| edit.tab == index).map(|edit| edit.line.text.as_str());
 			let Some(pm) = self.tabs.list.get_mut(index) else {
 				continue;
 			};
@@ -501,10 +501,10 @@ impl State {
 
 	/// A wheel over the tab bar turns the page. Without it a tab past the edge
 	/// could only be reached from the keyboard or the Tabs menu.
-	pub(super) fn scroll_tab_strip(&mut self, lines: f32) {
+	pub(super) fn scroll_tab_strip(&mut self, steps: i32) {
 		let first = self.tab_layout().first;
-		let step = if lines > 0.0 { first.saturating_sub(1) } else { first.saturating_add(1) };
-		if step != self.tab_first {
+		let step = first.saturating_add_signed(-(steps as isize));
+		if steps != 0 && step != self.tab_first {
 			self.tab_first = step;
 			self.dirty = true;
 		}
@@ -514,7 +514,7 @@ impl State {
 	/// The strip reads the kept copy in `tab_labels` instead.
 	pub(super) fn tab_label_forms(&mut self, index: usize) -> Vec<String> {
 		let settings = config::settings();
-		let edit = self.tab_edit.as_ref().filter(|edit| edit.tab == index).map(|edit| edit.text.as_str());
+		let edit = self.tab_edit.as_ref().filter(|edit| edit.tab == index).map(|edit| edit.line.text.as_str());
 		self.tabs.list.get_mut(index).map_or_else(|| vec![config::APP_NAME.to_string()], |pm| label_forms_from(label_view(edit, pm), &settings))
 	}
 

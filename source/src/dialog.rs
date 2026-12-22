@@ -16,6 +16,8 @@ use winit::raw_window_handle::RawWindowHandle;
 use winit::window::{Window, WindowId};
 
 use crate::config;
+use crate::find::Query;
+use crate::find_ui::FindUi;
 use crate::gfx::{FRAME_RETRY_FIRST, FRAME_RETRY_MAX, Gfx, RectInstance, RectRenderer, Retry};
 use crate::pane::Rect;
 use crate::settings_ui::{Action, EditCmd, Marks, SettingsDialog, View, quad};
@@ -55,6 +57,7 @@ enum Content {
 		source: AboutSource,
 	},
 	Settings(SettingsDialog),
+	Find(FindUi),
 }
 
 // Neither box can be resized and both are laid out once at open, so a change of
@@ -159,6 +162,8 @@ pub enum DialogAction {
 	Close,         // Cancel / Esc / window close
 	// the tmux question's Detach or End, and whether to stop asking
 	Tmux { end: bool, remember: bool },
+	// Find's Previous or Next
+	Find { back: bool },
 }
 
 pub struct DialogWin {
@@ -236,6 +241,19 @@ impl Parent {
 	}
 }
 
+// How a dialog's window is made.
+#[derive(Clone, Copy)]
+struct Shape {
+	resizable: bool,
+	// blocks the terminal's input while it's up, as every dialog but Find does
+	modal: bool,
+	at: Option<(i32, i32)>,
+}
+
+impl Shape {
+	const FIXED: Shape = Shape { resizable: false, modal: true, at: None };
+}
+
 impl DialogWin {
 	pub fn device(&self) -> &wgpu::Device {
 		&self.gfx.device
@@ -263,13 +281,14 @@ impl DialogWin {
 			Content::About { source, .. } if source.ask().is_some() => "Ask",
 			Content::About { .. } => "About",
 			Content::Settings(_) => "Settings",
+			Content::Find(_) => "Find",
 		}
 	}
 
-	fn make(el: &ActiveEventLoop, title: String, w: f32, h: f32, resizable: bool, parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<(ModalHint, Arc<Window>, Gfx, TextCtx, RectRenderer)> {
+	fn make(el: &ActiveEventLoop, title: String, w: f32, h: f32, kind: Shape, parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<(ModalHint, Arc<Window>, Gfx, TextCtx, RectRenderer)> {
 		let handle = parent.map(Parent::handle);
 		#[allow(unused_mut, reason = "reassigned on linux, windows, and macos below")]
-		let mut attrs = Window::default_attributes().with_title(title).with_window_icon(crate::app::load_icon()).with_resizable(resizable).with_inner_size(winit::dpi::PhysicalSize::new(w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32));
+		let mut attrs = Window::default_attributes().with_title(title).with_window_icon(crate::app::load_icon()).with_resizable(kind.resizable).with_inner_size(winit::dpi::PhysicalSize::new(w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32));
 		// Tie the dialog to the terminal window so the WM keeps it above its
 		// parent and groups them. Windows needs an owned popup rather than winit's
 		// parent_window, which makes a WS_CHILD window there: embedded in the
@@ -301,10 +320,14 @@ impl DialogWin {
 		{
 			attrs = attrs.with_visible(false);
 		}
+		// X11 window managers place a window themselves unless it's made with one
+		if let Some((x, y)) = kind.at {
+			attrs = attrs.with_position(winit::dpi::PhysicalPosition::new(x, y));
+		}
 		let window = Arc::new(el.create_window(attrs)?);
-		set_transient_for(&window, handle.as_ref());
+		set_transient_for(&window, handle.as_ref(), kind.modal);
 		#[cfg(target_os = "linux")]
-		let modal = set_toplevel_parent(&window, parent);
+		let modal = set_toplevel_parent(&window, parent, kind.modal);
 		#[cfg(not(target_os = "linux"))]
 		let modal = ModalHint::default();
 		// PRIMARY (no GL): the main window may hold a glutin GL/EGL context, and a
@@ -328,7 +351,7 @@ impl DialogWin {
 
 	pub fn new_about(el: &ActiveEventLoop, adapter: &wgpu::AdapterInfo, parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<Self> {
 		// provisional window so we have a TextCtx to measure with
-		let (modal, window, mut gfx, mut text, rects) = Self::make(el, format!("About {}", config::APP_NAME), 560.0, 360.0, false, parent, warm)?;
+		let (modal, window, mut gfx, mut text, rects) = Self::make(el, format!("About {}", config::APP_NAME), 560.0, 360.0, Shape::FIXED, parent, warm)?;
 		let (lines, links, size) = layout_about(&mut text, adapter);
 		fit_window(&window, &mut gfx, size);
 		// mapped last, at the final size, with the transient hints already in place
@@ -342,7 +365,7 @@ impl DialogWin {
 	/// platform that has none SilkTerm can count on.
 	#[cfg(not(target_os = "windows"))]
 	pub fn new_notice(el: &ActiveEventLoop, title: String, paras: &[String], parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<Self> {
-		let (modal, window, mut gfx, mut text, rects) = Self::make(el, title, 480.0, 200.0, false, parent, warm)?;
+		let (modal, window, mut gfx, mut text, rects) = Self::make(el, title, 480.0, 200.0, Shape::FIXED, parent, warm)?;
 		let (lines, links, size) = layout_notice(&mut text, paras);
 		fit_window(&window, &mut gfx, size);
 		#[cfg(target_os = "linux")]
@@ -355,7 +378,7 @@ impl DialogWin {
 	/// detach from the sessions, end them, or don't close.
 	#[cfg(not(target_os = "windows"))]
 	pub fn new_ask(el: &ActiveEventLoop, title: String, paras: &[String], parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<Self> {
-		let (modal, window, mut gfx, mut text, rects) = Self::make(el, title, 480.0, 200.0, false, parent, warm)?;
+		let (modal, window, mut gfx, mut text, rects) = Self::make(el, title, 480.0, 200.0, Shape::FIXED, parent, warm)?;
 		let ask = Ask { paras: paras.to_vec(), remember: false, focus: AskPart::Detach };
 		let (lines, links, size) = layout_ask(&mut text, &ask);
 		fit_window(&window, &mut gfx, size);
@@ -372,7 +395,7 @@ impl DialogWin {
 	pub fn new_settings(el: &ActiveEventLoop, parent: Option<Parent>, resume: Option<View>, sized: Option<(f32, f32)>, warm: Option<&crate::gfx::DialogGpu>, base: config::Settings) -> anyhow::Result<Self> {
 		// provisional window first: sizing needs a TextCtx to measure labels in
 		// the real UI font (same pattern as About)
-		let (modal, window, mut gfx, mut text, rects) = Self::make(el, "Settings".into(), 560.0, 800.0, true, parent, warm)?;
+		let (modal, window, mut gfx, mut text, rects) = Self::make(el, "Settings".into(), 560.0, 800.0, Shape { resizable: true, ..Shape::FIXED }, parent, warm)?;
 		let scale = config::display_scale(window.scale_factor());
 		let chrome = crate::settings_ui::chrome_widths(&mut text, scale);
 		// Cap the window to the part of the screen it can occupy, which is the
@@ -409,6 +432,37 @@ impl DialogWin {
 		Ok(Self::assemble((modal, window, gfx, text, rects), Content::Settings(dialog), parent, (max_w, max_h)))
 	}
 
+	/// Find, which leaves the terminal usable. `place` turns its size into
+	/// where it goes, or None where that's the desktop's to say.
+	pub fn new_find(el: &ActiveEventLoop, query: &Query, place: impl Fn((u32, u32)) -> Option<(i32, i32)>, parent: Option<Parent>, warm: Option<&crate::gfx::DialogGpu>) -> anyhow::Result<Self> {
+		let shape = Shape { modal: false, at: place((480, 280)), ..Shape::FIXED };
+		let (modal, window, mut gfx, mut text, rects) = Self::make(el, "Find".into(), 480.0, 280.0, shape, parent, warm)?;
+		let find = FindUi::new(&mut text, query);
+		fit_window(&window, &mut gfx, find.size());
+		// again at the size it came to
+		if let Some((x, y)) = place((find.size().0.ceil() as u32, find.size().1.ceil() as u32)) {
+			window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+		}
+		#[cfg(target_os = "linux")]
+		window.set_visible(true);
+		Ok(Self::assemble((modal, window, gfx, text, rects), Content::Find(find), parent, (f32::MAX, f32::MAX)))
+	}
+
+	pub fn find(&mut self) -> Option<&mut FindUi> {
+		match &mut self.content {
+			Content::Find(find) => Some(find),
+			_ => None,
+		}
+	}
+
+	/// A key in Find, which doesn't use any of the other dialogs' keys.
+	pub fn find_key(&mut self, key: &winit::keyboard::Key, clip: Option<&mut crate::clipboard::Clipboard>) -> Option<DialogAction> {
+		match &mut self.content {
+			Content::Find(find) => find.key(key, self.mods, clip, &mut self.text),
+			_ => None,
+		}
+	}
+
 	// The state every dialog starts with, given its window and its content.
 	fn assemble((modal, window, gfx, text, rects): (ModalHint, Arc<Window>, Gfx, TextCtx, RectRenderer), content: Content, parent: Option<Parent>, caps: (f32, f32)) -> Self {
 		Self { _modal: modal, window, gfx, text, rects, content, mouse: (0.0, 0.0), last_frame: std::time::Instant::now(), anim_wake: None, refused: Retry::default(), tip: crate::tip::Dwell::default(), tip_drawn: None, focus: crate::tip::Focus::default(), shaped: ShapedText::default(), kept: Scene::default(), parent: parent.map(Parent::handle), parent_monitor: parent.and_then(|p| p.monitor), snapped: false, caps, mods: ModifiersState::empty() }
@@ -419,7 +473,7 @@ impl DialogWin {
 	pub fn settings_values(&self) -> Option<(config::Settings, config::Settings, Option<config::Settings>)> {
 		match &self.content {
 			Content::Settings(dialog) => Some((dialog.orig().clone(), dialog.edited().clone(), dialog.unsaved().cloned())),
-			Content::About { .. } => None,
+			Content::About { .. } | Content::Find(_) => None,
 		}
 	}
 
@@ -435,7 +489,7 @@ impl DialogWin {
 	pub fn take_behind(&mut self) -> bool {
 		match &mut self.content {
 			Content::Settings(dialog) => dialog.take_behind(),
-			Content::About { .. } => false,
+			Content::About { .. } | Content::Find(_) => false,
 		}
 	}
 
@@ -453,7 +507,7 @@ impl DialogWin {
 	pub fn follow_window(&mut self, monitor: Option<&str>, live: &config::Settings) -> bool {
 		match &mut self.content {
 			Content::Settings(dialog) => dialog.follow_window(monitor, live),
-			Content::About { .. } => false,
+			Content::About { .. } | Content::Find(_) => false,
 		}
 	}
 
@@ -461,7 +515,7 @@ impl DialogWin {
 	pub fn settings_view(&self) -> Option<View> {
 		match &self.content {
 			Content::Settings(dialog) => Some(dialog.view()),
-			Content::About { .. } => None,
+			Content::About { .. } | Content::Find(_) => None,
 		}
 	}
 
@@ -475,7 +529,7 @@ impl DialogWin {
 				let scale = crate::settings_ui::sane_scale(config::display_scale(self.window.scale_factor()));
 				Some((size.width as f32 / scale, size.height as f32 / scale))
 			}
-			Content::About { .. } => None,
+			Content::About { .. } | Content::Find(_) => None,
 		}
 	}
 
@@ -492,15 +546,14 @@ impl DialogWin {
 	pub fn take_reverted(&mut self) -> Vec<&'static str> {
 		match &mut self.content {
 			Content::Settings(dialog) => dialog.take_reverted(),
-			Content::About { .. } => Vec::new(),
+			Content::About { .. } | Content::Find(_) => Vec::new(),
 		}
 	}
 
 	/// True when the move changed what the window shows, so it needs a frame.
 	pub fn set_cursor(&mut self, x: f32, y: f32) -> bool {
 		let from = std::mem::replace(&mut self.mouse, (x, y));
-		// some platforms report the pointer where it was as focus changes
-		if from != (x, y) {
+		if crate::input::pointer_went(from, (x, y)) {
 			self.focus = self.focus.moved();
 		}
 		pointer_moved(&mut self.content, &mut self.text, &mut self.tip, self.focus.tips(), from, (x, y))
@@ -543,6 +596,7 @@ impl DialogWin {
 				}
 				map_action(action)
 			}
+			Content::Find(find) => find.press((mx, my), self.mods.shift_key(), &mut self.text),
 		}
 	}
 
@@ -563,7 +617,7 @@ impl DialogWin {
 	pub fn shift_held(&self) -> bool {
 		match &self.content {
 			Content::Settings(dialog) => dialog.shift(),
-			Content::About { .. } => false,
+			Content::About { .. } | Content::Find(_) => false,
 		}
 	}
 
@@ -579,7 +633,14 @@ impl DialogWin {
 
 	pub fn mouse_up(&mut self) -> Option<DialogAction> {
 		let (mx, my) = self.mouse;
-		if let Content::Settings(dialog) = &mut self.content { map_action(dialog.mouse_up(mx, my)) } else { None }
+		match &mut self.content {
+			Content::Settings(dialog) => map_action(dialog.mouse_up(mx, my)),
+			Content::Find(find) => {
+				find.release();
+				None
+			}
+			Content::About { .. } => None,
+		}
 	}
 
 	/// wheel scroll for an overflowing settings tab (positive dy = scroll up)
@@ -611,15 +672,21 @@ impl DialogWin {
 	pub fn capture_key(&mut self, key: &winit::keyboard::Key) -> bool {
 		match &mut self.content {
 			Content::Settings(dialog) => dialog.capture_key(key, self.mods),
-			Content::About { .. } => false,
+			Content::About { .. } | Content::Find(_) => false,
 		}
 	}
 
 	/// Copy or Paste from the macOS menu bar, which takes Command+C and
 	/// Command+V before the dialog sees them.
 	pub fn menu_edit(&mut self, cmd: EditCmd, clip: Option<&mut crate::clipboard::Clipboard>) {
-		if let Content::Settings(dialog) = &mut self.content {
-			edit_cmd(dialog, cmd, clip);
+		match &mut self.content {
+			Content::Settings(dialog) => edit_cmd(dialog, cmd, clip),
+			Content::Find(find) => {
+				if let Some(clip) = clip {
+					find.menu_edit(cmd, clip, &mut self.text);
+				}
+			}
+			Content::About { .. } => {}
 		}
 	}
 
@@ -640,6 +707,8 @@ impl DialogWin {
 					ask.step(back);
 				}
 			}
+			// its keys come through find_key
+			Content::Find(_) => {}
 		}
 	}
 	/// Ctrl+PageUp / Ctrl+PageDown: cycle tabs (PageDown = next).
@@ -670,6 +739,7 @@ impl DialogWin {
 				// a notice's one button has the focus
 				None => source.is_notice().then_some(DialogAction::Close),
 			},
+			Content::Find(_) => None,
 		}
 	}
 
@@ -699,7 +769,7 @@ impl DialogWin {
 				dialog.char_input(ch);
 				None
 			}
-			Content::About { .. } => None,
+			Content::About { .. } | Content::Find(_) => None,
 		}
 	}
 
@@ -745,7 +815,7 @@ impl DialogWin {
 
 	pub fn key_escape(&mut self) -> Option<DialogAction> {
 		match &mut self.content {
-			Content::About { .. } => Some(DialogAction::Close),
+			Content::About { .. } | Content::Find(_) => Some(DialogAction::Close),
 			Content::Settings(dialog) => map_action(dialog.key_escape()),
 		}
 	}
@@ -764,6 +834,7 @@ impl DialogWin {
 				Some(ask) => ask.enter(),
 				None => source.is_notice().then_some(DialogAction::Close),
 			},
+			Content::Find(_) => None,
 		}
 	}
 
@@ -805,6 +876,10 @@ impl DialogWin {
 		match &mut self.content {
 			Content::About { .. } => self.rescale_about(),
 			Content::Settings(_) => self.rescale_settings(was, scale),
+			Content::Find(find) => {
+				find.rescale(&mut self.text);
+				fit_window(&self.window, &mut self.gfx, find.size());
+			}
 		}
 		self.window.request_redraw();
 	}
@@ -1278,6 +1353,7 @@ fn tip_under(content: &Content, (mx, my): (f32, f32)) -> Option<(Tip<'_>, Rect)>
 	match content {
 		Content::About { links, .. } => links.iter().find(|link| link.tooltip.is_some() && link.rect.contains(mx, my)).and_then(|link| link.tooltip.as_deref().map(|tip| (Tip::Said(tip), link.rect))),
 		Content::Settings(dialog) => dialog.hover_at(mx, my).map(|(at, anchor)| (Tip::Settings(at), anchor)),
+		Content::Find(_) => None,
 	}
 }
 
@@ -1286,15 +1362,15 @@ fn tip_words<'a>(content: &'a Content, tip: Tip<'a>) -> Cow<'a, str> {
 		(Tip::Said(said), _) => Cow::Borrowed(said),
 		(Tip::Settings(at), Content::Settings(dialog)) => dialog.tip_words(at),
 		// a Settings tip only ever comes from a Settings dialog
-		(Tip::Settings(_), Content::About { .. }) => Cow::Borrowed(""),
+		(Tip::Settings(_), Content::About { .. } | Content::Find(_)) => Cow::Borrowed(""),
 	}
 }
 
-// A pointer move: true when what the window shows moved with it. Settings draws
-// nothing from the pointer itself, only from what a move changes (a drag, the
-// item lit in a dropdown or menu) and the tip. About lights a button under it.
-// `tips` is false while the window may not raise one (`tip::Focus`).
+// A pointer move: true when what the window shows moved with it. Settings draws nothing from the pointer itself, only from what a move changes (a drag, the item lit in a dropdown or menu) and the tip. About lights a button under it. `tips` is false while the window may not raise one (`tip::Focus`).
 fn pointer_moved(content: &mut Content, text: &mut TextCtx, tip: &mut crate::tip::Dwell<Rect>, tips: bool, from: (f32, f32), to: (f32, f32)) -> bool {
+	if !crate::input::pointer_went(from, to) {
+		return false;
+	}
 	let changed = match content {
 		Content::About { links, .. } => {
 			let lit = |(x, y): (f32, f32)| links.iter().position(|link| link.button && link.rect.contains(x, y));
@@ -1304,6 +1380,7 @@ fn pointer_moved(content: &mut Content, text: &mut TextCtx, tip: &mut crate::tip
 			let attrs = ui_attrs();
 			dialog.mouse_move(to.0, to.1, &mut |s| text.measure_ui_text(s, &attrs))
 		}
+		Content::Find(find) => find.moved(from, to, text),
 	};
 	let over = if tips { tip_under(content, to).map(|(_, anchor)| anchor) } else { None };
 	let tip_moved = tip.point_at(over);
@@ -1471,6 +1548,17 @@ fn scene_into(kept: Scene, content: &Content, text: &mut TextCtx, shaped: &mut S
 			}
 			Scene { clear: crate::settings_ui::dialog_bg(), rects, rect_split, rows_end, scissor_vp: Some(dialog.viewport_px()), overlay_range, tip_range, texts, overlay_texts, tip_texts }
 		}
+		Content::Find(find) => {
+			find.quads((mx, my), text, &mut rects);
+			for said in find.said(text) {
+				let mut attrs = ui_attrs();
+				attrs.color_opt = Some(GColor::rgb(said.color[0], said.color[1], said.color[2]));
+				let buf = shaped.buffer(text, said.text, &attrs, w as f32, line_h);
+				texts.push(Placed { x: said.x, y: text.ui_cap_top(said.band.y, said.band.h), scale: 1.0, color: said.color, clip: said.clip, buf });
+			}
+			let rect_split = rects.len();
+			Scene { clear: crate::settings_ui::dialog_bg(), rects, rect_split, rows_end: 0, scissor_vp: None, overlay_range, tip_range, texts, overlay_texts, tip_texts }
+		}
 	}
 }
 
@@ -1482,14 +1570,7 @@ fn ask_quads(ask: &Ask, links: &[AboutLink], text: &TextCtx, rects: &mut Vec<Rec
 	for link in links {
 		let r = link.rect;
 		if link.pick == Some(AskPart::Remember) {
-			let size = ask_box(r.h);
-			let (x, y) = (r.x, r.y + (r.h - size) / 2.0);
-			rects.push(quad(x, y, size, size, crate::settings_ui::dialog_border()));
-			rects.push(quad(x + b, y + b, size - 2.0 * b, size - 2.0 * b, crate::settings_ui::dialog_field()));
-			if ask.remember {
-				let inset = (size * 0.22).round();
-				rects.push(quad(x + inset, y + inset, size - 2.0 * inset, size - 2.0 * inset, crate::settings_ui::dialog_handle()));
-			}
+			check_box(r, ask.remember, b, rects);
 		}
 		if link.pick == Some(ask.focus) {
 			let off = if link.button { b } else { text.dip(4.0) };
@@ -1498,9 +1579,21 @@ fn ask_quads(ask: &Ask, links: &[AboutLink], text: &TextCtx, rects: &mut Vec<Rec
 	}
 }
 
-// The 4 quads round `r`, `t` thick, drawn inside it.
-#[cfg_attr(target_os = "windows", allow(dead_code, reason = "only the tmux question draws one"))]
-fn ring(rects: &mut Vec<RectInstance>, r: Rect, t: f32, color: [u8; 3]) {
+/// A check box at the left of `r`, the box and its label together, with an
+/// outline `b` thick.
+pub fn check_box(r: Rect, on: bool, b: f32, rects: &mut Vec<RectInstance>) {
+	let size = check_box_size(r.h);
+	let (x, y) = (r.x, r.y + (r.h - size) / 2.0);
+	rects.push(quad(x, y, size, size, crate::settings_ui::dialog_border()));
+	rects.push(quad(x + b, y + b, size - 2.0 * b, size - 2.0 * b, crate::settings_ui::dialog_field()));
+	if on {
+		let inset = (size * 0.22).round();
+		rects.push(quad(x + inset, y + inset, size - 2.0 * inset, size - 2.0 * inset, crate::settings_ui::dialog_handle()));
+	}
+}
+
+/// The 4 quads round `r`, `t` thick, drawn inside it.
+pub fn ring(rects: &mut Vec<RectInstance>, r: Rect, t: f32, color: [u8; 3]) {
 	rects.push(quad(r.x, r.y, r.w, t, color));
 	rects.push(quad(r.x, r.y + r.h - t, r.w, t, color));
 	rects.push(quad(r.x, r.y, t, r.h, color));
@@ -1514,7 +1607,7 @@ fn ring(rects: &mut Vec<RectInstance>, r: Rect, t: f32, color: [u8; 3]) {
 // above and raised with its parent, keeps focus) without any input tricks. Same
 // throwaway-connection pattern as app::set_blur_behind. No-op off X11.
 #[cfg(target_os = "linux")]
-fn set_transient_for(window: &Window, parent: Option<&RawWindowHandle>) {
+fn set_transient_for(window: &Window, parent: Option<&RawWindowHandle>, modal_window: bool) {
 	use winit::raw_window_handle::HasWindowHandle;
 	use x11rb::connection::Connection;
 	use x11rb::protocol::xproto::{AtomEnum, ClientMessageEvent, ConnectionExt as _, EventMask, PropMode};
@@ -1546,7 +1639,11 @@ fn set_transient_for(window: &Window, parent: Option<&RawWindowHandle>) {
 		let _ = conn.change_property32(PropMode::REPLACE, xid, AtomEnum::WM_TRANSIENT_FOR, AtomEnum::WINDOW, &[parent_xid]);
 	}
 	let _ = conn.change_property32(PropMode::REPLACE, xid, wt, AtomEnum::ATOM, &[wt_dialog]);
-	let _ = conn.change_property32(PropMode::REPLACE, xid, state, AtomEnum::ATOM, &[modal, skip, skip_pager]);
+	let mut states = vec![skip, skip_pager];
+	if modal_window {
+		states.push(modal);
+	}
+	let _ = conn.change_property32(PropMode::REPLACE, xid, state, AtomEnum::ATOM, &states);
 
 	// also request the states via the EWMH client message (action ADD=1, source
 	// = application=1), for a WM that has already taken the window and only
@@ -1555,7 +1652,9 @@ fn set_transient_for(window: &Window, parent: Option<&RawWindowHandle>) {
 		let ev = ClientMessageEvent::new(32, xid, state, [1, st, 0, 1, 0]);
 		let _ = conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev);
 	};
-	add_state(modal);
+	if modal_window {
+		add_state(modal);
+	}
 	add_state(skip);
 	add_state(skip_pager);
 	// A round trip, not only a flush: winit maps the window on its own
@@ -1566,7 +1665,7 @@ fn set_transient_for(window: &Window, parent: Option<&RawWindowHandle>) {
 	}
 }
 #[cfg(not(target_os = "linux"))]
-fn set_transient_for(_window: &Window, _parent: Option<&RawWindowHandle>) {}
+fn set_transient_for(_window: &Window, _parent: Option<&RawWindowHandle>, _modal: bool) {}
 
 // Wayland's transient-for: the compositor keeps the dialog above the terminal,
 // and may leave it out of the taskbar and alt+tab (2026110118260314). Where it
@@ -1574,7 +1673,7 @@ fn set_transient_for(_window: &Window, _parent: Option<&RawWindowHandle>) {}
 // the first buffer, so it's there when the dialog maps. No-op off Wayland,
 // where neither window has a toplevel.
 #[cfg(target_os = "linux")]
-fn set_toplevel_parent(window: &Window, parent: Option<Parent>) -> ModalHint {
+fn set_toplevel_parent(window: &Window, parent: Option<Parent>, modal: bool) -> ModalHint {
 	use wayland_backend::client::ObjectId;
 	use wayland_client::Proxy;
 	use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
@@ -1596,7 +1695,7 @@ fn set_toplevel_parent(window: &Window, parent: Option<Parent>) -> ModalHint {
 		return ModalHint::default();
 	};
 	ours.set_parent(Some(&theirs));
-	let modal = ModalHint(guest.modal(&ours));
+	let modal = ModalHint(if modal { guest.modal(&ours) } else { None });
 	let _ = guest.conn.flush();
 	modal
 }
@@ -2078,7 +2177,7 @@ fn layout_ask(text: &mut TextCtx, ask: &Ask) -> (Vec<Line>, Vec<AboutLink>, (f32
 	let pad = text.dip(ABOUT_PAD);
 	let line_h = text.ui_line_h;
 	let rows = wrap_paras(text, &ask.paras, None);
-	let box_sz = ask_box(line_h);
+	let box_sz = check_box_size(line_h);
 	let box_gap = text.dip(ASK_BOX_GAP);
 	let remember_label = "Don't ask me next time";
 	let remember_w = box_sz + box_gap + text.measure_ui_text(remember_label, &attrs);
@@ -2124,9 +2223,8 @@ fn layout_ask(text: &mut TextCtx, ask: &Ask) -> (Vec<Line>, Vec<AboutLink>, (f32
 	(lines, links, (content_w + pad * 2.0, y + pad))
 }
 
-// Side of the question's check box, for a UI line `line_h` tall.
-#[cfg_attr(target_os = "windows", allow(dead_code, reason = "Windows has no tmux to ask about"))]
-fn ask_box(line_h: f32) -> f32 {
+/// Side of a check box, for a UI line `line_h` tall.
+pub fn check_box_size(line_h: f32) -> f32 {
 	(line_h * 0.8).round()
 }
 
@@ -3153,7 +3251,7 @@ mod tests {
 		let mut dwell = crate::tip::Dwell::default();
 		let (w, h) = match &content {
 			super::Content::Settings(dialog) => dialog.size(),
-			super::Content::About { .. } => unreachable!(),
+			super::Content::About { .. } | super::Content::Find(_) => unreachable!(),
 		};
 		let at = (0..400).map(|k| (w * ((k % 20) as f32 + 0.5) / 20.0, h * ((k / 20) as f32 + 0.5) / 20.0)).find(|&to| super::tip_under(&content, to).is_some()).expect("no point on the dialog has a tip");
 		let mut frame = |dwell: &mut crate::tip::Dwell<Rect>, tips: bool| super::compose(&content, &mut text, &mut shaped, dwell, tips, at, Instant::now(), (800, 700)).1;
@@ -3204,7 +3302,7 @@ mod tests {
 		let mut dwell = crate::tip::Dwell::default();
 		let (w, h) = match &content {
 			super::Content::Settings(dialog) => dialog.size(),
-			super::Content::About { .. } => unreachable!(),
+			super::Content::About { .. } | super::Content::Find(_) => unreachable!(),
 		};
 		let before = crate::settings_ui::row_tips();
 		let (mut from, mut tipped) = ((0.0, 0.0), None);
@@ -3245,7 +3343,7 @@ mod tests {
 		let content = settings_content(&mut text);
 		let (w, h) = match &content {
 			super::Content::Settings(dialog) => dialog.size(),
-			super::Content::About { .. } => unreachable!(),
+			super::Content::About { .. } | super::Content::Find(_) => unreachable!(),
 		};
 		let at = (0..30).flat_map(|row| (0..12).map(move |col| (w * (col as f32 + 0.5) / 12.0, h * (row as f32 + 0.5) / 30.0))).find(|&to| matches!(super::tip_under(&content, to), Some((super::Tip::Settings(crate::settings_ui::TipAt::Row(..)), _)))).expect("no row on the dialog has a tip");
 		let mut shaped = super::ShapedText::default();
@@ -3274,7 +3372,7 @@ mod tests {
 		let mut dwell = crate::tip::Dwell::default();
 		let (w, h) = match &content {
 			super::Content::Settings(dialog) => dialog.size(),
-			super::Content::About { .. } => unreachable!(),
+			super::Content::About { .. } | super::Content::Find(_) => unreachable!(),
 		};
 		let mut from = (0.0, 0.0);
 		let (mut tipped, mut bare) = (None, None);
@@ -3313,5 +3411,40 @@ mod tests {
 		assert!(super::pointer_moved(&mut about, &mut text, &mut dwell, true, off, on));
 		assert!(!super::pointer_moved(&mut about, &mut text, &mut dwell, true, on, (on.0 + 1.0, on.1)));
 		assert!(super::pointer_moved(&mut about, &mut text, &mut dwell, true, on, off));
+	}
+
+	// An open list keeps the item the arrow keys picked until the pointer moves.
+	// Test ID: dgzbz
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_resting_pointer_leaves_an_open_list_alone() {
+		let mut text = TextCtx::new_cpu(1.0);
+		let mut content = settings_content(&mut text);
+		let mut dwell = crate::tip::Dwell::default();
+		let mut lit = None;
+		for _ in 0..crate::settings_ui::tab_titles().len() {
+			let super::Content::Settings(dialog) = &mut content else { unreachable!() };
+			let (w, h) = dialog.size();
+			if dialog.open_a_dropdown() {
+				let mut from = (-1.0, -1.0);
+				for (x, y) in (0..h as u32 / 4).flat_map(|row| (0..w as u32 / 20).map(move |col| (col as f32 * 20.0 + 0.5, row as f32 * 4.0 + 0.5))) {
+					if super::pointer_moved(&mut content, &mut text, &mut dwell, false, from, (x, y)) {
+						lit = Some((x, y));
+						break;
+					}
+					from = (x, y);
+				}
+			}
+			if lit.is_some() {
+				break;
+			}
+			switch_tab(&mut content);
+		}
+		let at = lit.expect("no open list lit an item under the pointer");
+		let super::Content::Settings(dialog) = &mut content else { unreachable!() };
+		dialog.key_vertical(false);
+		assert!(!super::pointer_moved(&mut content, &mut text, &mut dwell, false, at, at), "the list went back to the item under the pointer");
+		assert!(!super::pointer_moved(&mut content, &mut text, &mut dwell, false, at, (at.0.floor(), at.1.floor())), "a lost fraction counted as a move");
+		assert!(super::pointer_moved(&mut content, &mut text, &mut dwell, false, at, (at.0 + 1.0, at.1)), "a real move didn't light the item under it");
 	}
 }

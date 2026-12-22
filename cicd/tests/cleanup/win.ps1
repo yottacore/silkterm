@@ -68,8 +68,8 @@ $given = Join-Path $work 'given'
 # $handed = Join-Path $work 'handed'  ## With the check below it.
 $child = Join-Path $work 'child.ps1'
 Set-Content -LiteralPath $child -Value @"
-`$env:SILKTERM_TEST_DIR = '$given'
-. '$helper'
+`$env:SILKTERM_TEST_DIR = '$($given -replace "'", "''")'
+. '$($helper -replace "'", "''")'
 fTestDir_Make
 fTestDir_End 0
 "@

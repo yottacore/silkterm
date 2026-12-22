@@ -155,10 +155,10 @@ impl SettingsDialog {
 				let mut edit = EditState::new(PROMPT_ROW, seed);
 				edit.sel = (!edit.buf.is_empty()).then_some(0);
 				self.edit = Some(edit);
-				self.prompt = Some(Prompt { job: PromptJob::Theme(which), title, focus: PromptFocus::Field, warn: None });
+				self.prompt = Some(Prompt { job: PromptJob::Theme(which), title, focus: PromptFocus::Field, warn: None, resume: None });
 			}
 			ThemeBtn::Delete => {
-				self.prompt = Some(Prompt { job: PromptJob::Theme(which), title: format!("Really delete theme \"{}\"?", self.edited.theme), focus: PromptFocus::Ok, warn: None });
+				self.prompt = Some(Prompt { job: PromptJob::Theme(which), title: format!("Really delete theme \"{}\"?", self.edited.theme), focus: PromptFocus::Ok, warn: None, resume: None });
 			}
 		}
 	}

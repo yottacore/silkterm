@@ -205,7 +205,7 @@ SCROLL_HARNESS=(cicd/tests/scroll/run.bash)
 ## Each scenario runs once, on the first box free for it, and one that needs a
 ## real card only on a box tagged gpu (run.bash's header has the rule).
 ## Empty () to disable. Extra scenario names may be listed after run.bash.
-WINGUI_HARNESS=(cicd/tests/wingui/run.bash smoke injchar settingsdlg perfladder pathannounce consolemsg savenotice openwith softrender newwin gbtitle conmap cmdgui conload quiettab wpremote)
+WINGUI_HARNESS=(cicd/tests/wingui/run.bash smoke injchar settingsdlg finddlg perfladder pathannounce consolemsg savenotice openwith softrender newwin gbtitle conmap cmdgui conload quiettab wpremote)
 
 ## Stage 3: what the dogfood launcher does to files it didn't create. Needs pwsh;
 ## skipped with a warning where it's missing. Empty () to disable.

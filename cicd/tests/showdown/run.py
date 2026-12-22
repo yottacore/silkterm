@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -303,7 +304,7 @@ for stub in (fakes / "sway", fakes / "swaymsg", fakes / "xdpyinfo", fake):
 	stub.chmod(0o755)
 env = dict(os.environ, CARGO_TARGET_DIR=str(target), PATH=f"{fakes}:{os.environ['PATH']}",
 	HOME=str(account), XDG_CONFIG_HOME=str(account / ".config"), XDG_RUNTIME_DIR=str(runtime),
-	TMPDIR=str(work), DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent/the-accounts-own-bus")
+	HOST_TEMP=str(work), TMPDIR=str(work), DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent/the-accounts-own-bus")
 for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
 	env.pop(name, None)
 sentinel_was = sentinel.read_bytes()
@@ -354,7 +355,19 @@ else:
 	for left in work.iterdir():
 		_testdir.rm(left)
 	bash('"$1" --term silkterm --no-save --reps 1', speed)
-	check("the speed rig removes what it made", not any(work.iterdir()), str(list(work.iterdir())))
+	check("the speed rig removes what it made", not any((work / "silkterm").iterdir()), str(list((work / "silkterm").iterdir())))
+	## Stopped partway. TERM rather than INT, which a run in the background ignores.
+	record.unlink(missing_ok=True)
+	with subprocess.Popen(["bash", speed, "--term", "silkterm", "--no-save", "--reps", "1"], env=env,
+		stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True) as rig:
+		give_up = time.monotonic() + 30
+		while not record.exists() and rig.poll() is None and time.monotonic() < give_up:
+			time.sleep(0.05)
+		if rig.poll() is None:
+			os.killpg(rig.pid, 15)
+		said = rig.communicate(timeout=30)[0]
+	check("the speed rig stops when it's told to", rig.returncode in (-15, 143), f"{rig.returncode}: {said[-400:]}")
+	check("and cleans up once", "safe-rm: refused" not in said and not any((work / "silkterm").iterdir()), said[-400:])
 
 ## The size rig's +candy row: released settings with the profile pinned, and the rig
 ## says which profile ran. A row whose profile moved is refused.
@@ -374,8 +387,8 @@ check("a +candy row whose profile stepped down is refused",
 fake.unlink()
 kept = candy.parents[2] if candy.is_file() else None
 check("the size rig keeps its folder under the temp dir it was given",
-	kept is not None and kept.parent == work, str(kept))
-if kept and kept.name.startswith("sizebench.") and kept.parent == work:
+	kept is not None and kept.parent == work / "silkterm", str(kept))
+if kept and kept.parent == work / "silkterm":
 	_testdir.rm(kept)
 
 ## Note 9 in comparison.md names the rig behind each group of columns. Each has
@@ -405,3 +418,4 @@ print("all passed")
 ##		  compositor binds its sockets by name.
 ##		- 20261014 JC: Note 9 is read from comparison.md.
 ##		- 20261015 JC: The table itself is in comparison.md, and each writer has to point there.
+##		- 20261222: The speed rig stopped partway.

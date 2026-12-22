@@ -639,6 +639,11 @@ mod tests {
 				if register(assoc, Path::new(EXE), &mut cut).is_ok() {
 					break;
 				}
+				// a second Register, from another build, then Put back
+				let mut again = cut.inner.clone();
+				register(assoc, Path::new(r"D:\Elsewhere\silkterm.exe"), &mut again).unwrap();
+				unregister(assoc, &mut again).unwrap();
+				assert_eq!(again.keys, before, "{assoc:?} cut after {writes} writes, then registered again");
 				let mut after = cut.inner;
 				unregister(assoc, &mut after).unwrap();
 				assert!(!registered(assoc, &after), "{assoc:?} cut after {writes} writes");

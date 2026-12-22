@@ -55,7 +55,7 @@ param(
 
 ##	===================  Per-project settings - edit only these  ==================
 
-$installerVersion = '1.3.4'
+$installerVersion = '1.3.5'
 $ownerRepo        = 'yottacore/silkterm'
 $appName          = 'SilkTerm'
 $exeName          = 'silkterm'
@@ -746,8 +746,7 @@ function fMain {
 			##	install.bash does, so a running copy doesn't stop an upgrade.
 			##	Linux refuses to write over a running program ("text file busy")
 			##	but lets a rename replace it. Windows refuses both, but lets the
-			##	running file itself be renamed out of the way; the old copy is
-			##	removed by the next upgrade, once nothing has it open.
+			##	running file itself be renamed out of the way (fSwapIn).
 			Write-Host ''
 			Write-Host 'Installing ...'
 			try { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
@@ -757,13 +756,7 @@ function fMain {
 			catch { fFileError -ErrorRecord $_ -What "couldn't write to $destDir" -Path $staged }
 			try {
 				if ($onWindows) {
-					Get-ChildItem -LiteralPath $destDir -Filter "$exeName.exe.old-*" -Force -ErrorAction SilentlyContinue |
-						ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-					if (Test-Path -LiteralPath $destFile) {
-						try { [System.IO.File]::Delete($destFile) }
-						catch { [System.IO.File]::Move($destFile, "$destFile.old-" + [System.IO.Path]::GetRandomFileName()) }
-					}
-					[System.IO.File]::Move($staged, $destFile)
+					fSwapIn $staged $destFile
 				} else {
 					& chmod 0755 $staged
 					##	By path, because on Windows 'mv' is an alias for Move-Item and the lint flags it.
@@ -817,6 +810,34 @@ function fMain {
 		Write-Host ''
 	} finally {
 		$null = fSafeRm_Under ([System.IO.Path]::GetTempPath()) $tmpDir
+	}
+}
+
+
+##	fSwapIn <staged> <dest> - puts the new program in place on Windows. The old
+##	one is renamed aside rather than deleted, and goes back if the new one can't
+##	move in, such as while antivirus has it open. Old copies go only once the new
+##	one is in. One that is still running stays until the next upgrade.
+function fSwapIn {
+	param([string]$Staged, [string]$Dest)
+	$aside = ''
+	if (Test-Path -LiteralPath $Dest) {
+		$aside = "$Dest.old-" + [System.IO.Path]::GetRandomFileName()
+		[System.IO.File]::Move($Dest, $aside)
+	}
+	try { [System.IO.File]::Move($Staged, $Dest) }
+	catch {
+		$why = $_
+		if ($aside) {
+			try { [System.IO.File]::Move($aside, $Dest) }
+			catch { Write-Host "Note: the old copy couldn't be put back either. It's still here: $aside" }
+		}
+		throw $why
+	}
+	##	And a staged one an earlier try couldn't remove, since something had it open.
+	foreach ($left in "$(Split-Path -Leaf $Dest).old-*", ".$([System.IO.Path]::GetFileNameWithoutExtension($Dest))-new-*") {
+		Get-ChildItem -LiteralPath (Split-Path -Parent $Dest) -Filter $left -Force -ErrorAction SilentlyContinue |
+			ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 	}
 }
 
@@ -967,3 +988,5 @@ if ($state.failed -and $runningAsScriptFile) { exit 1 }
 ##		  is kept on upgrade.
 
 ##		- 20261203: Version kept in step with install.bash.
+##		- 20261222: Version kept in step with install.bash. On Windows the old
+##		  program goes back if the new one can't be moved in.

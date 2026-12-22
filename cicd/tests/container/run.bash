@@ -473,6 +473,13 @@ fCheck "and the run inside keeps its test folder in it" grep -qE '^run .* -e SIL
 ## Changed 20261031: its own is the run's folder in HOST_TEMP, not the test folder (2026102807494157).
 fCheck "and this run says where its own is" grep -qE "^kept the run's temp folder \(--keep-temp\): ${runBase}/${runRe}$" <<<"${out}"
 
+## Where silkterm in the temp folder is another account's, here a link, the run's folder goes in one of this account's, and old ones are swept there.
+shared="${work}/shared"; own="${shared}/silkterm-${EUID}"; mkdir -p "${shared}" "${work}/notours" "${own}/20261001-000000_001"; ln -s "${work}/notours" "${shared}/silkterm"
+echo 999999999 >"${own}/20261001-000000_001/run.pid"; touch -d "5 days ago" "${own}/20261001-000000_001"
+TMPDIR="${shared}" fRun shared.log --gate --container
+fCheck "a run works where silkterm is another account's" bash -c '[[ "$1" == 0 ]] && grep -q "^run .* -v $2/" "$3"' _ "${rc}" "${own}" "${work}/shared.log"
+fCheck "and takes its own folder and an old one with it, and leaves the other's alone" test -z "$(ls -A "${own}")" -a -z "$(ls -A "${work}/notours")"
+
 ## --list prints what the other options would run, and runs none of it.
 fRun list.log --merge-gate --list --container
 fCheck "--list with --merge-gate prints the plan" bash -c '[[ "$1" == 0 && "$2" == *"Run .................: --merge-gate"* ]]' _ "${rc}" "${out}"

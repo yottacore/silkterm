@@ -138,7 +138,7 @@ impl SettingsDialog {
 		};
 		let name = if entry.title.trim().is_empty() { entry.command.clone() } else { entry.title.clone() };
 		self.commit_edit();
-		self.prompt = Some(Prompt { job: PromptJob::DropShell(shell_index), title: format!("Really remove \"{name}\" from the list?"), focus: PromptFocus::Ok, warn: None });
+		self.prompt = Some(Prompt { job: PromptJob::DropShell(shell_index), title: format!("Really remove \"{name}\" from the list?"), focus: PromptFocus::Ok, warn: None, resume: None });
 	}
 
 	/// A scan arrived while this dialog was open. Both copies move, so a user who

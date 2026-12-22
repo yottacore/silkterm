@@ -725,14 +725,14 @@ fn fnv_row_skel(chars: impl Iterator<Item = char>) -> (u64, usize) {
 	(hash, segments)
 }
 
-// The char to give the shaper for a grid cell. A cell may hold a literal
-// control char, since alacritty leaves the '\t' in the first tab cell and fills
-// to the tab stop with spaces. cosmic-text shapes a raw tab as a full 8-column
-// stop, which shifts the rest of the row off the col*cell_w grid, so the text
-// no longer lines up with the cells, and double-click missed on tabbed output
-// like `zpool status`. The cell already has the padding, so any control char
-// is drawn as a plain 1-cell space.
-fn render_char(c: char) -> char {
+/// The char to give the shaper for a grid cell. A cell may hold a literal
+/// control char, since alacritty leaves the '\t' in the first tab cell and fills
+/// to the tab stop with spaces. cosmic-text shapes a raw tab as a full 8-column
+/// stop, which shifts the rest of the row off the `col * cell_w` grid, so the text
+/// no longer lines up with the cells, and double-click missed on tabbed output
+/// like `zpool status`. The cell already has the padding, so any control char
+/// is drawn as a plain 1-cell space.
+pub(crate) fn render_char(c: char) -> char {
 	if c.is_control() { ' ' } else { c }
 }
 
@@ -3116,17 +3116,7 @@ impl Pane {
 		if self.read_only || text.is_empty() {
 			return;
 		}
-		let bracket = self.mode.contains(TermMode::BRACKETED_PASTE);
-		let payload = paste_payload(text, bracket);
-		let mut bytes = Vec::with_capacity(payload.len() + 12);
-		if bracket {
-			bytes.extend_from_slice(b"\x1b[200~");
-		}
-		bytes.extend_from_slice(payload.as_bytes());
-		if bracket {
-			bytes.extend_from_slice(b"\x1b[201~");
-		}
-		self.term.write(bytes);
+		self.term.write(paste_bytes(&self.term.term, text));
 		self.note_typed();
 	}
 }
@@ -3420,27 +3410,41 @@ impl PaneManager {
 
 	/// Swap 2 panes' positions in the split-tree (drag-and-drop reorder).
 	pub fn swap_panes(&mut self, ctx: &mut TextCtx, a: PaneId, b: PaneId, area: Rect) {
-		if a == b {
-			return;
+		if a != b && swap_leaves(&mut self.root, a, b) {
+			self.relayout(ctx, area);
 		}
-		swap_leaves(&mut self.root, a, b);
-		self.relayout(ctx, area);
 	}
 }
 
-fn swap_leaves(node: &mut Node, a: PaneId, b: PaneId) {
-	match node {
-		Node::Leaf(id) => {
-			if *id == a {
-				*id = b;
-			} else if *id == b {
-				*id = a;
+// False, with nothing moved, unless both are in this tree. Half a swap puts a
+// pane that isn't there in the place of one that is.
+fn swap_leaves(root: &mut Node, a: PaneId, b: PaneId) -> bool {
+	fn trade(node: &mut Node, a: PaneId, b: PaneId) {
+		match node {
+			Node::Leaf(id) => {
+				if *id == a {
+					*id = b;
+				} else if *id == b {
+					*id = a;
+				}
+			}
+			Node::Split { first, second, .. } => {
+				trade(first, a, b);
+				trade(second, a, b);
 			}
 		}
-		Node::Split { first: first_child, second: second_child, .. } => {
-			swap_leaves(first_child, a, b);
-			swap_leaves(second_child, a, b);
-		}
+	}
+	let both = has_leaf(root, a) && has_leaf(root, b);
+	if both {
+		trade(root, a, b);
+	}
+	both
+}
+
+fn has_leaf(node: &Node, id: PaneId) -> bool {
+	match node {
+		Node::Leaf(leaf) => *leaf == id,
+		Node::Split { first, second, .. } => has_leaf(first, id) || has_leaf(second, id),
 	}
 }
 
@@ -3698,6 +3702,13 @@ fn capture_grid_text<T: alacritty_terminal::event::EventListener>(term: &Term<T>
 // typed. Dropping ESC makes the bracket a real boundary.
 fn paste_payload(text: &str, bracket: bool) -> String {
 	if bracket { text.replace('\x1b', "") } else { text.replace("\r\n", "\r").replace('\n', "\r") }
+}
+
+// The mode is read live, as in `report_focus`: a frame can be older than the program's switch.
+fn paste_bytes<T>(term: &FairMutex<Term<T>>, text: &str) -> Vec<u8> {
+	let bracket = term.lock().mode().contains(TermMode::BRACKETED_PASTE);
+	let payload = paste_payload(text, bracket);
+	if bracket { format!("\x1b[200~{payload}\x1b[201~").into_bytes() } else { payload.into_bytes() }
 }
 
 // The shape (URL, path, scp target) under `point`, as (first, last) cells. The
@@ -4198,14 +4209,12 @@ fn blank_went_up(grid: &Grid<Cell>, k: usize, cols: usize, blank: u64) -> bool {
 // sends 2 blank lines up, which made `clear` ease (2026101310563297).
 fn ease_output(scroll: &mut Scroll, alt: bool, cut: bool, output: Output, lines: usize, repaint: impl FnOnce(usize) -> Option<usize>, blank_up: impl Fn(usize) -> bool) -> (bool, usize, bool) {
 	let follow = scroll.following();
-	// Lines that went up while the view is parked in the scrollback carry the
-	// text being read with them. The engine raises its display offset to match,
-	// and the build snaps the grid back to `desired_offset`, so without this the
-	// text slid away a line per line printed (2026112016030002). With the
-	// scrollback full the depth stays flat, so the engine's count is the one
-	// that sees them.
+	// Lines that go up while the view is parked in the scrollback take the text being read with them. The engine raises its display offset to match, and the build snaps the grid back to `desired_offset`, so without this the text slid away a line per line printed (2026112016030002).
+	// With the scrollback full the depth stays flat, so only the engine's count includes them. On a cut it's the only one to go by, since leaving the alt screen gives the whole depth back as growth.
+	// Find may have counted some of them already.
+	let went_up = scroll.take_uncounted(if cut { output.pushed } else { output.grew.max(output.pushed) });
 	if !follow && !alt {
-		scroll.keep_place(output.grew.max(output.pushed) as f32);
+		scroll.keep_place(went_up as f32);
 	}
 	let advanced = output_advance(alt, follow, output.grew, output.pushed);
 	// read before the nudge: a band is measured fresh when the ease was at rest
@@ -4224,7 +4233,9 @@ fn ease_output(scroll: &mut Scroll, alt: bool, cut: bool, output: Output, lines:
 					scroll.nudge_output(shift as f32, lines as f32);
 				}
 			}
-			None => scroll.nudge_output(advanced as f32, lines as f32),
+			// a find that ended at the bottom has moved the view by some of these
+			None if went_up > 0 => scroll.nudge_output(advanced.min(went_up) as f32, lines as f32),
+			None => {}
 		}
 	}
 	(follow, advanced, was_chasing)
@@ -4563,6 +4574,7 @@ fn band_row_line(screen_row: i32, display_offset: i32, split_row: i32, ob: usize
 	if ob > 0 && screen_row >= split_row { screen_row } else { screen_row - display_offset }
 }
 
+mod find;
 #[cfg(test)]
 pub(crate) mod replay;
 #[cfg(test)]
@@ -4570,7 +4582,7 @@ mod vhist_probe;
 
 #[cfg(test)]
 mod tests {
-	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip};
+	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip};
 	use crate::{config, palette};
 	use alacritty_terminal::event::{Event, EventListener};
 	use alacritty_terminal::grid::Dimensions;
@@ -5457,6 +5469,21 @@ mod tests {
 		// Bracketed, the application asked for the text itself, so line breaks pass
 		// through untouched, and only ESC is taken out.
 		assert_eq!(paste_payload("one\r\ntwo", true), "one\r\ntwo");
+	}
+
+	// A prompt that had just turned bracketed paste on, with no frame drawn since, ran each pasted line.
+	// Test ID: dgyxk
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_paste_goes_by_the_mode_set_since_the_last_frame() {
+		let dims = crate::term::TermDimensions { columns: 20, screen_lines: 4 };
+		let term = alacritty_terminal::sync::FairMutex::new(Term::new(TermConfig::default(), &dims, VoidListener));
+		let mut parser = Processor::<alacritty_terminal::vte::ansi::StdSyncHandler>::default();
+		assert_eq!(paste_bytes(&term, "a\nb"), b"a\rb");
+		parser.advance(&mut *term.lock(), b"\x1b[?2004h");
+		assert_eq!(paste_bytes(&term, "a\nb"), b"\x1b[200~a\nb\x1b[201~", "just turned on");
+		parser.advance(&mut *term.lock(), b"\x1b[?2004l");
+		assert_eq!(paste_bytes(&term, "a\nb"), b"a\rb", "just turned off");
 	}
 
 	// Test ID: da8s7
@@ -7737,6 +7764,25 @@ mod tests {
 		let mut after = Vec::new();
 		splits(&root, &mut after);
 		assert_eq!(after, before);
+	}
+
+	// A pane can close, or its tab change, while it's being dragged. The drop put
+	// its id in the tree over the pane it fell on, which was never laid out again.
+	// Test ID: dgyvf
+	#[test]
+	fn a_swap_with_a_pane_not_in_the_tree_moves_nothing() {
+		let leaves = |node: &Node| {
+			let mut out = Vec::new();
+			layout(node, Rect { x: 0.0, y: 0.0, w: 400.0, h: 200.0 }, 1.0, &mut out);
+			out.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+		};
+		let mut root = super::prune(split(Dir::Vertical, 0.5, false, leaf(1), split(Dir::Horizontal, 0.5, false, leaf(2), leaf(3))), 1).expect("2 panes left");
+		assert!(!swap_leaves(&mut root, 1, 2));
+		assert_eq!(leaves(&root), [2, 3], "dragged from a pane that closed");
+		assert!(!swap_leaves(&mut root, 3, 9));
+		assert_eq!(leaves(&root), [2, 3], "dropped on one that isn't here");
+		assert!(swap_leaves(&mut root, 2, 3));
+		assert_eq!(leaves(&root), [3, 2]);
 	}
 
 	// Arming copy-output at Enter used to try the term lock and give up when the

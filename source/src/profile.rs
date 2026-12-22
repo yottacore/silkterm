@@ -150,10 +150,8 @@ pub fn remote_session() -> bool {
 	}
 	#[cfg(not(windows))]
 	{
-		// A VNC or xrdp server says so in the environment it starts the session
-		// with. A forwarded X display names a host before the colon, where a local
-		// one is bare or says unix.
-		["VNCDESKTOP", "XRDP_SESSION", "RFB_PORT"].iter().any(|key| std::env::var_os(key).is_some()) || std::env::var("DISPLAY").is_ok_and(|d| forwarded_display(&d))
+		// A VNC or xrdp server says so in the environment it starts the session with. A forwarded X display names a host before the colon, where a local one is bare, says unix, or is a socket path.
+		["VNCDESKTOP", "XRDP_SESSION", "RFB_PORT"].iter().any(|key| std::env::var_os(key).is_some()) || std::env::var("DISPLAY").is_ok_and(|d| display_is_remote(&d, cfg!(target_os = "macos")))
 	}
 }
 
@@ -185,15 +183,17 @@ fn station_name() -> Option<String> {
 	}
 }
 
-// Does this DISPLAY draw over a network? ":0" and "unix:0" are local;
-// "somebox:0" isn't, and neither is "localhost:10.0", which is what ssh -X
-// sets. X servers stopped listening on TCP by default years ago, so a display
-// on localhost is a tunnel, and one that isn't still never draws on this
-// machine's card directly.
+// Does this DISPLAY draw over a network? ":0", "unix:0" and a socket path are local; "somebox:0" isn't, and neither is "localhost:10.0", which is what ssh -X sets. X servers stopped listening on TCP by default years ago, so a display on localhost is a tunnel. Even one that isn't a tunnel never draws on this machine's card directly.
 #[cfg(not(windows))]
 fn forwarded_display(display: &str) -> bool {
 	let host = display.split(':').next().unwrap_or("");
-	!matches!(host, "" | "unix")
+	!matches!(host, "" | "unix") && !host.starts_with('/')
+}
+
+// macOS windows never go through X, and XQuartz sets DISPLAY for every app there.
+#[cfg(not(windows))]
+fn display_is_remote(display: &str, macos: bool) -> bool {
+	!macos && forwarded_display(display)
 }
 
 // The parts of the id that need no graphics adapter, read once on a worker so
@@ -539,6 +539,20 @@ mod tests {
 		for away in ["b29w:0", "192.168.1.9:0.0", "localhost:10.0", "127.0.0.1:10.0"] {
 			assert!(forwarded_display(away), "{away} is somewhere else");
 		}
+	}
+
+	// Test ID: dgyz6
+	#[cfg(not(windows))]
+	#[test]
+	fn a_socket_path_display_is_this_machine() {
+		use super::display_is_remote;
+		let xquartz = "/private/tmp/com.apple.launchd.Ab3dE5/org.xquartz:0";
+		for macos in [false, true] {
+			assert!(!display_is_remote(xquartz, macos), "macos {macos}");
+			assert!(!display_is_remote("", macos), "macos {macos}");
+		}
+		assert!(display_is_remote("localhost:10.0", false));
+		assert!(!display_is_remote("localhost:10.0", true));
 	}
 
 	// Test ID: de5bz

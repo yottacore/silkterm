@@ -87,7 +87,7 @@ function fPathHas {
 	finally { $key.Close() }
 }
 
-$saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA; STUB_DIR = $env:STUB_DIR; STUB_API_CODE = $env:STUB_API_CODE }
+$saved = @{ LOCALAPPDATA = $env:LOCALAPPDATA; APPDATA = $env:APPDATA; STUB_DIR = $env:STUB_DIR; STUB_API_CODE = $env:STUB_API_CODE; STUB_HOLD_STAGED = $env:STUB_HOLD_STAGED }
 $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
 $hadPath = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
 $pathKind = if ($null -ne $hadPath) { $key.GetValueKind('Path') } else { $null }
@@ -118,6 +118,18 @@ try {
 	$null = fInstall
 	fCheck 'the next upgrade removes the old copy' ((fInstalled '9.9.10') -and -not (Get-ChildItem -LiteralPath $destDir -Filter 'silkterm.exe.old-*' -Force))
 
+	##	The new program can't be moved in. The old one was deleted by then, and
+	##	the install was left with none.
+	fRelease '9.9.12'
+	$env:STUB_HOLD_STAGED = '1'
+	$out = fInstall
+	$env:STUB_HOLD_STAGED = $null
+	fCheck 'an upgrade that can''t move the new program in fails' ($out -match '(?m)^Error: couldn''t replace ')
+	fCheck 'and leaves the old one in place' (fInstalled '9.9.10')
+	##	The staged one can't be removed while it's open.
+	fCheck 'and only the staged one beside it' (-not (Get-ChildItem -LiteralPath $destDir -Force | Where-Object { $_.Name -ne 'silkterm.exe' -and $_.Name -notlike '.silkterm-new-*' }))
+	fRelease '9.9.10'
+
 	##	A re-run with the program current puts back what went missing.
 	Remove-Item -LiteralPath $lnk -ErrorAction SilentlyContinue
 	$key.SetValue('Path', ((([string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';' | Where-Object { $_ -ne $destDir }) -join ';'), $key.GetValueKind('Path'))
@@ -139,6 +151,7 @@ try {
 	$s = $wsh.CreateShortcut($lnk)
 	fCheck 'an upgrade keeps a shortcut edited by hand' ((fInstalled '9.9.11') -and $s.Description -eq 'Mine' -and $s.WorkingDirectory -eq $work)
 	fCheck 'and doesn''t list it in the plan' ($out -notmatch 'Shortcut:')
+	fCheck 'and removes the staged one left before' (-not (Get-ChildItem -LiteralPath $destDir -Force | Where-Object { $_.Name -ne 'silkterm.exe' }))
 	$s.TargetPath = Join-Path $env:SystemRoot 'System32\PING.EXE'; $s.Save()
 	$out = fInstall
 	fCheck 'a shortcut that starts some other program is rewritten' ($wsh.CreateShortcut($lnk).TargetPath -eq $destFile -and $out -match 'Shortcut:')
@@ -166,3 +179,5 @@ exit 0
 ##		- 20260925 JC: Created.
 ##		- 20261006 JC: Help block, StrictMode Latest.
 ##		- 20261118 JC: An upgrade keeps a shortcut edited by hand.
+##		- 20261222: The old program stays when the new one can't be moved in.
+##		- 20261222: A staged one left behind goes at the next upgrade.

@@ -7781,6 +7781,16 @@ mod tests {
 		doc
 	}
 
+	// Test ID: dgyz9
+	#[test]
+	fn a_quoted_shell_command_survives_a_save() {
+		let paths = [r"C:\Users\O'Brien\scoop\shims\nu.exe", r"\\nas\my tools\nu.exe", r"\\nas\O'Brien's tools\nu.exe", "/opt/say \"hi\"/fish"];
+		let list: Vec<_> = paths.iter().enumerate().map(|(at, path)| shell_entry(&format!("s{at}"), &crate::cli::shell_quote(path))).collect();
+		let back = read_shells(&shcl::Document::parse(&doc_with_shells(&list).to_string()));
+		let programs: Vec<String> = back.iter().map(|entry| command_argv(&entry.command).expect("splits").remove(0)).collect();
+		assert_eq!(programs, paths);
+	}
+
 	// The scan stamps the date daily, so this fires on its own on the first launch
 	// of each day. It used to drop the entry's subtree and put it back at the end
 	// of the block, which loses its comments and moves it, and the first entry in

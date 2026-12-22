@@ -699,6 +699,8 @@ fContainerImage(){ printf '%s-cicd:%s' "${EXE_NAME}" "$({ cat "${containerRecipe
 ## goes with it. It's the tests' folder too, unless one was handed in. Its name
 ## names the run in the labels and container names.
 fRunDir_Make(){
+	## silkterm-<uid> when another account has silkterm there.
+	fRunDir_Base runBase || return 1
 	fSweep_RunDir "${runBase}" runDir || return 1
 	export TMPDIR="${runDir}" TEMP="${runDir}" TMP="${runDir}"
 	[[ -n "${SILKTERM_TEST_DIR:-}" ]] || export SILKTERM_TEST_DIR="${runDir}"
@@ -1207,6 +1209,15 @@ fScriptTests(){
 	## Under xfwm4 Settings stays above the terminal, as its modal, and off the
 	## taskbar and pager. Exit 3 is a skip: no binary, xfwm4, xdotool, or xprop.
 	fRunTest_MaySkip cicd/tests/dlgtie/run.bash "Settings tied to its window"
+	## Find selects a match up in the scrollback, and leaves the terminal usable.
+	## Exit 3 is a skip: no binary, xfwm4, xdotool, or xprop.
+	fRunTest_MaySkip cicd/tests/find/run.bash "Find in the scrollback"
+	## Ctrl+C and the hotkeys work on Russian, Greek, Hebrew, and Arabic layouts.
+	## Exit 3 is a skip: no binary, xfwm4, setxkbmap, xdotool, or xprop.
+	fRunTest_MaySkip cicd/tests/layout/run.bash "shortcuts on a non-Latin layout"
+	## A Shift+dragged pane whose shell ends, or whose tab changes, is dropped.
+	## Exit 3 is a skip: no binary, xfwm4, xdotool, xprop, or stty.
+	fRunTest_MaySkip cicd/tests/panedrag/run.bash "a pane dragged off its tab"
 	## On native Wayland Settings names the terminal's toplevel as its parent, so
 	## sway floats it above the terminal. Exit 3 is a skip: no binary, sway,
 	## wtype, python3, or software Vulkan.
@@ -1227,6 +1238,10 @@ fScriptTests(){
 	## and nothing calls an X server. Exit 3 is a skip: no binary, sway, wtype,
 	## python3, or software Vulkan.
 	fRunTest_MaySkip cicd/tests/wlclip/run.bash "clipboard on Wayland"
+	## A touchpad and a wheel send a mouse program, the arrow keys, and the tab
+	## strip one step per line or notch, and nothing for a sideways scroll over
+	## the text. Exit 3 is a skip: no binary, sway, wtype, python3, or software Vulkan.
+	fRunTest_MaySkip cicd/tests/wheel/run.bash "wheel and touchpad on Wayland"
 	## The same on random layouts, scales, and steps, judged against a model of
 	## what the window should do. A failure prints its seed and the line that runs
 	## it again. Exit 3 is a skip: no binary, sway, wtype, xdotool, or software Vulkan.

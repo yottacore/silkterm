@@ -116,9 +116,13 @@ The view is never scrolled past the grid. The whole part of the offset is what t
 
 A gesture rests on a whole line, and on the line it was heading for. A pixel-delta wheel leaves a fractional target, and parking there draws every row shifted by part of a cell. Rounding to the nearest line is the obvious way to settle that, but it's wrong at the end of a gesture. A scroll that stops nine tenths past a boundary goes all the way forward and then hops back. That reads as a glitch even though the travel is under a line. So the stop goes forward, in the direction the wheel was already turning. A scrollbar drag or a track click doesn't have a direction, so it still rounds to the nearest line. That's what's expected of direct manipulation.
 
+The stop waits until the wheel has been still for a moment. A slow touchpad swipe moves a pixel at a time, and the view used to catch up between 2 of those steps. Each step then went on to the next whole line by itself, so the text went much further than the fingers. When a stop does go past the fingers, the distance is remembered, and the next travel the same way uses that up first. So a swipe with pauses in it still goes as far as the fingers, to within a line.
+
 The ease curve is deliberately lopsided. A single exponential ease starts at peak speed on its first frame and crawls its last pixels in over a second. Both read wrong. Instead, motion builds from rest through 2 stages. The visual position chases a leading stage, and that stage chases the target. The stop is sharpened by a minimum closing speed over the final fraction of a line. Neither stage can overshoot, so the curve can't bounce.
 
 User navigation is exempt from the output chase below. The wheel and the scrollbar use a plain fixed ease. The Ease-in setting also paces the wheel ease's start, so both kinds of motion leave rest the same way.
+
+A touchpad on macOS isn't eased at all. The system sends the travel in pixels and keeps sending it after the fingers lift, slower and slower. So the text moves with each one right away, as it does in other Mac programs. An ease on top would trail the fingers and coast a second time. Only the last part of a line, once it stops, is eased. A mouse with notches is eased there as everywhere else.
 
 ### Easing new output
 
@@ -343,7 +347,7 @@ A full-screen program's start or end is an instant swap rather than a scroll. Th
 
 ### The wheel in full-screen programs
 
-The wheel sends cursor keys only on the alt screen, with alternate-scroll on and without any mouse mode. The normal screen always gets the smooth scrollback, in proportion to the notches turned. When a program has turned on mouse tracking, the wheel is reported to it, one event per line and capped. Shift keeps the wheel local.
+The wheel sends cursor keys only on the alt screen, with alternate-scroll on and without any mouse mode. The normal screen always gets the smooth scrollback, in proportion to the notches turned. When a program has turned on mouse tracking, the wheel is reported to it, one event per line and capped. Steps smaller than a line, from a touchpad or a hi-res wheel, add up until they make one. Shift keeps the wheel local.
 
 ### The scrollbar
 

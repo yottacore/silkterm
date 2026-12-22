@@ -12,7 +12,7 @@
 ##	- Options: --release stable|dev, --target user|system, --yes, --version, --help.
 ##	  The OS, the CPU architecture and the asset name are all detected.
 ##	- Needs: bash >= 3.2 (the macOS system bash; tested on 3.2 and 5), curl or
-##	  wget, and one of sha256sum / shasum / openssl.
+##	  GNU wget, and one of sha256sum / shasum / openssl.
 ##	- History: At bottom of file.
 
 ##	Copyright © 2026 Jim Collier [ID: 2უNაɘ«҂թȹɤξπ๙¿ձϖ]
@@ -23,7 +23,7 @@
 
 ##	•••••••••••••••••••  Per-project settings - edit only these  ••••••••••••••••••
 
-installerVersion="1.3.4"
+installerVersion="1.3.5"
 ownerRepo="yottacore/silkterm"
 appName="SilkTerm"
 exeName="silkterm"
@@ -93,7 +93,7 @@ EOF
 function fLower() { echo "${1}" | tr '[:upper:]' '[:lower:]'; }
 
 
-##	Network + hashing (curl preferred, wget accepted so minimal images work)
+##	Network + hashing (curl preferred, GNU wget accepted)
 
 ##	fGet <url> <outfile> - quiet fetch. Returns non-zero on any HTTP or
 ##	transport error rather than writing a "404: not found" page to the file.
@@ -120,7 +120,7 @@ authDir=""
 authFile=""
 function fAuthInit() {
 	[[ -n "${apiToken}" ]] || return 0
-	authDir="$(mktemp -d 2>/dev/null)" || return 1
+	authDir="$(fMakeTmp)" || return 1
 	chmod 700 "${authDir}" 2>/dev/null
 	authFile="${authDir}/auth"
 	##	Only curl's config format takes quotes. wget's rc takes everything
@@ -349,8 +349,37 @@ function fPathNote() {
 ##	failed exit status on a good install.
 tmpDir=""
 function fCleanup() {
-	[[ -z "${tmpDir}" ]]  || rm -rf "${tmpDir}"
-	[[ -z "${authDir}" ]] || rm -rf "${authDir}"
+	[[ -z "${tmpDir}" ]]  || fSafeRm_Under "${tmpDir%/*}" "${tmpDir}" || true
+	[[ -z "${authDir}" ]] || fSafeRm_Under "${authDir%/*}" "${authDir}" || true
+}
+
+##	fMakeTmp - a new folder in the temp folder, by its real path, since macOS's
+##	temp folder is behind a link and the guard below refuses a path through one.
+function fMakeTmp() {
+	local base
+	base="$(CDPATH="" cd -P -- "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P && echo x)" || return 1
+	##	$( ) would drop a newline at the end and make it in some other folder. The guard refuses one anyway.
+	base="${base%$'\nx'}"
+	[[ "${base}" != *$'\n'* ]] || return 1
+	##	A // in front stays through pwd -P, and the guard refuses it.
+	while [[ "${base}" == //* ]]; do base="${base#/}"; done
+	mktemp -d "${base%/}/${exeName}-install.XXXXXX" 2>/dev/null
+}
+
+##	fSafeRm_Under <parent> <path> - the only recursive removal here, with the
+##	rules of the repo's saferm.bash, since this file runs alone. One absolute
+##	path under the one parent named, and never a link or a path through one.
+function fSafeRm_Under() {
+	local parent="${1%/}" p="${2:-}" real=""
+	case "${p}" in
+		*/../* | */.. | *//* | */. | *$'\n'*) echo "safe-rm: refused, bad path: \"${p}\"" >&2; return 1 ;;
+		"${parent}"/?*) ;;
+		*) echo "safe-rm: refused, not under ${parent}: ${p}" >&2; return 1 ;;
+	esac
+	if [[ -L "${p}" ]] || [[ ! -d "${p}" ]]; then echo "safe-rm: refused, not a folder: ${p}" >&2; return 1; fi
+	real="$(cd -P -- "${p}" 2>/dev/null && pwd -P)" || return 1
+	if [[ "${real}" != "${p}" ]]; then echo "safe-rm: refused, goes through a link: ${p}" >&2; return 1; fi
+	rm -rf -- "${p}"
 }
 
 ##	0 = yes, 1 = no, 2 = couldn't ask at all.
@@ -430,6 +459,15 @@ function fMain() {
 	elif command -v wget >/dev/null 2>&1; then dlTool="wget"
 	else fFail "neither curl nor wget is installed" "Install one of them and re-run (for example: sudo apt install curl)."
 	fi
+	##	BusyBox's wget follows a redirect to plain http, and takes a token only on
+	##	the command line. Some builds don't check certificates either.
+	if [[ "${dlTool}" = "wget" ]]; then
+		case "$(wget --help 2>&1 || true)" in *--https-only*) ;; *)
+			fFail "the only downloader here is a wget that can't keep a download on https" \
+				"BusyBox's wget is one of those." \
+				"Install curl or GNU wget and re-run (for example: apk add curl)." ;;
+		esac
+	fi
 	if command -v sha256sum >/dev/null 2>&1; then shaTool="sha256sum"
 	elif command -v shasum >/dev/null 2>&1; then shaTool="shasum"
 	elif command -v openssl >/dev/null 2>&1; then shaTool="openssl"
@@ -445,7 +483,7 @@ function fMain() {
 	trap 'exit 130' HUP INT TERM
 	fAuthInit || fFail "couldn't create a temporary directory"
 
-	tmpDir="$(mktemp -d 2>/dev/null)" || fFail "couldn't create a temporary directory"
+	tmpDir="$(fMakeTmp)" || fFail "couldn't create a temporary directory"
 
 	##	Resolve the release tag: the highest version in the release list, drafts
 	##	skipped. Stable wants a full release, and takes the newest pre-release
@@ -676,3 +714,5 @@ fi
 ##		  is kept on upgrade.
 ##		- 20261203: With the script on stdin and no terminal, it doesn't read its
 ##		  answer from the script.
+##		- 20261222: A wget without --https-only, such as BusyBox's, is refused by
+##		  name. The temp folders go through a guard, as in install.ps1.

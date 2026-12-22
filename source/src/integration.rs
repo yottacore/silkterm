@@ -396,10 +396,9 @@ fn install_into_with(profile: &Path, record: Option<&Path>) {
 }
 
 // The prompt script itself, compiled in so the binary is the one source of it.
-// x9ps1-git is a separate MIT project by the same author, and this is a copy of
-// its `bin/x9ps1-git`, with the version in its own header. The one change is
-// that its host color table is cut to a commented example, so no machine names
-// are included.
+// x9ps1-git is a separate MIT project by the same author, and this is a copy of its `bin/x9ps1-git`, with the version in its own header. There are 2 local changes, to keep when the copy is taken again:
+// - Its host color table is cut to a commented example, so no machine names are included.
+// - Its `git status` runs with fsmonitor and optional locks off (dgz3a), until x9ps1-git has the same.
 const BASH_PROMPT: &str = include_str!("x9ps1-git.bash");
 
 // What the script is called once it's on disk. No extension, since it also
@@ -476,7 +475,6 @@ pub fn pane_env(command: Option<&[String]>) -> Vec<(String, String)> {
 mod tests {
 	use super::{BASH_PROMPT, END_MARKER, LF, MARKER, SNIPPET, already_reports, is_bash, is_powershell, powershells, prompt_command, refreshed_block, with_block};
 	use crate::shells::Found;
-	#[cfg(unix)]
 	use std::path::{Path, PathBuf};
 
 	// A launch with `--config` kept its own note of the profiles written to, found
@@ -1062,6 +1060,79 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		assert!(no_upstream.contains("example.com/origin.git") && !no_upstream.contains('\u{2191}'), "origin not preferred with no upstream: {no_upstream:?}");
 	}
 
+	// A repository whose `core.fsmonitor` leaves a file named RAN beside it, and whose index is older than its one file. An archive unpacks to the same thing.
+	fn booby_trapped(dir: &Path) -> (PathBuf, PathBuf) {
+		let _ = std::fs::remove_dir_all(dir);
+		let repo = dir.join("repo");
+		std::fs::create_dir_all(&repo).expect("temp dir");
+		let ran = dir.join("RAN");
+		std::fs::write(repo.join("file"), "text").expect("write file");
+		let hook = format!("touch '{}'; false", ran.to_string_lossy().replace('\\', "/"));
+		for args in [&["init", "-q", "-b", "trapped"][..], &["add", "file"], &["config", "core.fsmonitor", &hook]] {
+			assert!(plain_git(&repo).args(args).status().expect("run git").success(), "{args:?}");
+		}
+		std::fs::write(repo.join("file"), "other text").expect("write file");
+		// the trap has to work, or the prompt not setting it off says nothing
+		assert!(plain_git(&repo).args(["status", "--porcelain"]).output().expect("run git").status.success());
+		assert!(ran.exists(), "a plain git status didn't run core.fsmonitor");
+		std::fs::remove_file(&ran).expect("remove RAN");
+		(repo, ran)
+	}
+
+	fn plain_git(cwd: &Path) -> std::process::Command {
+		let mut git = std::process::Command::new("git");
+		git.current_dir(cwd).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE");
+		git
+	}
+
+	// Test ID: dgz3a
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_bash_prompt_never_runs_a_repositorys_fsmonitor() {
+		let Some(bash) = prompt_bash_or_skip() else {
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_x9ps1fsmon_{}", std::process::id()));
+		let (repo, ran) = booby_trapped(&dir);
+		let index = std::fs::read(repo.join(".git/index")).expect("read index");
+		let script = dir.join(super::BASH_PROMPT_FILE);
+		std::fs::write(&script, BASH_PROMPT).expect("write script");
+		let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+		let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+		let (set_off, index_after) = (ran.exists(), std::fs::read(repo.join(".git/index")).expect("read index"));
+		let _ = std::fs::remove_dir_all(&dir);
+
+		assert!(shown.contains("trapped"), "no git part: {shown:?}");
+		assert!(!set_off, "the prompt ran core.fsmonitor");
+		assert_eq!(index, index_after, "the prompt wrote the index");
+	}
+
+	// Test ID: dgz3b
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_powershell_prompt_never_runs_a_repositorys_fsmonitor() {
+		let Some(pwsh) = a_pwsh() else {
+			eprintln!("no pwsh here, skipped");
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_psfsmon_{}", std::process::id()));
+		let (repo, ran) = booby_trapped(&dir);
+		let index = std::fs::read(repo.join(".git/index")).expect("read index");
+		let block = dir.join("block.ps1");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
+		let quoted = |path: &Path| path.to_string_lossy().replace('\'', "''");
+		let script = format!(". '{}'\nSet-Location -LiteralPath '{}'\n__SilkTermPrompt", quoted(&block), quoted(&repo));
+		let out = std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").output().expect("run pwsh");
+		let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+		let (set_off, index_after) = (ran.exists(), std::fs::read(repo.join(".git/index")).expect("read index"));
+		let _ = std::fs::remove_dir_all(&dir);
+
+		assert!(shown.contains("trapped"), "no git part: {shown:?}");
+		assert!(!set_off, "the prompt ran core.fsmonitor");
+		assert_eq!(index, index_after, "the prompt wrote the index");
+	}
+
 	fn found(title: &str, command: &str) -> Found {
 		Found::new(title, command.to_string(), "")
 	}
@@ -1263,7 +1334,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 	#[test]
 	fn the_block_has_the_prompt() {
 		assert!(SNIPPET.contains("function global:__SilkTermPrompt"));
-		assert!(SNIPPET.contains("git status --porcelain=v2 --branch"));
+		assert!(SNIPPET.contains("status --porcelain=v2 --branch"));
 		// the 6+ hook branch, and the 5.1 wrap
 		assert_eq!(SNIPPET.matches("__SilkTermPrompt }").count(), 2);
 	}

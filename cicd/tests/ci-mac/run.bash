@@ -128,8 +128,28 @@ fCheck "and runs nothing again" fNoRerun
 
 fCheck "a failed binary doesn't stop the suite" grep -qF 'cargo test --locked --no-fail-fast -- --nocapture >' "${script}"
 
+## The whole script on stand-ins, with macOS's realpath and rm. Its log
+## folder has to go, passed or failed.
+mac="${work}/mac"; mkdir -p "${mac}/bin" "${mac}/tmp/ht"
+for c in sw_vers sysctl system_profiler rustup rustc brew; do printf '#!/bin/sh\nexit 0\n' >"${mac}/bin/${c}"; done
+printf '#!/bin/sh\n[ "$1" != -s ] || { echo Darwin; exit 0; }\nexec /usr/bin/uname "$@"\n' >"${mac}/bin/uname"
+printf '#!/bin/sh\ncase "$1" in -[!q]*) exit 1 ;; esac\nexec /usr/bin/realpath "$@"\n' >"${mac}/bin/realpath"
+printf '#!/bin/sh\ncase "$1" in --*) exit 64 ;; -*x*) shift; exec /usr/bin/rm -r -f --one-file-system "$@" ;; esac\nexec /usr/bin/rm "$@"\n' >"${mac}/bin/rm"
+# shellcheck disable=2016  ## the stand-in expands these
+printf '#!/bin/sh\n[ "$1" != test ] || ls -d "${HOST_TEMP}"/silkterm/*/test.log >>"${CARGO_SAW}"\n[ "$1" != test ] || exit "${CARGO_RC:-0}"\nexit 0\n' >"${mac}/bin/cargo"
+chmod +x "${mac}/bin/"*
+fMacRun(){ env PATH="${mac}/bin:${PATH}" HOST_TEMP="${mac}/tmp/ht" CARGO_SAW="${mac}/saw" CARGO_RC="${1}" bash "${script}" >"${mac}/out.log" 2>&1; }
+rc=0; fMacRun 0 || rc=$?
+fCheck "a passing run exits 0" test "${rc}" -eq 0
+fCheck "with its log in a run folder" grep -qE '/silkterm/[0-9]{8}-[0-9]{6}_[0-9]{3}/test\.log$' "${mac}/saw"
+fCheck "which is removed at the end" test -z "$(ls -A "${mac}/tmp/ht/silkterm")"
+rc=0; fMacRun 1 || rc=$?
+fCheck "a failing run exits 1" test "${rc}" -eq 1
+fCheck "and removes it too" test -z "$(ls -A "${mac}/tmp/ht/silkterm")"
+
 if ((failures)); then echo "${failures} check(s) failed"; exit 1; fi
 echo "PASS desrb Mac CI names its failed tests"
 
 ##	History:
 ##		- 20261102 JC: Created.
+##		- 20261222: The whole script on stand-ins, for its log folder.
