@@ -1662,10 +1662,11 @@ pub enum QuadMode {
 	HueStrip,
 	Curl,
 	Dashes,
+	Separator,
 }
 
 impl QuadMode {
-	const ALL: [QuadMode; 8] = [QuadMode::Solid, QuadMode::CloseMark, QuadMode::Rounded, QuadMode::Triangle, QuadMode::PickSquare, QuadMode::HueStrip, QuadMode::Curl, QuadMode::Dashes];
+	const ALL: [QuadMode; 9] = [QuadMode::Solid, QuadMode::CloseMark, QuadMode::Rounded, QuadMode::Triangle, QuadMode::PickSquare, QuadMode::HueStrip, QuadMode::Curl, QuadMode::Dashes, QuadMode::Separator];
 
 	pub fn code(self) -> f32 {
 		match self {
@@ -1677,6 +1678,7 @@ impl QuadMode {
 			QuadMode::HueStrip => 5.0,
 			QuadMode::Curl => 6.0,
 			QuadMode::Dashes => 7.0,
+			QuadMode::Separator => 8.0,
 		}
 	}
 }
@@ -1690,10 +1692,11 @@ pub struct RectInstance {
 	/// params.x = mode (0 solid quad, 1 close-"X" mark, 2 rounded quad,
 	/// 3 triangle - a submenu arrow, or the Settings warning mark,
 	/// 4 the color picker's saturation/brightness square, 5 its hue strip,
-	/// 6 a curly underline, 7 a dotted or dashed one),
+	/// 6 a curly underline, 7 a dotted or dashed one, 8 a powerline separator),
 	/// params.y = stroke px for the X, corner radius for the rounded quad,
 	/// quarter-turns clockwise for the triangle (0 right, 1 down, 2 left, 3 up),
-	/// the wavelength of the curl, the period of the dashes (on for its first half).
+	/// the wavelength of the curl, the period of the dashes (on for its first half),
+	/// which separator (0 solid right, 1 line right, 2 solid left, 3 line left).
 	/// The curl's stroke is a quarter of the quad's height.
 	/// The X and the arrows are drawn in the fragment shader, so each centers
 	/// exactly in its quad (a font glyph never did, since baseline metrics vary,
@@ -1933,11 +1936,25 @@ fn dashes(x: f32, period: f32) -> f32 {
     return clamp(dash_ink(x + 0.5, p) - dash_ink(x - 0.5, p), 0.0, 1.0);
 }
 
+// A powerline separator, its base on one side of the quad and its point in the middle of the other. The base has no soft edge, since it has to meet the background beside it.
+fn separator(local: vec2<f32>, size: vec2<f32>, kind: f32) -> f32 {
+    let k = i32(round(kind));
+    let tip = vec2<f32>(size.x, 0.0);
+    let x = select(local.x, size.x - local.x, k >= 2);
+    let q = vec2<f32>(x, abs(local.y - size.y * 0.5));
+    let d = dot(q - tip, normalize(vec2<f32>(size.y * 0.5, size.x)));
+    if ((k & 1) == 0) { return clamp(0.5 - d, 0.0, 1.0); }
+    let t = max(round(size.y * 0.06), 1.0);
+    return clamp(t * 0.5 + 0.5 - abs(d + t * 0.5), 0.0, 1.0);
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
     var rgb = in.color.rgb;
     var a = in.color.a;
-    if (in.params.x > 6.5) {
+    if (in.params.x > 7.5) {
+        a = a * separator(in.local, in.size, in.params.y);
+    } else if (in.params.x > 6.5) {
         a = a * dashes(in.local.x, in.params.y);
     } else if (in.params.x > 5.5) {
         a = a * curl(in.local, in.size, in.params.y);
@@ -2047,6 +2064,7 @@ mod tests {
 				QuadMode::HueStrip => Some("hue_rgb("),
 				QuadMode::Curl => Some("curl("),
 				QuadMode::Dashes => Some("dashes("),
+				QuadMode::Separator => Some("separator("),
 			};
 			let branch = branches.iter().find(|(bound, _)| mode.code() > *bound);
 			match (branch, drawn_by) {

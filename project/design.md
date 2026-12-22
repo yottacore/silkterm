@@ -32,6 +32,7 @@
 	- [The Settings dialog](#the-settings-dialog)
 	- [The shell list and how it is filled](#the-shell-list-and-how-it-is-filled)
 	- [What a pane's shell inherits](#what-a-panes-shell-inherits)
+	- [Block characters and powerline separators are drawn, not typeset (2026-12-22)](#block-characters-and-powerline-separators-are-drawn-not-typeset-2026-12-22)
 	- [A prompt is offered to bash, never installed (2026-08-30)](#a-prompt-is-offered-to-bash-never-installed-2026-08-30)
 	- [Opening files from Explorer on Windows (2026-09-30)](#opening-files-from-explorer-on-windows-2026-09-30)
 	- [One tip system, 4 places that draw it (2026-08-30)](#one-tip-system-4-places-that-draw-it-2026-08-30)
@@ -274,6 +275,13 @@ A setting the program can work out for itself is stored as a value set by hand o
 
 - Unix constrains the list in a way Windows doesn't. There's no call that says what a freshly launched program would see. That's composed by PAM, the session manager, and the login shell between them, and it's never recorded, so the unix arm can only drop a variable, never restore it. A name may therefore join the list only if a desktop session never sets it. That's true for all 3 today, and it's the rule to check before adding a fourth.
 
+### Block characters and powerline separators are drawn, not typeset (2026-12-22)
+
+- The block elements (U+2580 to U+259F) and the 4 powerline separators (U+E0B0 to U+E0B3) are quads in the cell background layer. The table is in `cellshapes.rs`.
+	- A cell is a fraction of a pixel wide in most fonts, so a font's own blocks have a soft edge at each join. That showed as faint lines along a solid progress bar. Quads share their edges with the cells beside them.
+	- A separator also has to match the background beside it, so the contrast floor for text leaves its color alone.
+	- The 3 shades (U+2591 to U+2593) stay with the font, since they're a pattern.
+
 ### A prompt is offered to bash, never installed (2026-08-30)
 
 - SilkTerm includes a git-aware bash prompt called x9ps1-git, and hands it to the bash panes it starts. It shows the branch, whether the tree is clean, and how far ahead or behind its tracking branch it is. It was on by default until 2026-09-16, and it's off by default now.
@@ -288,8 +296,12 @@ A setting the program can work out for itself is stored as a value set by hand o
 
 - The script is written beside the config the first time a bash pane opens, or under `%LOCALAPPDATA%\silkterm` on Windows. It's rewritten whenever it differs from the compiled-in copy, so an updated SilkTerm brings an updated prompt with it. The pane's `PROMPT_COMMAND` sources it once per shell and then calls `fX9ps1Git_SetPs1` before each prompt. So outside a git working tree a prompt doesn't start any process, and inside one it runs git twice. Until 2026-10-06 the pane ran it through `$BASH` at every prompt, which started a new bash each time. Sourcing doesn't need an execute bit or anything on `PATH`. A shell that's already open goes on using the copy it sourced.
 
+- The prompt has 2 styles, powerline and plain, and powerline is the default (2026-12-22). Every pane is told which through `X9PS1_STYLE`, not only a bash one, since PowerShell can be started from any shell.
+	- SilkTerm draws the separators itself, so the style works with any font. Checking for a font and offering an install command was the other choice. It was dropped because a font's separators don't meet the blocks exactly, and most people would have had to install something.
+	- PowerShell's profile loads in other terminals too, where the font may not have the arrows, so it stays plain unless the variable is set.
+
 - x9ps1-git is a separate MIT project by the same author. The copy in the repo is vendored from its `bin/x9ps1-git`, and it goes stale unless somebody updates it. Its version is in its own header.
-	- The copy has 2 local changes, listed above `BASH_PROMPT` in `integration.rs`. Keep them when it's taken again.
+	- The copy has one local change, described above `BASH_PROMPT` in `integration.rs`. Keep it when it's taken again.
 
 - Both prompts turn `core.fsmonitor` off for their `git status` (2026-12-22). A repository can name a command there, and a downloaded one would run it at the first prompt after a `cd` into it. The status also doesn't take any optional locks, so a prompt never writes the index. The cost is a slower prompt in a very large repository that uses fsmonitor.
 

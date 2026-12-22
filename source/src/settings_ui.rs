@@ -402,6 +402,7 @@ macro_rules! keys_of {
 			| Key::Theme
 			| Key::ThemeMode
 			| Key::TmuxOnClose
+			| Key::PromptStyle
 			| Key::OptionAsAlt
 		] $($rest)*)
 	};
@@ -612,6 +613,7 @@ fn radio_of(settings: &Settings, key: Key) -> usize {
 		Key::CursorAnimation => settings.cursor_animation.index(),
 		Key::ThemeMode => settings.theme_mode.index(),
 		Key::TmuxOnClose => settings.tmux_on_close.index(),
+		Key::PromptStyle => settings.prompt_style.index(),
 		Key::OptionAsAlt => settings.option_as_alt.index(),
 		Key::Theme => crate::theme::all_names(&settings.user_themes).iter().position(|n| n.eq_ignore_ascii_case(settings.theme.trim())).unwrap_or(0),
 		keys_of!(slider | toggle | color | text | hotkey | valueless | assoc) => 0,
@@ -1520,7 +1522,7 @@ impl SettingsDialog {
 			quad.pos = [self.to_px(quad.pos[0]), self.to_px(quad.pos[1])];
 			quad.size = [self.to_px(quad.size[0]), self.to_px(quad.size[1])];
 			match quad.mode() {
-				QuadMode::Triangle => {}
+				QuadMode::Triangle | QuadMode::Separator => {}
 				QuadMode::Solid | QuadMode::CloseMark | QuadMode::Rounded | QuadMode::PickSquare | QuadMode::HueStrip | QuadMode::Curl | QuadMode::Dashes => quad.params[1] = self.to_px(quad.params[1]),
 			}
 		}
@@ -3648,6 +3650,11 @@ impl SettingsDialog {
 			Key::TmuxOnClose => {
 				if let Some(choice) = Choice::from_index(idx) {
 					self.edited.tmux_on_close = choice;
+				}
+			}
+			Key::PromptStyle => {
+				if let Some(style) = Choice::from_index(idx) {
+					self.edited.prompt_style = style;
 				}
 			}
 			Key::OptionAsAlt => {
@@ -8189,10 +8196,10 @@ mod tests {
 		assert_eq!(tab_titles()[grid.tab], "Shell");
 		// The tab is the grid, its headings, the startup directory the grid's own
 		// default shell starts in, the 2 switches for what SilkTerm sets up in a
-		// shell it starts, and on Windows the script types it opens. Nothing else
+		// shell it starts, the style of its prompts, and on Windows the script types it opens. Nothing else
 		// belongs beside them.
 		for spec in ui.specs.iter().filter(|s| s.tab == grid.tab) {
-			assert!(matches!(spec.kind, super::Kind::ShellList | super::Kind::Header(_)) || spec.key == Key::StartupDirectory || spec.key == Key::ShellIntegration || spec.key == Key::BashPrompt || super::assoc_of(spec.key).is_some(), "{} does not belong on the Shell tab", spec.label);
+			assert!(matches!(spec.kind, super::Kind::ShellList | super::Kind::Header(_)) || spec.key == Key::StartupDirectory || spec.key == Key::ShellIntegration || spec.key == Key::BashPrompt || spec.key == Key::PromptStyle || super::assoc_of(spec.key).is_some(), "{} does not belong on the Shell tab", spec.label);
 		}
 		// and the directory reads below the list it applies to
 		let dir = ui.specs.iter().position(|s| s.key == Key::StartupDirectory).expect("a startup directory row");

@@ -14,6 +14,7 @@ mod bgimage;
 // into the crate only so its tests run with everything else.
 #[cfg(test)]
 mod buildnum;
+mod cellshapes;
 mod cli;
 mod clipboard;
 mod coloremoji;
