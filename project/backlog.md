@@ -34,22 +34,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 
 ## Issues
 
-- The rotate test's fork check fails on the host, at about one fork per file
-	- ID: 2026121612352933
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261216-123529
-	- Opened by:
-	- Related IDs: 2026102518360001
-	- Target OS: Linux
-	- Test environment: b23 host, outside the container, load about 10, at dev 251dc8e5
-	- Steps to reproduce: Run `cicd/tests/rotate/run.bash` alone on the host.
-	- Incorrect behavior: "rotating 200 files costs a few forks beyond the files it changes" counts 195 forks beyond the files changed, limit 30. The count is exact, from its own PID namespace.
-	- Expected behavior: About 18 forks, as when 2026102518360001 closed on 20261028.
-	- Reproduced: Yes, 20261216. The include as committed now, the include from 9eded41, and the newer n8git_backup-and-publish include all give 195, in a copy of the test tree with only the include changed. So the include isn't the cause. Since 9eded41, 5 commits touch the include or the test scripts: 435c79de, 327d97ea, 00a8ef52, 1fc01701 and 251dc8e5.
-	- Test case: dd5nq `cicd/tests/rotate/run.bash`
-
 - Add a contributor license agreement, like nano-git-db's
 	- ID: 2026101906582193
 	- Type: Task
@@ -2540,6 +2524,23 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Detail: `detail_backlog.md`, under this ID.
 
 - **Stop here to work on releasing rc.1**.
+
+- The rotate test's fork check fails on the host, at about one fork per file
+	- ID: 2026121612352933
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261216-123529
+	- Opened by:
+	- Related IDs: 2026102518360001
+	- Target version: rc.2
+	- Target OS: Linux
+	- Test environment: b23 host, outside the container, load about 10, at dev 251dc8e5
+	- Steps to reproduce: Run `cicd/tests/rotate/run.bash` alone on the host.
+	- Incorrect behavior: "rotating 200 files costs a few forks beyond the files it changes" counts 195 forks beyond the files changed, limit 30. The count is exact, from its own PID namespace.
+	- Expected behavior: About 18 forks, as when 2026102518360001 closed on 20261028.
+	- Reproduced: Yes, 20261216. The include as committed now, the include from 9eded41, and the newer n8git_backup-and-publish include all give 195, in a copy of the test tree with only the include changed. So the include isn't the cause. Since 9eded41, 5 commits touch the include or the test scripts: 435c79de, 327d97ea, 00a8ef52, 1fc01701 and 251dc8e5.
+	- Test case: dd5nq `cicd/tests/rotate/run.bash`
 
 - A removed shell comes back, and a new shell line can be switched off by itself
 	- ID: 2026111713374911
