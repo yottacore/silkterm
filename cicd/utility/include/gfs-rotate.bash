@@ -16,7 +16,7 @@
 #  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 ## shellcheck disable=2002  ## 'Useless use of cat.'
 ## shellcheck disable=2004  ## '$/${} is unnecessary on arithmetic variables.' Inappropriate complaining?
-## shellcheck disable=2053  ## 'Quote the right-hand sid of = in [[ ]] to prevent glob matching.' Disable for Yoda Notation.
+## shellcheck disable=2053  ## 'Quote the right-hand side of = in [[ ]] to prevent glob matching.' Disable for Yoda Notation.
 ## shellcheck disable=2143  ## 'Use grep -q instead of echo | grep'
 
 ## Purpose:
@@ -31,9 +31,10 @@
 ##	- Kept files are renamed to a canonical, naturally-sorting name:
 ##		<prefix>_<YYYYmmDD-HHMMSS>_<role>.<ext>
 ##	- The constant <prefix> is first and the sortable timestamp second, so a plain
-##	  directory listing is chronological. Pre-existing files that don't follow the
-##	  convention are conformed: the timestamp is parsed from the name, else taken
-##	  from the file mtime. Re-running is idempotent (already-canonical files are left
+##	  directory listing is chronological. A file is rotated only when the part after
+##	  <prefix>_ is a timestamp, bare or with one of the roles above. Any other name
+##	  was given by hand, such as <prefix>_before-big-refactor.<ext>, so that file is
+##	  never renamed or pruned. Re-running is idempotent (already-canonical files are left
 ##	  alone until their role actually changes).
 ##	- Retention is tunable via env (defaults sum to ~30):
 ##		GFS_KEEP_FREQUENT, GFS_KEEP_HOURLY, GFS_KEEP_DAILY, GFS_KEEP_WEEKLY, GFS_KEEP_MONTHLY,
@@ -51,7 +52,7 @@
 ## redefine these as required interfaces, but only AFTER this module is loaded.
 [[ -v ERRNUM_MSG_ALREADY_SHOWN    ]] || declare -gri ERRNUM_MSG_ALREADY_SHOWN=3
 
-## Dates are done with printf's %(...)T and arithmetic rather than date, since
+## Dates use printf's %(...)T and arithmetic instead of date, because
 ## a fork per file per field was most of the run time.
 
 ## Set $1 to strftime format $2 of epoch $3. printf reads -1 and -2 as "now" and
@@ -62,7 +63,7 @@ _gfs_fmt(){
 }
 
 ## Set $1 to the seconds from the epoch to date $2 (YYYYmmDD) at time $3
-## (HHMMSS), all read as UTC. Any digits do; the caller checks the result.
+## (HHMMSS), all read as UTC. Any digits do, so the caller checks the result.
 _gfs_civil(){
 	local -i y=$((10#${2:0:4})) m=$((10#${2:4:2})) d=$((10#${2:6:2})) era yoe doy doe
 	y=$((y - (m <= 2))); era=$(( (y >= 0 ? y : y - 399) / 400 )); yoe=$((y - era * 400))
@@ -71,8 +72,8 @@ _gfs_civil(){
 }
 
 ## Set $1 to the epoch of local time $2 $3 (YYYYmmDD HHMMSS), or to "" when there
-## is no such time: a bad date, or one skipped by a clock change. It steps the way
-## glibc's mktime does from a fresh start, so a time a clock change repeats gets
+## is no such time, meaning a bad date or one skipped by a clock change. It steps the way
+## glibc's mktime does from a fresh start, so a time that a clock change repeats resolves to
 ## the same one of its two instants that date -d gives.
 _gfs_epoch(){
 	local -n epoch_x5q="$1"; local -i wall e i; local s
@@ -86,29 +87,24 @@ _gfs_epoch(){
 	return 0
 }
 
-## Set $2 to the epoch and $3 to <YYYYmmDD-HHMMSS> for file $1, from its name if
-## it has a date, else from its mtime.
+## Set $2 to the epoch and $3 to <YYYYmmDD-HHMMSS> for file $1, from its name if it has a date, else from its mtime. $4, if given, is the part of the name to read. That way a date in the prefix isn't used, like in a project named site-20240315.
 _gfs_ts(){
 	local -n tsEpoch_w2j="$2" tsCanon_w2j="$3"
-	local base="${1##*/}" d="" t="000000" epoch=""
+	local base="${4-${1##*/}}" d="" t="000000" epoch=""
 	if [[ "${base}" =~ (19|20)([0-9]{2})([0-9]{2})([0-9]{2})[-_]?([0-9]{2})([0-9]{2})([0-9]{2}) ]]; then
 		d="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
 		t="${BASH_REMATCH[5]}${BASH_REMATCH[6]}${BASH_REMATCH[7]}"
 	elif [[ "${base}" =~ (19|20)([0-9]{2})([0-9]{2})([0-9]{2}) ]]; then
 		d="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}${BASH_REMATCH[4]}"
 	fi
-	## An impossible date that still matches the pattern falls through to the mtime.
-	## Only a name with no date at all costs a fork here, and a kept file is renamed
-	## to one with a date.
+	## An impossible date that still matches the pattern is read from the mtime instead. Only a name with no date at all costs a fork here, and a kept file is renamed to one with a date.
 	[[ -z "${d}" ]] || _gfs_epoch epoch "${d}" "${t}"
 	[[ -n "${epoch}" ]] || epoch="$(stat -c %Y "$1" 2>/dev/null || true)"
 	[[ -n "${epoch}" ]] || printf -v epoch '%(%s)T' -1
 	tsEpoch_w2j="${epoch}"; _gfs_fmt tsCanon_w2j '%Y%m%d-%H%M%S' "${epoch}"
 }
 
-## Set variable $1 to the count in environment variable $2, or to default $3.
-## The count reaches arithmetic, where bash runs a command substitution hidden
-## in an array subscript, so anything but plain digits gets the default.
+## Set variable $1 to the count in environment variable $2, or to default $3. The count is used in arithmetic, where bash runs a command substitution hidden in an array subscript, so anything but plain digits is replaced by the default.
 _gfs_count(){
 	local val="${!2:-}"
 	if [[ -z "${val}" ]]; then
@@ -134,10 +130,13 @@ gfs_rotate(){
 	((${#cands[@]})) || return 0
 
 	## "epoch<TAB>canon<TAB>path", oldest first.
-	## Not 'epoch': _gfs_ts has a local of that name, which its nameref would find first.
-	local -a items=(); local file fileEpoch canon
+	## Not named 'epoch' because _gfs_ts has a local of that name, which its nameref would find first.
+	local -a items=(); local file fileEpoch canon stem
 	for file in "${cands[@]}"; do
-		_gfs_ts "${file}" fileEpoch canon
+		stem="${file##*/}"; stem="${stem#"${prefix}"_}"; stem="${stem%."${ext}"}"
+		## Only a bare timestamp, as a new file has, or one with a role that rotation writes. Anything else was named by hand, like before-big-refactor, and would lose its label or get pruned.
+		[[ "${stem}" =~ ^(19|20)[0-9]{6}[-_]?[0-9]{6}(_(first|year|month|week|day|hour|frequent|latest))?$ ]] || continue
+		_gfs_ts "${file}" fileEpoch canon "${stem}"
 		[[ -n "${fileEpoch}" ]] && items+=("${fileEpoch}"$'\t'"${canon}"$'\t'"${file}")
 	done
 	((${#items[@]})) || return 0
@@ -217,10 +216,12 @@ declare -i isSourced_t6wq5=0; [[ "${BASH_SOURCE[0]}" == "${0}" ]] || isSourced_t
 ##	History:
 ##		- 2026-06-05: Created.
 ##		- 2026-07-25: Harmonized every copy of this file to one identical file.
-##		- 2026-09-15: A GFS_KEEP_* value that is not a plain count gets its
+##		- 2026-09-15: A GFS_KEEP_* value that isn't a plain count gets its
 ##		  default. It reached arithmetic, which could run a command.
 ##		- 2026-10-04: Dates are read and written by printf and arithmetic, not a
 ##		  date fork per file and field. Same names and output as before.
 ##		- 2026-10-04: Every expansion braced, and shellcheck enforces it. The loop
 ##		  variables in gfs_rotate have real names. No change in behavior.
 ##		- 2026-10-04: The prune refuses an empty path, and ends options before it.
+##		- 2026-12-15: The date is read from the name after the prefix. A project named with a date gave every archive that date.
+##		- 2026-12-15: A file named by hand, such as <prefix>_before-big-refactor.rar, is left out of rotation. It was renamed to a timestamp, and could be pruned later.

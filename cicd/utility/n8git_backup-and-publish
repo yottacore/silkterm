@@ -15,9 +15,10 @@
 #  shellcheck disable=2178  ## 'Variable was used as an array but is now assigned a string.' False hits on associative arrays with e.g. 'local -n assocArray=$1'.
 #  shellcheck disable=2181  ## 'Check exit code directly, not indirectly with $?.'
 #  shellcheck disable=2317  ## 'Can't reach.' (I.e. an 'exit' is used for debugging - and makes an unusable visual mess.)
+#  shellcheck enable=require-variable-braces  ## Every expansion braced: "${var}", not "$var".
 ## shellcheck disable=2002  ## 'Useless use of cat.'
 ## shellcheck disable=2004  ## '$/${} is unnecessary on arithmetic variables.' Inappropriate complaining?
-## shellcheck disable=2053  ## 'Quote the right-hand sid of = in [[ ]] to prevent glob matching.' Disable for Yoda Notation.
+## shellcheck disable=2053  ## 'Quote the right-hand side of = in [[ ]] to prevent glob matching.' Disable for Yoda Notation.
 ## shellcheck disable=2143  ## 'Use grep -q instead of echo | grep'
 
 ##	Purpose: See fAbout() below.
@@ -33,14 +34,12 @@
 ## Settings
 [[ -v doQuietly              ]] || declare  -i doQuietly=0                ; [[ "${GIT_BACKUP_AND_PUBLISH_QUIET:-0}" == "1" ]] && doQuietly=1
 [[ -v doPromptToContinue     ]] || declare  -i doPromptToContinue=1
-[[ -v thisVersion            ]] || declare -r  thisVersion="1.0.0-beta3"
+[[ -v thisVersion            ]] || declare -r  thisVersion="1.0.0-rc.1"
 [[ -v thisBuild              ]] || declare -r  thisBuild="1n0rx7c"
 [[ -v thisCopyrightYear      ]] || declare -r  thisCopyrightYear="2026"
 [[ -v thisAuthor             ]] || declare -r  thisAuthor="Bubbles"
-[[ -v atLeastOneArgRequired  ]] || declare -ri atLeastOneArgRequired=0
 [[ -v skipBackup             ]] || declare  -i skipBackup=0               ; [[ "${GIT_BACKUP_AND_PUBLISH_NOBACKUP:-0}" == "1" ]] && skipBackup=1
-## Commit message, lowest precedence first: the cicd engines drive us with
-## GIT_AUTO_MESSAGE, and '--message' (parsed later) overrides either env.
+## Commit message, lowest precedence first. The cicd engines set GIT_AUTO_MESSAGE, and '--message' overrides either env. It's parsed later.
 [[ -v commitMessage          ]] || declare     commitMessage=""           ; [[ -n "${GIT_AUTO_MESSAGE:-}" ]]                  && commitMessage="${GIT_AUTO_MESSAGE}"
 [[ -n "${GIT_BACKUP_AND_PUBLISH_MESSAGE:-}" ]] && commitMessage="${GIT_BACKUP_AND_PUBLISH_MESSAGE}"
 
@@ -60,7 +59,9 @@ fAbout(){ { ((doQuietly)) || ((wasShown_About)); } && return; wasShown_About=1;
 	#           X-------------------------------------------------------------------------------X
 	fEcho_Clean "Backs up a github directory to a versioned archive, and publishes changes, ie:"
 	fEcho_Clean "  • rar {flags} ../versions/{version}.rar  ../*"
-	fEcho_Clean "  • git stash push --include-untracked &&  git pull --ff-only  &&  git stash pop"
+	fEcho_Clean "  • git pull --ff-only, and only if local edits are in the way of it:"
+	fEcho_Clean "    git stash push --include-untracked  &&  git pull --ff-only  &&"
+	fEcho_Clean "    git stash pop --index"
 	fEcho_Clean "  • git add --all  &&  git commit"
 	fEcho_Clean "  • git push origin"
 	#           X-------------------------------------------------------------------------------X
@@ -80,7 +81,7 @@ fSyntax(){  { ((doQuietly)) || ((wasShown_Syntax)); } && return; wasShown_Syntax
 	fEcho_Clean "  GIT_BACKUP_AND_PUBLISH_NOBACKUP=1     skip the rar backup, publish only"
 	fEcho_Clean "  GIT_BACKUP_AND_PUBLISH_MESSAGE        same as --message"
 	fEcho_Clean "  GIT_AUTO_MESSAGE                      same as --message (cicd convention)"
-	fEcho_Clean "  GIT_BACKUP_AND_PUBLISH_PATHS          commit only these tracked files, one per line"
+	fEcho_Clean "  GIT_BACKUP_AND_PUBLISH_PATHS          commit only these files, one per line"
 	fEcho_Clean "  GIT_BACKUP_AND_PUBLISH_RAR_EXCLUDES   extra rar patterns, one per line"
 	fEcho_Clean "  CPU_CAP                               rar thread cap (-mt)"
 	fEcho_Clean ""
@@ -100,20 +101,23 @@ fSyntax(){  { ((doQuietly)) || ((wasShown_Syntax)); } && return; wasShown_Syntax
 #••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 fMain(){
 
-	## Settings. Symlinks are deliberately followed (no '-ol'): '../private' is itself
-	## a link in most projects, and its contents are the point of the backup. Dir
-	## links inside the repo, and links back into the project, are dropped below.
+	## Settings. Symlinks are followed (no '-ol') because '../private' is itself a link in most projects, and its contents are what needs backing up. Dir links inside the repo, links back into the project, and links to a folder above them are dropped below.
 	local -a baseCmdArgs=(a -r0 -ep1 -rr -m3)
-	## The cicd engines export their core cap; honor it the way every other stage does.
-	[[ "${CPU_CAP:-}" =~ ^[0-9]+$ ]] && baseCmdArgs+=("-mt${CPU_CAP}")
+	## The cicd engines export a core cap, which every other stage honors.
+	## rar exits 7 on -mt0 and on -mt65 and up, so clamp to 1..64. Leading zeros are stripped first so '08' isn't read as octal, and a long number is 64 without going through arithmetic.
+	if [[ "${CPU_CAP:-}" =~ ^[0-9]+$ ]]; then
+		local capDigits="${CPU_CAP#"${CPU_CAP%%[!0]*}"}"
+		if   ((${#capDigits} > 2)); then capDigits=64
+		elif [[ -z "${capDigits}" ]]; then capDigits=1
+		elif ((10#${capDigits} > 64)); then capDigits=64
+		fi
+		baseCmdArgs+=("-mt${capDigits}")
+	fi
 
 	## Generic variables
 	local -i wasShown_Copyright=0; local -i wasShown_About=0; wasShown_Syntax=0
 
-	## Check for need to show help. Whole arguments only, and never the value of
-	## an option that takes one: matching the joined string took
-	## `--message "pass -v through to rar"` as a request for the version.
-	{ ((atLeastOneArgRequired)) && [[ -z "${1:-}${2:-}${3:-}${4:-}" ]]; } && { fCopyright; fAbout; fSyntax; return 1; }
+	## Check whether to show help. Whole arguments only, and not the value of an option that takes one, because matching the joined string treated `--message "pass -v through to rar"` as a request for the version.
 	local helpArg=""; local -i skipNext=0
 	for helpArg in "${@}"; do
 		if ((skipNext)); then skipNext=0; continue; fi
@@ -124,11 +128,11 @@ fMain(){
 		esac
 	done
 
-	## Validate dependencies
-	fMustBeInPath rar
+	## Validate dependencies. rar is needed only for the backup, so a box without it can still publish with the backup off.
+	if ((! skipBackup)); then fMustBeInPath rar; fi
 	fMustBeInPath git
 
-	## Arguments. This script takes no positional args; a stray one is a typo, so throw.
+	## Arguments. This script takes no positional args. A stray one is a typo, so throw.
 	local -ri parseArgs_maxPositionalArgCount=0  ## Variable expected by fParseArgs()
 	fParseArgs  "${@}"
 
@@ -140,40 +144,37 @@ fMain(){
 	local -r dirPath_Rar="${dirPath_Top}/versions"
 	local -r filePath_Rar="${dirPath_Rar}/${dirName_Top}_${serialDT}.rar"
 
-	## Validate. Before the excludes, which walk '..' for links.
-	[[ -f "${dirPath_GitProj}/.git/HEAD" ]]  ||  { fSyntax; fThrowError "Not in git project base directory."; }
+	## Validate before the excludes, which walk '..' for links. A linked worktree's .git is a file that points at the main repo.
+	[[ -f "${dirPath_GitProj}/.git/HEAD" || -f "${dirPath_GitProj}/.git" ]]  ||  { fSyntax; fThrowError "Not in git project base directory."; }
+	## Anything that refuses the run goes before the backup, which can take minutes.
+	fPreflight || return 1
 
-	## Backup excludes. Keep what would hurt to lose, drop what a command
-	## regenerates. Release builds, installers, packages, source, project docs, and
-	## the repo's own assets/ (the README demo gif) all stay in. Every rule here
-	## applies to every project, so a name that might be real source elsewhere
-	## belongs in that project's own list instead (see the end of this block).
-	## How rar 7 matches, as tested:
-	##   - A plain dir pattern like '*/foo' drops foo and all it holds, and rar
-	##     never walks in. So no 'foo/*' twin; that alone leaves an empty dir.
-	##   - '*' spans '/', so '*/target/*/deps' also covers cross-compile trees.
-	##   - A wildcard in the last part matches files only. Ending it in '/'
-	##     makes it match dirs only.
-	##   - 'name.*' also matches a bare 'name', and there are no [...] classes.
-	##     That rules out a 'core.*' rule for crash dumps, since it takes core.go
-	##     and core.zig with it. An unreadable dump is handled after rar runs.
-	##   - Case counts.
-	baseCmdArgs+=("-x*/.git" "-x*/versions")
+	## Backup excludes. Keep what would hurt to lose, drop what a command regenerates. Release builds, installers, packages, source, project docs, and the repo's own assets/ all stay in. Every rule here applies to every project. A name that might be real source elsewhere belongs in that project's own list, at the end of this block.
+	## How rar 7 matches:
+	##   - A plain dir pattern like '*/foo' drops foo and everything in it, and rar never walks in. So there's no 'foo/*' twin, because that alone leaves an empty dir.
+	##   - '*' spans '/', so '*/target/*/deps' also matches cross-compile trees.
+	##   - A wildcard in the last part matches files only. Ending it in '/' makes it match dirs only. A last part of just '*' takes both, so 'c/*' drops everything under c.
+	##   - 'name.*' also matches a bare 'name', and there are no [...] classes. So a 'core.*' rule for crash dumps is out, because it takes core.go and core.zig with it. The script handles an unreadable dump after rar runs.
+	##   - Case matters.
+	##   - A pattern with no wildcard matches from the top of the archive only.
+	##   - With no wildcard before the last '/', the folders match from the top as written and the wildcards stay in the name. With one, '*' and '?' match a '/' too.
+	## So 'versions' drops only the project's own archive folder. One deeper down, like alembic/versions, is source.
+	baseCmdArgs+=("-x*/.git" "-xversions")
 	## Rust: keep the final release binaries, drop debug profiles, lint and doc
 	## builds, and every intermediate.
 	baseCmdArgs+=("-x*/target/debug" "-x*/target/*/debug" "-x*/target/lint" "-x*/target/clippy" "-x*/target/profiling")
 	baseCmdArgs+=("-x*/target/doc")
 	baseCmdArgs+=("-x*/target/*/deps" "-x*/target/*/build" "-x*/target/*/incremental" "-x*/target/*/.fingerprint" "-x*/target/*/examples")
-	## Cargo's bookkeeping beside the binaries: dep-info, rlibs, locks, toolchain probe.
+	## Cargo's bookkeeping beside the binaries: dep-info, rlibs, locks, and the toolchain probe.
 	baseCmdArgs+=("-x*/target/*.d" "-x*/target/*.rlib" "-x*/target/.*" "-x*/target/*/.cargo-lock" "-x*/CACHEDIR.TAG" "-x*.rs.bk")
-	## cargo package unpacks each crate into a versioned dir to test it. The .crate
-	## files themselves sit beside those dirs and stay in.
+	## cargo package extracts each crate into a versioned dir to test it. The .crate
+	## files themselves are beside those dirs and stay in.
 	baseCmdArgs+=("-x*/target/package/*.*.*/")
-	## Extra cargo target dirs (pre-push gate, migration checks, benchmark
-	## runs) hold debug and test builds only. Dirs only, so a file is never hit.
+	## Extra cargo target dirs, such as for the pre-push gate, migration checks, and benchmark
+	## runs, have debug and test builds only. The pattern matches dirs only, so a file is never hit.
 	baseCmdArgs+=("-x*/target-*/")
-	## Python and Node: fetched or regenerated wholesale. 'dist' is deliberately
-	## absent - that's where the release packages land.
+	## Python and Node dirs are fetched or regenerated in full. 'dist' isn't listed
+	## because the release packages go there.
 	baseCmdArgs+=("-x*/__pycache__" "-x*.pyc" "-x*/.venv" "-x*/.mypy_cache" "-x*/.pytest_cache" "-x*/.ruff_cache" "-x*/.hypothesis")
 	baseCmdArgs+=("-x*/.tox" "-x*/.nox" "-x*.egg-info/" "-x*/node_modules")
 	## Other compiler and build caches, all regenerated on demand.
@@ -186,13 +187,14 @@ fMain(){
 	## staged copies of the game. The packaged build stays in.
 	baseCmdArgs+=("-x*/Intermediate" "-x*/DerivedDataCache" "-x*/Plugins/*/Binaries" "-x*/Saved/Cooked" "-x*/Saved/StagedBuilds")
 	## goreleaser leaves each platform's raw binary in its own dir beside the
-	## archives and packages that already carry it.
-	baseCmdArgs+=("-x*/dist/*_*_amd64_v?/" "-x*/dist/*_*_arm64_v8.?/")
-	## Debug builds kept beside the release ones, and profiler dumps.
+	## archives and packages that already contain it. electron-builder does the
+	## same with the unpacked app, a second copy of what the installers contain.
+	baseCmdArgs+=("-x*/dist/*_*_amd64_v?/" "-x*/dist/*_*_arm64_v8.?/" "-x*/dist/*-unpacked/")
+	## Debug builds beside the release ones, and profiler dumps.
 	baseCmdArgs+=("-x*/bin/*-debug" "-x*/bin/*-debug.exe" "-x*.profraw" "-x*/perf.data*")
 	## Wine: a wineprefix is regenerated by wineboot, and its dosdevices map Z: to
-	## '/' plus further drives to raw /dev nodes, as symlinks - so following them
-	## climbs out of the project and walks the whole filesystem.
+	## '/' plus further drives to raw /dev nodes, as symlinks. Following them
+	## leaves the project and walks the whole filesystem.
 	baseCmdArgs+=("-x*/dosdevices" "-x*/drive_c")
 	## cicd run output that the next run rewrites: tool logs, profiler output and
 	## corpus, GUI probes and captures, throwaway and fuzz builds, a staged
@@ -203,37 +205,40 @@ fMain(){
 	## Code review snapshots (crMMDD) and gate worktrees. Each is a full copy of
 	## the repo, builds included.
 	baseCmdArgs+=("-x*/cr0???/" "-x*/cr1???/" "-x*/gatewt-*/")
-	## Anything named to stay out of backups, file or dir. The bare pattern takes
+	## CodeQL databases from leak-check runs. Each is hundreds of MB, and the next
+	## run rebuilds it. The logs and sarif files beside it stay in.
+	baseCmdArgs+=("-x*/codeql-db" "-x*/codeql-db-*/")
+	## Rendered audio, video, and capture examples that are kept for a listen or a look.
+	## They run to GBs and can be rendered again.
+	baseCmdArgs+=("-x*/music examples" "-x*/video examples" "-x*/sound examples")
+	## Screenshot dirs, which run large. A README's own shots are in git.
+	baseCmdArgs+=("-x*/screenshots")
+	## Anything named to stay out of backups, file or dir. The bare pattern matches
 	## files only, so each has a '/' twin for dirs.
 	baseCmdArgs+=("-x*_dupes" "-x*_dupes/" "-x*_no-backup" "-x*_no-backup/")
-	## Older backups, wherever a versions dir sits. Overlaps '*/versions' above.
-	baseCmdArgs+=("-x*/versions/*.rar")
-	## The linked-in vault of external resources (GBs of game assets and the like).
+	## The linked-in vault of external resources, such as GBs of game assets.
 	baseCmdArgs+=("-x*/assets-vault")
 	## Archived material, tmp dirs, and asset zips already imported into the game.
 	baseCmdArgs+=("-x*/0_archive" "-x*/tmp" "-x*/.tmp" "-x*/Content/_staging/*/_done")
 	## Hand-made backup copies, merge and editor leftovers, and one-off probe
-	## scripts. Not '*.orig': vendored crates ship a Cargo.toml.orig. Not '*.rar'
-	## either: a project may keep a real archive on purpose.
+	## scripts. Not '*.orig', because vendored crates have a Cargo.toml.orig. Not '*.rar'
+	## either, because a project may keep a real archive on purpose.
 	baseCmdArgs+=("-x*.bak" "-x*.bak-*" "-x*.rej" "-x*~" "-x*.swp" "-x*.tmp" "-x*/.probe-*")
-	## GFS-rotated history (demo gifs/videos, logs). Matching the timestamp+role
-	## shape that gfs-rotate.bash writes keeps this to its own output, and the
-	## newest of each set is named '_latest', which is deliberately not listed.
+	## GFS-rotated history, such as demo gifs, videos, and logs. Matching the timestamp+role
+	## name pattern that gfs-rotate.bash writes limits this to its own output. The
+	## newest of each set is named '_latest', which isn't listed on purpose.
 	local gfsRole=""
 	for gfsRole in first frequent hour day week month year; do baseCmdArgs+=("-x*_????????-??????_${gfsRole}.*"); done
-	## Project-specific excludes, for big regenerable trees only this project knows
-	## about. Two sources, both optional and additive:
+	## Project-specific excludes, for big regenerable trees that only this project has.
+	## There are 2 sources, both optional and additive:
 	##   - cicd/rar-excludes.conf, read from disk so it applies however this
-	##     script is entered: via the pipeline, or run standalone.
+	##     script is started, from the pipeline or standalone.
 	##   - GIT_BACKUP_AND_PUBLISH_RAR_EXCLUDES, set by the cicd config.
 	local -r filePath_Excludes="${dirPath_GitProj}/cicd/rar-excludes.conf"
 	if [[ -r "${filePath_Excludes}" ]]; then fAddRarExcludes < "${filePath_Excludes}" || return 1; fi
 	if [[ -n "${GIT_BACKUP_AND_PUBLISH_RAR_EXCLUDES:-}" ]]; then fAddRarExcludes <<< "${GIT_BACKUP_AND_PUBLISH_RAR_EXCLUDES}" || return 1; fi
-	## A dir link inside the repo brings in outside data, such as asset packs
-	## linked into a game's Content, which git doesn't hold either. A link back
-	## into the project would archive the same files twice. Links beside the repo
-	## that point out of the project, like '../private', are still followed.
-	fAddLinkExcludes "${dirPath_Top}" "${dirName_GitProj}" || return 1
+	## A dir link inside the repo brings in outside data, such as asset packs linked into a game's Content, which git doesn't track either. A link back into the project would archive the same files twice, and a link to a folder above it is a loop rar nests until the link limit. Other links beside the repo, like '../private', are still followed, and so are the links inside them that pass the same rules.
+	if ((! skipBackup)); then fAddLinkExcludes "${dirPath_Top}" "${dirName_GitProj}" || return 1; fi
 	local -a cmd_Rar=(rar "${baseCmdArgs[@]}" "${filePath_Rar}" "../.")
 	local -r cmd_Rar_display="rar ${baseCmdArgs[*]}  '${filePath_Rar}'  '../.'"
 
@@ -250,26 +255,37 @@ fMain(){
 			fEcho_Clean
 		fi
 		fEcho_Clean "Remote info (git remote -v); make sure it's 'git@' and not 'https://':"
-		git remote -v
+		fGit remote -v
 		fEcho_Clean
 		fEcho_Clean "Current branch (git branch --show-current):"
-		git branch --show-current
+		fGit branch --show-current
 		fEcho_Clean
 		fEcho_Clean "git user info:"
-		## Unset is a plain answer here, not a fatal error: git config exits 1 on
+		## Unset is a plain answer here. git config exits 1 on
 		## a missing key, and set -e would end the run before anything happened.
-		git config user.name  || echo "(user.name not set)"
-		git config user.email || echo "(user.email not set)"
+		fGit config user.name  || echo "(user.name not set)"
+		fGit config user.email || echo "(user.email not set)"
 		fEcho_Clean
 		fEcho_Clean "SSH key being used"
 		## Test the repo's actual remote host, not a hardcoded one, so the
 		## per-repo ssh alias/key is exercised (a generic github.com falls
 		## back to default key resolution and can report the wrong account).
-		## Handle every remote form: ssh:// scheme, scp-style git@host:path,
-		## and a bare alias:path with no user@ (the ssh-config Host supplies
-		## it) - the old '.*@' pattern silently failed on that last one.
-		local sshHost; sshHost="$(git remote get-url origin 2>/dev/null | sed -E 's|^[a-z][a-z0-9+.-]*://||; s|^[^@/]*@||; s|[:/].*$||' || true)"
-		ssh -nTv git@${sshHost:-github.com} 2>&1 | grep -iE "offering|successfully authenticated" | sed 's/debug1: //' || true  ## -n: don't read stdin, else it eats the next prompt's input
+		## A remote that isn't reached over ssh has no key to show.
+		local originUrl; originUrl="$(fGit remote get-url origin 2>/dev/null || true)"
+		local sshTarget="" sshPort=""; fSshTargetOf "${originUrl}" sshTarget sshPort
+		if [[ -n "${sshTarget}" ]]; then
+			## Same command, user, and port as git would use. GIT_SSH_COMMAND wins, then core.sshCommand, then GIT_SSH, else plain ssh, as in git. git runs a set command through sh, so this does too, and runs GIT_SSH as a program with no args of its own. When the URL has no user, ssh_config picks it.
+			local sshCmd="${GIT_SSH_COMMAND:-}"; [[ -n "${sshCmd}" ]] || sshCmd="$(fGit config core.sshCommand 2>/dev/null || true)"
+			local -a sshRun=(ssh)
+			if   [[ -n "${sshCmd}"        ]]; then sshRun=(sh -c "${sshCmd} \"\$@\"" sh)
+			elif [[ -n "${GIT_SSH:-}"     ]]; then sshRun=("${GIT_SSH}")
+			fi
+			[[ -z "${sshPort}" ]] || sshRun+=(-p "${sshPort}")
+			## -n: don't read stdin, else it eats the next prompt's input
+			"${sshRun[@]}" -nTv "${sshTarget}" 2>&1 | grep -iE "offering|successfully authenticated" | sed 's/debug1: //' || true
+		elif [[ -n "${originUrl}" ]]; then echo "(origin isn't an ssh remote)"
+		else                               echo "(no origin remote)"
+		fi
 		fIntroPromptToContinue  ""
 		fEcho_Clean
 	fi
@@ -279,24 +295,22 @@ fMain(){
 		[[ -d "${dirPath_Rar}" ]]  ||  mkdir -p "${dirPath_Rar}"
 
 		fEcho "Creating version backup '${filePath_Rar}' ..."
-		## Exit 6 means rar could not open some files, and it archived the rest.
+		## Exit 6 means rar couldn't open some files, and it archived the rest.
 		## That's usually a dangling symlink, or a crash dump from a container or a
 		## root process, which is root-owned and mode 0600. It shouldn't stop a
-		## publish, so say so loudly and carry on. Any other failure stops here.
+		## publish, so warn and continue. Any other failure stops here.
 		local -i rarRc=0
 		"${cmd_Rar[@]}" || rarRc=$?
 		if ((rarRc == 6)) && [[ -s "${filePath_Rar}" ]]; then
-			fEcho_Force "WARNING: rar could not read the files it named above, and left them out of the backup."
+			fEcho_Force "WARNING: rar couldn't read the files it named above, and left them out of the backup."
 		elif ((rarRc)); then
 			fThrowError "rar failed with exit ${rarRc}. Nothing was committed or pushed."
 			return 1
 		fi
 
-		## Prune old backups (GFS): keep ~30 - first + newest-per-
-		## hour/day/week/month/year + the last 10. Also conforms pre-existing
-		## backup names. Tunable via GFS_KEEP_* env (see include/gfs-rotate.bash).
+		## Prune old backups (GFS): keep ~30 - first + newest-per-hour/day/week/month/year + the last 10. A backup renamed by hand is left alone. Tunable via GFS_KEEP_* env (see include/gfs-rotate.bash).
 		fEcho; fEcho "Rotating version backups (GFS retention) ..."
-		## Non-fatal: pruning is housekeeping and must never abort a good publish.
+		## Non-fatal, because pruning is housekeeping and must never abort a good publish.
 		if declare -F gfs_rotate >/dev/null 2>&1; then
 			gfs_rotate "${dirPath_Rar}" "${dirName_Top}" rar || fEcho "WARNING: backup rotation failed (non-fatal); continuing."
 		else
@@ -304,110 +318,107 @@ fMain(){
 		fi
 	fi
 
-	## A stash left by a run that stopped between its stash and its pop holds
-	## uncommitted work. Publishing past it prints "Done." with the work still
-	## stashed, and the next stash buries it deeper.
-	if grep -qE ': auto-stash$' <<< "$(git stash list)"; then
-		fThrowError "an 'auto-stash' from an earlier run is still in 'git stash list'. Pop or drop it, then re-run. Nothing was committed or pushed."
-		return 1
-	fi
-
 	## Variables for git actions
 	local -i didStash=0
 	local -i preCount
 	local -i postCount
 
-	## Stash. Untracked counts too - the stash includes them, and a pull that
-	## brings in a file already sitting here untracked aborts otherwise, after the
-	## backup has already run.
-	if ! git diff --quiet || ! git diff --cached --quiet || \
-	   [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-		fEcho; fEcho "git stash push --include-untracked..."
-		preCount=$(git stash list | wc -l)
-		git stash push --include-untracked -m "auto-stash"
-		postCount=$(git stash list | wc -l)
-		didStash=$((postCount > preCount ? 1 : 0))
-	fi
-
-	## Sync with this branch's upstream if it has one. A brand-new local branch
-	## has nothing to pull; the push below sets its upstream on first publish.
-	if git rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then
-		fEcho; fEcho "git pull --ff-only ..."
-		## ff-only per the house rule: a divergent upstream stops here loudly
-		## instead of auto-merging behind the publish. A failed pull puts the
-		## stash back first: left there, the next run finds a clean tree and
-		## publishes without the work.
-		if ! fGitRemote pull --ff-only; then
-			if ((didStash)) && ! git stash pop; then
-				fStashPopFailed "git pull --ff-only failed, and putting the stashed work back failed too"
+	## Sync with this branch's upstream if it has one. A new local branch has nothing to pull. The push below sets its upstream on first publish.
+	## ff-only per the house rule, so a divergent upstream stops here instead of auto-merging behind the publish.
+	if fGit rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then
+		## Pull onto the tree as it is, so edits the pull doesn't touch never leave it. git's own autostash is off, since it puts staged edits back unstaged, and on a clash keeps them in a stash and still exits 0. Config rather than --no-autostash, which git before 2.27 refuses without --rebase.
+		local -a noAutoStash=(-c pull.autoStash=false -c merge.autoStash=false -c rebase.autoStash=false)
+		## The pull writes back a file deleted without git rm when upstream changed it, and the run would then push it. Such a file goes through the stash, so the pop's merge settles it and stops the run on a clash.
+		local -i stashFirst=0
+		if fDeletedUpstreamChanged; then stashFirst=1; else fEcho; fEcho "git pull --ff-only ..."; fi
+		if ((stashFirst)) || ! fGitRemote "${noAutoStash[@]}" pull --ff-only; then
+			if ((! stashFirst)) && fGit diff --quiet && fGit diff --cached --quiet && [[ -z "$(fGit ls-files --others --exclude-standard)" ]]; then
+				fThrowError "git pull --ff-only failed. The working tree is as it was. Nothing was committed or pushed."
 				return 1
 			fi
-			fThrowError "git pull --ff-only failed. The working tree is as it was. Nothing was committed or pushed."
-			return 1
+			## An edit, or an untracked file, in the way of the pull. Untracked files go in the stash too, since a pulled file of the same name would refuse the pull again, after the backup has already run.
+			if ((stashFirst)); then fEcho; fEcho "Files deleted here are changed upstream, or upstream couldn't be read. git stash push --include-untracked..."
+			else                    fEcho; fEcho "The pull failed, maybe because of local edits. git stash push --include-untracked..."
+			fi
+			preCount=$(fGit stash list | wc -l)
+			fGit stash push --include-untracked -m "auto-stash"
+			postCount=$(fGit stash list | wc -l)
+			didStash=$((postCount > preCount ? 1 : 0))
+			fEcho; fEcho "git pull --ff-only ..."
+			## A failed pull puts the stash back first. Left there, the next run finds a clean tree and publishes without the work.
+			if ! fGitRemote "${noAutoStash[@]}" pull --ff-only; then
+				if ((didStash)) && ! fStashPop "git pull --ff-only failed, and putting the stashed work back failed too"; then
+					return 1
+				fi
+				fThrowError "git pull --ff-only failed. The working tree is as it was. Nothing was committed or pushed."
+				return 1
+			fi
 		fi
 	fi
 
 	## Stash pop. A conflict here leaves the tree with markers and keeps the
-	## stash entry; set -e treats git's exit 1 as a clean exit, so left alone it
-	## silently strands a half-merged tree. A pulled file in the way of an
+	## stash entry. set -e treats git's exit 1 as a clean exit, so left alone it
+	## would leave a half-merged tree with no warning. A pulled file in the way of an
 	## untracked one fails it too, with that file only in the stash. Catch it,
-	## say what to do, and stop before anything gets staged, committed, or pushed.
+	## say what to do, and stop before anything is staged, committed, or pushed.
 	if ((didStash)); then
-		fEcho; fEcho "git stash pop ..."
-		if ! git stash pop; then
-			fStashPopFailed "stash pop failed after pull"
+		fEcho; fEcho "git stash pop --index ..."
+		if ! fStashPop "stash pop failed after pull"; then
 			return 1
 		fi
 	fi
 
-	## Never publish an unresolved merge: 'git add --all' would happily stage a
-	## conflict-marked file as resolved. Bail on any unmerged path first.
-	if [[ -n "$(git ls-files --unmerged)" ]]; then
+	## Don't publish an unresolved merge. 'git add --all' would stage a
+	## conflict-marked file as resolved, so bail on any unmerged path first.
+	if [[ -n "$(fGit ls-files --unmerged)" ]]; then
 		fThrowError "unmerged paths present; refusing to stage or publish. Resolve them and re-run."
 		return 1
 	fi
 
-	## With GIT_BACKUP_AND_PUBLISH_PATHS set, only the tracked files it names are
-	## committed, and anything else already staged stays staged. The cicd engines
-	## set it to what the run itself changed, since the rest of the tree can hold
-	## another session's edits. Unset, everything is staged, as by hand.
+	## With GIT_BACKUP_AND_PUBLISH_PATHS set, only the files it names are committed, and anything else already staged stays staged. The cicd engines set it to what the run changed, because the rest of the tree can have another session's edits. Unset, everything is staged, as by hand, and .gitignore is still honored.
 	local -a onlyPaths=() specs=()
 	if [[ -v GIT_BACKUP_AND_PUBLISH_PATHS ]]; then
 		local line=""
-		while IFS= read -r line; do [[ -n "${line}" ]] && specs+=(":(top,literal)${line}"); done <<< "${GIT_BACKUP_AND_PUBLISH_PATHS}"
-		## A path git doesn't track would fail the add, so keep only the tracked ones.
-		((${#specs[@]})) && mapfile -t onlyPaths < <(git ls-files --full-name -- "${specs[@]}")
+		while IFS= read -r line; do if [[ -n "${line}" ]]; then specs+=(":(top,literal)${line}"); fi; done <<< "${GIT_BACKUP_AND_PUBLISH_PATHS}"
+		## Tracked files plus new ones git would add, so a rename keeps its new name. A path that's neither, or an ignored one, would fail the add. It uses -z because git otherwise quotes a non-ASCII name.
+		## A staged git rm or git mv leaves the old name in neither list, so it's taken from the staged deletions that are gone from disk too. git add refuses such a name, so only the commit gets it.
+		local -a gonePaths=()
+		if ((${#specs[@]})); then
+			mapfile -d '' -t onlyPaths < <(fGit ls-files -z --full-name --cached --others --exclude-standard -- "${specs[@]}")
+			while IFS= read -r -d '' line; do [[ -e "${line}" || -L "${line}" ]] || gonePaths+=("${line}"); done < <(fGit diff --cached --name-only -z --no-renames --diff-filter=D -- "${specs[@]}")
+		fi
 		specs=(); for line in "${onlyPaths[@]}"; do specs+=(":(top,literal)${line}"); done
-		fEcho; fEcho "git add, only what the run changed (${#specs[@]} file(s)) ..."
-		((${#specs[@]})) && git add -- "${specs[@]}"
+		fEcho; fEcho "git add, only what the run changed ($((${#specs[@]} + ${#gonePaths[@]})) file(s)) ..."
+		if ((${#specs[@]})); then fGit add -- "${specs[@]}"; fi
+		for line in "${gonePaths[@]}"; do specs+=(":(top,literal)${line}"); done
 	else
 		fEcho; fEcho "git add --all ..."
-		git add --all
+		fGit add --all
 	fi
 
 	local -i staged=0
 	if [[ -v GIT_BACKUP_AND_PUBLISH_PATHS ]]; then
-		((${#specs[@]})) && ! git diff --cached --quiet -- "${specs[@]}" && staged=1
+		if ((${#specs[@]})) && ! fGit diff --cached --quiet -- "${specs[@]}"; then staged=1; fi
 	else
-		git diff --cached --quiet || staged=1
+		fGit diff --cached --quiet || staged=1
 	fi
 	if ((staged)); then
 		fEcho; fEcho "git commit ..."
-		## Message precedence: --message (or either message env) wins; otherwise when
-		## quiet, auto-generate one so an unattended run never blocks on an editor;
-		## otherwise open the editor as usual. A path list commits those paths only.
+		## Message precedence: --message or either message env wins. Otherwise, when
+		## quiet, one is generated so an unattended run doesn't block on an editor.
+		## If not quiet, the editor opens as usual. A path list commits those paths only.
 		local -a msgArgs=()
 		if   [[ -n "${commitMessage}" ]]; then msgArgs=(-m "${commitMessage}")
 		elif ((doQuietly));               then msgArgs=(-m "$(fAutoMessage "${dirName_Top} ${serialDT}")")
 		fi
-		git commit "${msgArgs[@]}" ${specs[@]+-- "${specs[@]}"}
+		fGit commit "${msgArgs[@]}" ${specs[@]+-- "${specs[@]}"}
 	fi
 
 	# Push only if we're ahead of the remote
-	if ! git rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then
+	if ! fGit rev-parse --abbrev-ref @{u} >/dev/null 2>&1; then
 		fEcho; fEcho "git push -u origin HEAD ..."
 		fGitRemote push -u origin HEAD
-	elif [[ -n "$(git log @{u}.. 2>/dev/null)" ]]; then
+	elif [[ -n "$(fGit -c log.showSignature=false log @{u}.. 2>/dev/null)" ]]; then
 		fEcho; fEcho "git push origin ..."
 		fGitRemote push origin
 	fi
@@ -438,70 +449,236 @@ fAddRarExcludes(){
 	done
 :;}
 
-## Adds an exact rar exclude for each dir link under the archive root ($1) that
-## sits inside the repo (named $2) or resolves back into the root. rar matches a
-## pattern with no wildcard from the top of the archive, so 'github/a/b' leaves
-## out that one link and nothing else of the same name.
+## Adds an exact rar exclude for each dir link rar would follow, when the link is inside the repo named by $2, or resolves into the archive root $1, or points at a folder that contains the link or a link followed to reach it. That last case is a parent of the project, or a loop. Other links are walked for more of the same, since rar follows them too.
+## rar matches a pattern with no wildcard from the top of the archive, so 'github/a/b' leaves out that one link and nothing else of the same name.
 fAddLinkExcludes(){
 	local -r dirPath_Root="$1"
 	local -r dirName_Repo="$2"
 	local rootReal=""; rootReal="$(readlink -f "${dirPath_Root}")" || { fThrowError "Can't resolve ${dirPath_Root}"; return 1; }
-	local -a linkPaths=() targetPaths=()
-	mapfile -d '' linkPaths < <(find "${dirPath_Root}/" \( -name .git -o -name versions \) -prune -o -type l -xtype d -print0)
+	local skipRe=""; skipRe="$(fRarDirExcludesRegex "${dirPath_Root}")" || return 1
+	fAddLinkExcludes_Walk "${dirPath_Root}" "${dirPath_Root}" "${dirName_Repo}" "${rootReal}" "${skipRe}" || return 1
+:;}
+
+## True when path $1 is $2 or under it.
+fIsUnder(){ [[ "$2" == / || "$1" == "$2" || "$1" == "$2"/* ]]; }
+
+## Sets variable $1 to the rar wildcard $2 as an ERE, with '*' as $3 and '?' as $4. Set by name rather than printed, since a $(...) per exclude would fork in a loop.
+fRarToEre(){
+	local -n ere_r2v="$1"; local -r pat="$2" star="$3" one="$4" specials=".[]{}()+|^\$\\"; local out="" c=""; local -i i=0
+	for ((i = 0; i < ${#pat}; i++)); do
+		c="${pat:i:1}"
+		if [[ "${c}" == '*' ]]; then out+="${star}"
+		elif [[ "${c}" == '?' ]]; then out+="${one}"
+		elif [[ "${specials}" == *"${c}"* ]]; then out+="\\${c}"
+		else out+="${c}"
+		fi
+	done
+	ere_r2v="${out}"
+:;}
+
+## Prints one ERE over the paths find gives under root $1, for each folder the rar excludes in baseCmdArgs leave out, so the link walk skips what rar skips. These are rar 7's rules, checked by dgp6e:
+##   - A trailing '/' means folders only. Without it, a wildcard in the last part means files only, so it's no use here. The exception is a last part of just '*', which takes folders too.
+##   - With no '/', a wildcard pattern matches the name at any depth, and a plain one matches at the top only. A wildcard one also drops files by the whole path, with '*' spanning a '/', so 'a*b/' drops a/x/b/f.txt. rar still walks a/x/b and follows its links, so the walk does too.
+##   - With a '/' and no wildcard before the last one, the folders match from the top as written, and the wildcards match within the name.
+##   - With a wildcard before the last '/', it matches the whole path, where '*' and '?' both match a '/' too. A leading '*/' can also match an empty prefix.
+## A pattern this can't place, like a list file, isn't pruned. That only costs walk time, but pruning too much would skip links rar follows.
+fRarDirExcludesRegex(){
+	local arg="" pat="" alts="" ereA="" ereB=""
+	for arg in "${baseCmdArgs[@]}"; do
+		[[ "${arg}" == -x?* && "${arg}" != -x@* ]] || continue
+		pat="${arg#-x}"
+		while [[ "${pat}" == ./* ]]; do pat="${pat#./}"; done
+		if [[ "${pat}" == */ ]]; then pat="${pat%/}"
+		elif [[ "${pat##*/}" == '*' ]]; then :
+		elif [[ "${pat##*/}" == *[*?]* ]]; then continue
+		fi
+		[[ -n "${pat}" ]] || continue
+		if [[ "${pat}" != */* ]]; then
+			if [[ "${pat}" == *[*?]* ]]; then fRarToEre ereA "${pat}" '[^/]*' '[^/]'; pat="(.*/)?${ereA}"; else fRarToEre ereA "${pat}" '' ''; pat="${ereA}"; fi
+		elif [[ "${pat%/*}" != *[*?]* ]]; then fRarToEre ereA "${pat%/*}" '' ''; fRarToEre ereB "${pat##*/}" '[^/]*' '[^/]'; pat="${ereA}/${ereB}"
+		elif [[ "${pat}" == '*/'?* ]]; then fRarToEre ereA "${pat#\*/}" '.*' '.'; pat="(.*/)?${ereA}"
+		else fRarToEre ereA "${pat}" '.*' '.'; pat="${ereA}"
+		fi
+		alts+="${alts:+|}${pat}"
+	done
+	if [[ -n "${alts}" ]]; then fRarToEre ereA "$1" '' ''; printf '%s/(%s)' "${ereA}" "${alts}"; fi
+:;}
+
+## Adds the rar exclude for the dir link $1, which is $2 in the archive. rar has no escape for '*' or '?', so a link named with either gets a folders-only pattern with each of them as '?', which matches within the name only. The run is refused when that pattern would also match another folder in the same place. It's also refused for a link beside the repo, since rar would match the name at any depth, and for one under a folder named with '*' or '?', where they'd match a '/' too. A leading '@' makes rar read a list file unless a '*' or '?' follows it, so './' goes in front.
+fAddLinkExclude(){
+	local -r linkPath="$1" relPath="$2"
+	if [[ "${relPath}" != *[*?]* ]]; then
+		if [[ "${relPath}" == @* ]]; then baseCmdArgs+=("-x./${relPath}"); else baseCmdArgs+=("-x${relPath}"); fi
+		return 0
+	fi
+	local -r noBackup="or run with GIT_BACKUP_AND_PUBLISH_NOBACKUP=1 to skip the backup. Nothing was backed up, committed, or pushed."
+	if [[ "${relPath}" != */* ]]; then fThrowError "Can't leave the dir link '${linkPath}' out of the backup, since rar would match its name at any depth. Rename it without * or ?, ${noBackup}"; return 1; fi
+	if [[ "${relPath%/*}" == *[*?]* ]]; then fThrowError "Can't leave the dir link '${linkPath}' out of the backup, since rar can't match the * or ? in a folder above it as plain text. Rename that folder, ${noBackup}"; return 1; fi
+	local -r pat="${relPath//[*?]/?}"
+	local other=""
+	if IFS= read -r -d '' other < <(fDirsLike "${linkPath}"); then
+		fThrowError "Can't leave the dir link '${linkPath}' out of the backup without leaving out '${other}' too. Rename the link, ${noBackup}"; return 1
+	fi
+	baseCmdArgs+=("-x${pat}/")
+:;}
+
+## Prints the other folders beside the path $1 whose names match its name, with each '*' or '?' in it as rar's one-character '?', NUL-separated.
+fDirsLike()(
+	shopt -s nullglob dotglob
+	local re="" e=""; fRarToEre re "${1##*/}" '.' '.'; re="^${re}\$"
+	for e in "${1%/*}"/*; do if [[ "${e}" != "$1" && -d "${e}" && "${e##*/}" =~ ${re} ]]; then printf '%s\0' "${e}"; fi; done
+)
+
+## fAddLinkExcludes_Walk <dir> <root> <repo name> <real root> <ERE of folders rar leaves out> [real parent folder of each link followed so far]...
+## The walk skips what rar leaves out, such as dosdevices, an assets-vault, the top versions folder, or a _no-backup link, so it doesn't list a whole drive or vault.
+fAddLinkExcludes_Walk(){
+	local -r dirPath="$1" root="$2" repo="$3" rootReal="$4" skipRe="$5"; shift 5
+	local -a linkPaths=() targetPaths=() holders=() holderPaths=() pruneIf=(-false)
+	[[ -n "${skipRe}" ]] && pruneIf=(-regex "${skipRe}")
+	mapfile -d '' linkPaths < <(find "${dirPath}/" -mindepth 1 -regextype posix-extended \( "${pruneIf[@]}" \) -prune -o -type l -xtype d -print0)
 	((${#linkPaths[@]})) || return 0
 	mapfile -d '' targetPaths < <(realpath -z -- "${linkPaths[@]}")
-	((${#targetPaths[@]} == ${#linkPaths[@]})) || { fThrowError "Can't resolve the dir links under ${dirPath_Root}"; return 1; }
-	local -i i=0; local relPath=""
+	holders=("${linkPaths[@]%/*}")
+	mapfile -d '' holderPaths < <(realpath -z -- "${holders[@]}")
+	((${#targetPaths[@]} == ${#linkPaths[@]} && ${#holderPaths[@]} == ${#linkPaths[@]})) || { fThrowError "Can't resolve the dir links under ${dirPath}"; return 1; }
+	local -i i=0 skip=0; local relPath="" held=""
 	for ((i = 0; i < ${#linkPaths[@]}; i++)); do
-		relPath="${linkPaths[i]#"${dirPath_Root}/"}"
-		if [[ "${relPath}" == "${dirName_Repo}/"* || "${targetPaths[i]}/" == "${rootReal}/"* ]]; then baseCmdArgs+=("-x${relPath}"); fi
+		relPath="${linkPaths[i]#"${root}/"}"; skip=0
+		if [[ "${relPath}" == "${repo}/"* ]] || fIsUnder "${targetPaths[i]}" "${rootReal}"; then skip=1; fi
+		for held in "$@" "${holderPaths[i]}"; do if fIsUnder "${held}" "${targetPaths[i]}"; then skip=1; fi; done
+		if ((skip)); then fAddLinkExclude "${linkPaths[i]}" "${relPath}" || return 1
+		else fAddLinkExcludes_Walk "${linkPaths[i]}" "${root}" "${repo}" "${rootReal}" "${skipRe}" "$@" "${holderPaths[i]}" || return 1
+		fi
 	done
 :;}
 
-## The message an unattended commit lands under. A sibling git-auto-msg.bash that
-## knows '--suggest' writes it, so the pipeline and this script can't drift apart.
-## Older copies of that helper don't, so they get the fallback in $1.
-## Git that talks to the remote goes through gitsby where it is installed, so the
-## pull and push use the key and account the repo belongs to. Plain git without it.
-fGitRemote(){ if command -v gitsby >/dev/null 2>&1; then gitsby raw git "$@"; else git "$@"; fi; }
+## Every git and gh call here goes through these, so each one runs as the account
+## and key its folder belongs to when gitsby is in PATH, and as plain git or gh when
+## it isn't. gitsby prints which account it is acting as on stderr. -q drops that line
+## for the many local calls, and fGitRemote leaves it on, once per pull and push.
+fGit(){       if command -v gitsby >/dev/null 2>&1; then gitsby -q raw git "$@"; else git "$@"; fi; }
+fGitRemote(){ if command -v gitsby >/dev/null 2>&1; then gitsby raw git "$@";    else git "$@"; fi; }
+
+## fSshTargetOf <url> <target var> <port var>: what git hands ssh for a remote URL. The target is [user@]host as one arg, and the port is set only when the URL has one. Both are empty when git wouldn't use ssh for it.
+## Accepts ssh:// URLs, scp-style [user@]host:path, and a bare alias:path whose
+## user comes from the ssh config. As git reads it, a URL with no scheme is
+## scp-style only when a ':' comes before any '/', so /a/b, ../a, and a.git are
+## local paths. file://, http(s):// and git:// aren't ssh.
+## Brackets work as in git: ssh://u@[::1]:2222/p, and [u@host:2222]:p for a port in scp-style. A port is only digits under 65536, else git leaves it in the host.
+fSshTargetOf(){
+	local url="${1:-}" sep="" host="" tail=""; local -n target_k9z="$2" port_k9z="$3"; target_k9z=""; port_k9z=""
+	case "${url}" in
+		ssh://*|git+ssh://*|ssh+git://*)  url="${url#*://}"; sep="/" ;;
+		*://*)                            return 0 ;;
+		*)                                [[ "${url}" =~ ^[^/]*: ]] || return 0; sep=":" ;;
+	esac
+	if [[ "${url}" =~ ^([^@/[]*@)?\[([^]]*)\](.*)$ ]]; then
+		## git drops whatever sits between ']' and the port's ':'
+		host="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"; tail="${BASH_REMATCH[3]%%"${sep}"*}"
+		[[ "${tail}" == *:* && "${tail#*:}" =~ ^0*([0-9]{1,5})$ ]] && ((10#${BASH_REMATCH[1]} < 65536)) && port_k9z="${tail#*:}"
+	else
+		host="${url%%"${sep}"*}"; [[ "${host}" =~ ^[^:]*:$ ]] && host="${host%:}"
+	fi
+	if [[ -z "${port_k9z}" && "${host}" =~ ^[^:]*:(0*([0-9]{1,5}))$ ]] && ((10#${BASH_REMATCH[2]} < 65536)); then port_k9z="${BASH_REMATCH[1]}"; host="${host%%:*}"; fi
+	target_k9z="${host}"
+}
+
+## The checks that can refuse a run, before the backup and the prompt. A detached HEAD would get a commit the push can't send, and unmerged paths fail the stash.
+fPreflight(){
+	if ! fGit symbolic-ref -q HEAD >/dev/null; then
+		fThrowError "HEAD is detached. Check out a branch, or finish the rebase or bisect, then re-run. Nothing was backed up, committed, or pushed."
+		return 1
+	fi
+	if [[ -n "$(fGit ls-files --unmerged)" ]]; then
+		fThrowError "the repo has unmerged paths. Resolve them, then re-run. Nothing was backed up, committed, or pushed."
+		return 1
+	fi
+	## The stash resets the tree, which deletes these refs. The run would then commit a merge with one parent.
+	local op='' ref=''
+	for op in merge cherry-pick revert; do
+		ref="${op^^}"; ref="${ref//-/_}_HEAD"
+		fGit rev-parse -q --verify "${ref}" >/dev/null || continue
+		fThrowError "a ${op} is in progress. Commit it, or abort it with 'git ${op} --abort', then re-run. Nothing was backed up, committed, or pushed."
+		return 1
+	done
+	## An am, or a rebase with HEAD checked out back on a branch, has no ref above and passes the detached check. The run would commit the patch as its own.
+	local dir=''
+	for dir in rebase-apply rebase-merge; do
+		dir="$(fGit rev-parse --git-path "${dir}")" && [[ -d "${dir}" ]] || continue
+		if [[ -e "${dir}/applying" ]]; then op='git am'; else op='git rebase'; fi
+		fThrowError "a '${op}' is in progress. Finish it with '${op} --continue', or abort it with '${op} --abort', then re-run. Nothing was backed up, committed, or pushed."
+		return 1
+	done
+	## An 'auto-stash' from a run that stopped between its stash and its pop has uncommitted work. Publishing past it prints "Done." with the work still stashed, and the next stash buries it deeper.
+	if grep -qE ': auto-stash$' <<< "$(fGit stash list)"; then
+		fThrowError "an 'auto-stash' from an earlier run is still in 'git stash list'. Pop or drop it, then re-run. Nothing was backed up, committed, or pushed."
+		return 1
+	fi
+}
+
+## True when a file deleted here without git rm has changed upstream since HEAD, or when that can't be read, such as when the fetch fails. A type change isn't checked, since git refuses a pull over one.
+fDeletedUpstreamChanged(){
+	[[ -n "$(fGit diff --name-only --no-renames --diff-filter=D)" ]] || return 1
+	fEcho; fEcho "git fetch, to check the files deleted here against upstream ..."
+	{ fGitRemote fetch && fGit merge-base HEAD '@{u}' >/dev/null; } || return 0
+	local p=''
+	IFS= read -r -d '' p < <(LC_ALL=C comm -z -12 <(fGit diff --name-only -z --no-renames --diff-filter=D | LC_ALL=C sort -z) <(fGit diff --name-only -z --no-renames 'HEAD...@{u}' | LC_ALL=C sort -z))
+}
 
 ## The untracked files in the newest stash that aren't back in the tree as
 ## stashed, one per line. A pop that finds a pulled file in the way of one
 ## leaves it out, and the stash is then its only copy.
 fStashLeftBehind(){
-	git rev-parse -q --verify 'stash@{0}^3' >/dev/null 2>&1 || return 0
+	fGit rev-parse -q --verify 'stash@{0}^3' >/dev/null 2>&1 || return 0
 	(
-		cd "$(git rev-parse --show-toplevel)" || exit 0
+		cd "$(fGit rev-parse --show-toplevel)" || exit 0
 		local entry='' meta='' path='' want='' have=''
 		local -a paths=() wants=() haves=()
 		while IFS= read -r -d '' entry; do
 			meta="${entry%%$'\t'*}"; path="${entry#*$'\t'}"; want="${meta##* }"
 			if [[ "${meta}" == 120000* ]]; then
-				[[ -L "${path}" ]] && have="$(printf '%s' "$(readlink -- "${path}")" | git hash-object --stdin)" || have=''
+				[[ -L "${path}" ]] && have="$(printf '%s' "$(readlink -- "${path}")" | fGit hash-object --stdin)" || have=''
 				[[ "${have}" == "${want}" ]] || printf '%s\n' "${path}"
 			elif [[ -f "${path}" && ! -L "${path}" && "${path}" != *$'\n'* ]]; then
 				paths+=("${path}"); wants+=("${want}")
 			else
 				printf '%s\n' "${path}"
 			fi
-		done < <(git ls-tree -r -z 'stash@{0}^3')
+		done < <(fGit ls-tree -r -z 'stash@{0}^3')
 		((${#paths[@]})) || exit 0
-		mapfile -t haves < <(printf '%s\n' "${paths[@]}" | git hash-object --stdin-paths)
+		mapfile -t haves < <(printf '%s\n' "${paths[@]}" | fGit hash-object --stdin-paths)
 		for i in "${!paths[@]}"; do [[ "${haves[i]:-}" == "${wants[i]}" ]] || printf '%s\n' "${paths[i]}"; done
 	)
 }
 
-## After a failed 'git stash pop'. Dropping the stash is the advice only when
+## 'git stash pop' that keeps staged edits staged. A plain pop brings them back unstaged,
+## and drops an edit that is only staged. fStashPopIndex refuses, with the tree and the stash
+## unchanged, when the pull changed the same lines as a staged edit. Plain --index, its
+## fallback, refuses within 3 lines of one. A stash with nothing staged that fails with the tree
+## untouched is an untracked file in the way, which fStashPopFailed names. $1 is the start of the error message.
+fStashPop(){
+	if declare -F fStashPopIndex >/dev/null; then fStashPopIndex && return 0; else fGit stash pop --index && return 0; fi
+	if ! fGit diff --quiet 'stash@{0}^' 'stash@{0}^2' && fGit diff --quiet && fGit diff --cached --quiet && [[ -z "$(fGit ls-files --unmerged)" ]]; then
+		fThrowError "${1}: staged edits clash with what the pull brought in, so nothing was put back. It's all still in 'stash@{0}' (auto-stash), and 'git diff stash@{0}^ stash@{0}^2' shows the staged part. Put the edits back, then 'git stash drop', and re-run. Nothing was committed or pushed."
+		return 1
+	fi
+	fStashPopFailed "${1}"
+}
+
+## Called after a failed 'git stash pop'. It advises dropping the stash only when
 ## nothing in it is left out of the tree.
 fStashPopFailed(){
 	local -r what="${1}" left="$(fStashLeftBehind || true)"
 	if [[ -n "${left}" ]]; then
-		fThrowError "${what}: these untracked files weren't put back, since files of the same names are in the way:\n  ${left//$'\n'/$'\n'"  "}\nThey are still in 'stash@{0}' (auto-stash), which is now their only copy, so keep it. Copy each one out with 'git show \"stash@{0}^3:PATH\" > OTHERPATH', settle any conflicts in tracked files, and re-run. Nothing was committed or pushed."
+		fThrowError "${what}: these untracked files weren't put back because files of the same names are in the way:\n  ${left//$'\n'/$'\n'"  "}\nThey are still in 'stash@{0}' (auto-stash), which is now their only copy, so keep it. Copy each one out with 'git show \"stash@{0}^3:PATH\" > OTHERPATH', settle any conflicts in tracked files, and re-run. Nothing was committed or pushed."
 		return 1
 	fi
 	fThrowError "${what}: resolve the conflicts, then 'git stash drop', and re-run. Nothing was committed or pushed."
 }
 
+## The message for an unattended commit. A sibling git-auto-msg.bash that
+## supports '--suggest' writes it, so the pipeline and this script can't differ.
+## Older copies of that helper don't support it, so they get the fallback in $1.
 fAutoMessage(){
 	local -r helper="${meDir}/git-auto-msg.bash"
 	if [[ -x "${helper}" ]] && grep -qF -- '--suggest' "${helper}"; then bash "${helper}" --suggest
@@ -523,14 +700,14 @@ fParseArgs(){
 
 	## GENERIC (don't modify): Populate args array and string. (This has been updated in template to just use "${@}" and not a new array. Leave this one be though.)
 	## Note: Args are 1-based index, but the resulting array of args at the end is a normal 0-based index.
-	local -r -i maxPracticalArgCount=50  ## In Bash we have 2MB of args, or somewhere around 10k by count. For readabality and performance, keep it MUCH lower, say ~20-99.
+	local -r -i maxPracticalArgCount=50  ## In Bash we have 2MB of args, or somewhere around 10k by count. For readability and performance, keep it MUCH lower, say ~20-99.
 	local    -i totalArgCount=0
 	local    -i switchCounter=0
 	local -a    allArgsArr=()
 	## Store the highest non-empty argument number.
 	local -i i; i=0
-	for ((i=1; i<=maxPracticalArgCount; i++)); do [[ -n "${!i:-}" ]] && totalArgCount=$i; done
-	local -ri totalArgCount=$totalArgCount
+	for ((i=1; i<=maxPracticalArgCount; i++)); do [[ -n "${!i:-}" ]] && totalArgCount=${i}; done
+	local -ri totalArgCount=${totalArgCount}
 	## Build args str and array, including empty args - up to the last non-empty arg.
 	local thisStr=""
 	for ((i=1; i<=totalArgCount; i++)); do
@@ -629,16 +806,11 @@ fParseArgs(){
 
 #•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
 ## Generic functions
-fDoesDirHaveContents(){
-	[[   -z "${1}" ]]  &&  fThrowError  "No directory specified as arg 1."  "fDoesDirHaveContents"
-	[[ ! -d "${1}" ]]                                     && return 1
-	[[   -z "$(ls -1A "${1%%/}/" 2>/dev/null || true)" ]] && return 1
-	return 0; }
 fMustBeInPath(){
 	##	Unit tests passed on: 20250704.
 	local -r programToCheckForInPath="${1:-}"
 	if [[ -z "${programToCheckForInPath}" ]]; then
-		fThrowError "Not program specified."  "${FUNCNAME[0]}"; return 1
+		fThrowError "No program specified."  "${FUNCNAME[0]}"; return 1
 	elif [[ -z "$(which ${programToCheckForInPath} 2>/dev/null || true)" ]]; then
 		fThrowError "Not found in path: ${programToCheckForInPath}"; return 1
 	fi ;:;}
@@ -659,7 +831,7 @@ fPromptYN(){
 ## Echo-related
 declare -i _wasLastEchoBlank=0
 function fEcho_ResetBlankCounter() { _wasLastEchoBlank=0; }
-function fEcho_Clean()             { if [[ -n "${1:-}" ]]; then echo -e "$*"; _wasLastEchoBlank=0; elif [[ $_wasLastEchoBlank -eq 0 ]] && echo; then _wasLastEchoBlank=1; fi; }
+function fEcho_Clean()             { if [[ -n "${1:-}" ]]; then echo -e "$*"; _wasLastEchoBlank=0; elif [[ ${_wasLastEchoBlank} -eq 0 ]] && echo; then _wasLastEchoBlank=1; fi; }
 function fEcho()                   { if [[ -n "$*" ]]; then fEcho_Clean "[ $* ]"; else fEcho_Clean ""; fi; }
 function fEcho_Force()             { fEcho_ResetBlankCounter; fEcho "$*";       }
 function fEcho_Clean_Force()       { fEcho_ResetBlankCounter; fEcho_Clean "$*"; }
@@ -673,14 +845,16 @@ _fSingleExitPoint(){
 	local -r lineNum="${2:-}"
 	local -r exitCode="${3:-}"
 	local -r errMsg="${4:-}"
-	local -r errCommand="$BASH_COMMAND"
-	_ErrVal=$exitCode
-	if [[ "${signal}" == "INT" ]]; then
+	local -r errCommand="${BASH_COMMAND}"
+	_ErrVal=${exitCode}
+	## A stop exits here, with 128 plus the signal's number. Returning from the
+	## trap would go on to commit and push. HUP's trap names it SIGHUP.
+	if [[ "${signal#SIG}" =~ ^(INT|TERM|HUP)$ ]]; then
 		fEcho_Force
-		echo "User interrupted." >&2
+		if [[ "${signal#SIG}" == "INT" ]]; then echo "User interrupted." >&2; else echo "Stopped by SIG${signal#SIG}." >&2; fi
 		fEcho_ResetBlankCounter
 		fCleanup  ## User cleanup
-		exit 1
+		case "${signal#SIG}" in INT) exit 130 ;; TERM) exit 143 ;; *) exit 129 ;; esac
 	elif [[ "${exitCode}" != "0" ]] && [[ "${exitCode}" != "1" ]]; then  ## Clunky string compare is less likely to fail than integer
 		fEcho_Clean
 		echo -e "Signal .....: '${signal}'"      >&2
@@ -694,18 +868,16 @@ _fSingleExitPoint(){
 		fCleanup  ## User cleanup
 	fi ;}
 _fTrap_Exit(){
-	if [[ "${_wasCleanupRun}" == "0" ]]; then  ## String compare is less to fail than integer
+	if [[ "${_wasCleanupRun}" == "0" ]]; then  ## String compare is less likely to fail than integer
 		_wasCleanupRun=1
 		_fSingleExitPoint "${@}"
 	fi ;}
 _fTrap_Error(){
-	if [[ "${_wasCleanupRun}" == "0" ]]; then  ## String compare is less to fail than integer
+	if [[ "${_wasCleanupRun}" == "0" ]]; then  ## String compare is less likely to fail than integer
 		_wasCleanupRun=1
 		fEcho_ResetBlankCounter
 		_fSingleExitPoint "${@}"
 	fi ;}
-_fTrap_Error_Ignore(){ _ErrVal=1; true;  return 0; }
-_fTrap_Error_Soft(){   _ErrVal=1; false; return 1; }
 fThrowError(){
 	local errMsg="${1:-}"         ; [[ -z "${errMsg}"      ]] && errMsg="An error occurred."
 	local meNameLocal="${meName}" ; [[ -n "${meNameLocal}" ]] && errMsg="${meNameLocal}: ${errMsg}"
@@ -719,9 +891,6 @@ fThrowError(){
 	_ErrVal=1
 	{ ((_doExitOnThrow)) && exit 1; } || return 1; }
 fDefineTrap_Error_Fatal(){        :; _ErrVal=0; _doExitOnThrow=0; trap '_fTrap_Error         ERR    ${LINENO}  $?  $_' ERR; set -e; } ## Standard; exits script on any caught error; but 'set -e' has known inconsistencies catching or ignoring errors.
-fDefineTrap_Error_ExitOnThrow(){  :; _ErrVal=0; _doExitOnThrow=0; trap '_fTrap_Error         ERR    ${LINENO}  $?  $_' ERR; set +e; } ## Only exits script on fThrowError().
-fDefineTrap_Error_Soft(){         :; _ErrVal=0; _doExitOnThrow=0; trap '_fTrap_Error_Soft    ERR    ${LINENO}  $?  $_' ERR; set -e; } ## Returns error code of 1 on error.
-fDefineTrap_Error_Ignore(){       :; _ErrVal=0; _doExitOnThrow=0; trap '_fTrap_Error_Ignore  ERR    ${LINENO}  $?  $_' ERR; set +e; } ## Eats errors and returns true.
 fDefineTrap_Error_Fatal
 trap '_fTrap_Error SIGHUP  ${LINENO} $? $_' SIGHUP
 trap '_fTrap_Error SIGINT  ${LINENO} $? $_' SIGINT    ## CTRL+C
@@ -740,23 +909,20 @@ trap '_fTrap_Exit  TERM    ${LINENO} $? $_' TERM
  set -E  #..................: Propagate ERR trap settings into functions, command substitutions, and subshells.
  set   -o pipefail  #.......: Make sure all stages of piped commands also fail the same.
  shopt -s inherit_errexit  #: Propagate 'set -e' ........ into functions, command substitutions, and subshells. Will fail on Bash <4.4.
- shopt -s dotglob  #........: Include usually-hidden 'dotfiles' in '*' glob operations - usually desired.
- shopt -s globstar  #.......: ** matches more stuff including recursion.
-
-## Check if sourced
-declare -i isSourced; { (return 0 2>/dev/null) && isSourced=1; } || isSourced=0
 
 ## Common constants but detect if already set
 [[ -v serialDT          ]] || declare -r serialDT="$(date "+%Y%m%d-%H%M%S")"
 [[ -v mePath            ]] || declare -r mePath="${BASH_SOURCE[0]}"
 [[ -v meName            ]] || declare -r meName="$(basename "${mePath}")"
 [[ -v meDir             ]] || declare -r meDir="$(cd "$(dirname "${mePath}")" && pwd)"
-[[ -v relaunch_Key_sudo ]] || declare -r relaunch_Key_sudo="${meName}_relaunch_sudo_4KQDYluNbzLQHwMwsWxgdk"  ## This isn't for 'security' or uniqueness. It just needs to be an exceptionally unlikely user argument.
 
-# Reusable GFS rotation (its own logic, kept separate from the backup logic below).
-# Tolerate its absence: rotation is optional housekeeping, publishing is not.
+# Reusable GFS rotation, with its own logic separate from the backup logic below.
+# Its absence is tolerated, because rotation is optional housekeeping and publishing isn't.
 # shellcheck source=/dev/null
 [[ -f "${meDir}/include/gfs-rotate.bash" ]] && source "${meDir}/include/gfs-rotate.bash"
+# The stash restore that stage 0 of cicd.bash uses too. Without it, the script uses git's own pop --index.
+# shellcheck source=/dev/null
+[[ -f "${meDir}/include/stash-pop.bash" ]] && source "${meDir}/include/stash-pop.bash"
 
 ## Invoke main
 fMain  "${@}"
@@ -784,7 +950,7 @@ fMain  "${@}"
 ##			- Abort cleanly on a stash-pop conflict (and any unmerged path)
 ##			  instead of stranding a half-merged tree and committing markers.
 ##			- Document the honored env vars in --help.
-##		- 20260722: Backup excludes: debug builds, build intermediates, GFS-rotated demo renders (release binaries and assets/ kept).
+##		- 20260722: Backup excludes now leave out debug builds, build intermediates, and GFS-rotated demo renders. Release binaries and assets/ stay in.
 ##		- 20260725:
 ##			- Harmonized every copy of this script to one identical file.
 ##			- Backup excludes now cover Python and Node intermediates, the
@@ -800,12 +966,12 @@ fMain  "${@}"
 ##			- A failed pull puts the stashed work back before stopping, and a run
 ##			  refuses to start while an earlier run's 'auto-stash' is still stashed.
 ##		- 20260917:
-##			- A commit message is committed as given; quote marks were swapped for
+##			- A commit message is committed as given, with no quote marks swapped for
 ##			  look-alikes.
 ##			- Only a whole '-h' or '-v' argument asks for help or the version.
 ##		- 20260917: Backup excludes now cover compiler and build caches: .zig-cache,
 ##		  ccache, CMakeFiles, .cache and the JS/Haskell/Python ones, dir and contents
-##		  both. Also audit scratch trees, which each hold a whole build.
+##		  both. Also audit scratch trees, which each have a whole build.
 ##		- 20260922:
 ##			- Merged the changes each project had made to its own copy, so all
 ##			  copies are one file again.
@@ -813,26 +979,65 @@ fMain  "${@}"
 ##			  without rar walking in, so no 'dir/*' twins. Rules gathered from every
 ##			  project's cicd and made general: Rust lint, doc and gate builds,
 ##			  Unreal, goreleaser, Wine, cicd run output, review and gate copies,
-##			  Panoplia scratch, private screenshots and third-party source, and
+##			  scratch dir, private screenshots and third-party source, and
 ##			  backup and editor leftovers. The audit-* rule matched files only, so
 ##			  it dropped audit-* reports too, and rar still walked every tree.
 ##			- Project excludes also from cicd/rar-excludes.conf. The env list takes
 ##			  one pattern per line or the older quoted -x list, and is no longer
 ##			  run as shell code.
-##			- rar exit 6 (files it could not open) warns instead of aborting.
+##			- rar exit 6, for files it couldn't open, warns instead of aborting.
 ##			- '--no-prompt', CPU_CAP for rar threads, untracked files trigger the
 ##			  stash, and an unset git user no longer ends the run.
 ##			- Also excludes every 0_archive and tmp dir, fetched zig/vendor, and
 ##			  imported Unreal asset zips under Content/_staging/*/_done.
-##		- 20260923: Backup excludes: dropped the Panoplia scratch and private tree
+##		- 20260923: Backup excludes: dropped the scratch dir and private tree
 ##		  rules, so both are archived again. Added '*_dupes', '*_no-backup' (files
 ##		  and dirs) and '*/versions/*.rar'.
 ##		- 20260925: Pull and push go through 'gitsby raw git' when gitsby is
 ##		  installed.
 ##		- 20261004: Dir links inside the repo, and links back into the project, are
 ##		  left out of the backup. Linked asset packs had grown one to 72 GB.
+##		- 20261102: rar is required only when the backup is on.
 ##		- 20261107: A failed stash pop names the untracked files it couldn't put
 ##		  back and says to keep the stash, rather than advising a drop that
 ##		  deletes their only copy.
+##		- 20261110: A TERM or HUP stops the run before it commits, as INT does.
+##		  INT, TERM, and HUP exit 130, 143, and 129. INT exited 1.
 ##		- 20261119: GIT_BACKUP_AND_PUBLISH_PATHS commits only the tracked files it
 ##		  names, so a cicd run leaves other edits in the tree alone.
+##		- 20261121:
+##			- Runs in a linked worktree, whose .git is a file.
+##			- The ssh key check skips a remote that isn't reached over ssh, such as
+##			  a local path or a file:// URL, rather than probing github.com.
+##			- The stash comes back with --index, so other staged edits stay
+##			  staged. A staged edit the pull clashes with stops the run, stash kept.
+##		- 20261201: Backup excludes: CodeQL databases, and 'music examples', 'video
+##		  examples', and 'sound examples' dirs.
+##		- 20261204: The staged part of the stash is merged back rather than patched,
+##		  through include/stash-pop.bash, so only a staged edit on the lines the
+##		  pull changed stops the run.
+##		- 20261205: Backup excludes: 'screenshots' dirs.
+##		- 20261208: The ahead-of-origin read turns log.showSignature off, as every
+##		  other read of commit text in the pipeline does.
+##		- 20261215:
+##			- Merged the changes the project copies had made, so all copies are one
+##			  file again.
+##			- Every git call goes through fGit, which runs 'gitsby raw git' when
+##			  gitsby is in PATH and plain git when it isn't.
+##			- Backup excludes: dropped '*/versions/*.rar', which '*/versions' already
+##			  matches, and added electron-builder's '*-unpacked' dirs.
+##			- GIT_BACKUP_AND_PUBLISH_PATHS commits new files it names too, so a rename keeps its new name rather than pushing a lone deletion. A non-ASCII name in it no longer stops the run.
+##			- Backup excludes: dir links inside a followed link, such as '../private', get the same rules as the ones beside the repo, and a dir link to a folder above it is left out too. Either could loop rar or archive the project twice.
+##			- Backup excludes: only the top 'versions' folder is left out. Others, such as Alembic's migrations, were dropped too.
+##			- A detached HEAD, unmerged paths, or an earlier run's 'auto-stash' stop the run before the backup. A detached HEAD was backed up and committed onto, then failed the push.
+##			- A merge, cherry-pick, or revert in progress stops the run before the backup. The stash cleared it, and a merge was pushed with one parent.
+##			- The pull runs first, on the tree as it is. Local edits are stashed only when they or untracked files are in the way of it, and then it pulls again. Edits it doesn't touch stay in the tree the whole time.
+##			- Backup excludes: the dir link check skips the folders rar leaves out by name, such as a '_no-backup' link, so it doesn't walk a whole drive. It runs only when the backup is on.
+##			- Backup excludes: a dir link named with * or ? is left out as a folders-only pattern, since rar can't escape them. Where that would drop another folder too, the run stops before the backup. A link beside the repo named '@name' no longer reads a list file.
+##			- CPU_CAP below 1 or above 64 is clamped for rar, which refused it and stopped the run.
+##			- The SSH key check runs GIT_SSH_COMMAND or core.sshCommand when one is set, and uses the remote URL's own user rather than always git.
+##		- 20261216: The SSH key check passes the port from the remote URL, and runs GIT_SSH when that is what git would use.
+##		- 20261216: A 'git am' or a rebase in progress stops the run before the backup, even with HEAD on a branch. An am was committed under the run's message and pushed.
+##		- 20261216: Every variable expansion is braced, and shellcheck now checks for it here as it does in the includes.
+##		- 20261216: A file deleted without git rm, that upstream changed, goes through the stash, so the pull can't write it back for the run to push.
+##		- 20261216: GIT_BACKUP_AND_PUBLISH_PATHS commits a staged git rm or git mv of a name it lists. The old name was left out, so a git mv was pushed as a copy.
