@@ -37,8 +37,11 @@
 ##		- If you want to revert to a typical linux terminal prompt at any time temporarily,
 ##		  set X9PS1_STANDARD=1.
 ##
-##		- For colored blocks joined by arrows, set X9PS1_STYLE=powerline. The terminal has
-##		  to draw U+E0B0 itself, or use a font that has it, such as a Nerd Font.
+##		- The prompt is colored blocks joined by arrows if an installed font has the arrow,
+##		  U+E0B0, such as a Nerd Font. Otherwise it's plain text. Over ssh and in WSL the
+##		  fonts are on the other side and can't be checked, so it's plain there too.
+##
+##		- To skip the check, set X9PS1_STYLE to powerline or plain.
 ##
 ##	Note:
 ##		If you run this script in a way not outlined above, and it produces garbage on the CLI,
@@ -91,6 +94,23 @@ function fX9ps1Git_ConfigValue() {
 		val=""
 	fi
 	printf -v "${1}" '%s' "${val}"
+}
+
+## Should the prompt be powerline blocks? X9PS1_STYLE says, or else whether an installed font has the arrow.
+function fX9ps1Git_WantsBlocks() {
+	case "${X9PS1_STYLE:-}" in
+		"powerline")  return 0 ;;
+		?*)           return 1 ;;
+	esac
+	## The text console can't use these fonts, and over ssh or in WSL the terminal's fonts are on another system.
+	case "${TERM:-dumb}" in dumb|linux) return 1 ;; esac
+	if [[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}${WSL_DISTRO_NAME:-}" ]]; then return 1; fi
+	## fc-list is a process, so a sourced copy asks it once.
+	if [[ -z "${__x9ps1Git_HasArrow:-}" ]]; then
+		__x9ps1Git_HasArrow=0
+		if command -v fc-list >/dev/null 2>&1 && [[ -n "$(exec fc-list ':charset=e0b0' family 2>/dev/null)" ]]; then __x9ps1Git_HasArrow=1; fi
+	fi
+	[[ "${__x9ps1Git_HasArrow}" == "1" ]]
 }
 
 ## Adds one powerline block to the prompt in the variable named by $1. $2 names the one with the last block's background, empty before the first.
@@ -381,7 +401,7 @@ function fX9ps1Git_Build() {
 	#### Build final output string
 
 	local -a tmpArray=()
-	if [[ "${X9PS1_STYLE:-}" == "powerline" ]]; then
+	if fX9ps1Git_WantsBlocks; then
 		## Black text on the light backgrounds, and bright white on the dark ones. The path's dark blue is a fixed color, since a theme's own blue is often light.
 		local -r onDark=97  onLight=30
 		local blocks=""  blockBg=""  hostText="${onDark}"  branchText="${onDark}"
@@ -459,4 +479,4 @@ set +eE
 ##		- 20260917 JC: Git part shows with any remote or none, reads the porcelain status, and shows ahead/behind counts.
 ##		- 20261006 JC: Can be sourced, then PROMPT_COMMAND calls fX9ps1Git_SetPs1. Outside a git working tree it starts no process, and inside one only two git calls.
 ##		- 20261007 JC: On macOS the arrow before the second line is U+279C, since no Mac font has U+1F846.
-##		- 20261222 JC: Added X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more.
+##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more.
