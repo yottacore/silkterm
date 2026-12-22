@@ -25,6 +25,8 @@ mod dialog;
 mod dllsearch;
 mod fields;
 mod fileassoc;
+mod find;
+mod find_ui;
 mod front;
 // Adversarial input generators, shared by the fuzz targets that sit beside the
 // code they hammer. Test-only, so none of it is built into a release binary.

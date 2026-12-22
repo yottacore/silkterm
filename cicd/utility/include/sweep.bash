@@ -29,8 +29,8 @@
 ##		https://mit-license.org/
 ##	SPDX-License-Identifier: MIT
 
-#  shellcheck source=cicd/utility/include/saferm.bash
-source "$(dirname "${BASH_SOURCE[0]}")/saferm.bash"
+#  shellcheck source=cicd/utility/include/rundir.bash
+source "$(dirname "${BASH_SOURCE[0]}")/rundir.bash"                ## fSweep_RunDir, and saferm.bash
 
 ##	The same mark the test run folders get (cicd/tests/_testdir.bash).
 __sweepMark=".test_silkterm_owner"
@@ -75,10 +75,10 @@ fSweep_Remove(){
 	local -r what="${2}" parent="${3:-}"
 	local dir="${1%/}" up="" kb="" err=""
 	[[ "${dir}" == */* ]] || dir="./${dir}"
-	up="$(realpath -e -- "${dir%/*}" 2>/dev/null)" && dir="${up}/${dir##*/}"
+	up="$(fSafeRm_Real "${dir%/*}")" && dir="${up}/${dir##*/}"
 	kb="$(du -sk -- "${dir}" 2>/dev/null)" || true
 	kb="${kb%%[[:space:]]*}"
-	if [[ -n "${parent}" ]]; then err="$(fSafeRm_Under "$(realpath -e -- "${parent}" 2>/dev/null)" "${dir}" 2>&1)"
+	if [[ -n "${parent}" ]]; then err="$(fSafeRm_Under "$(fSafeRm_Real "${parent}")" "${dir}" 2>&1)"
 	else err="$(fSafeRm "${dir}" 2>&1)"; fi || { echo "cleanup: couldn't remove ${dir}${err:+: ${err}}" >&2; return 1; }
 	[[ "${kb}" =~ ^[0-9]+$ ]] && __sweepBytes+=$((kb * 1024))
 	fSweep_Count "${what}" 1
@@ -137,28 +137,6 @@ fSweep_MakeDir(){
 		sleep 0.01
 	done
 	echo "cleanup: couldn't make a folder under ${parent_q7w}" >&2
-	return 1
-}
-
-##	fSweep_RunDir <parent> <dir var>: the run's own folder,
-##	<parent>/YYYYmmDD-HHMMSS_NNN, with this process's PID in its run.pid. The
-##	last part is a plain mkdir, never -p, so a planted one is never adopted, and
-##	NNN counts up while the name is taken.
-fSweep_RunDir(){
-	local -n runDirOut_k4p="${2}"
-	local -r parent_k4p="${1%/}" stamp_k4p="$(date +%Y%m%d-%H%M%S)"
-	local made_k4p=""
-	local -i n_k4p
-	mkdir -p -- "${parent_k4p}" || return 1
-	for ((n_k4p = 1; n_k4p <= 999; n_k4p++)); do
-		printf -v made_k4p '%s/%s_%03d' "${parent_k4p}" "${stamp_k4p}" "${n_k4p}"
-		if mkdir -m 700 -- "${made_k4p}" 2>/dev/null; then
-			echo "$$" >"${made_k4p}/run.pid" || return 1
-			runDirOut_k4p="${made_k4p}"
-			return 0
-		fi
-	done
-	echo "cleanup: couldn't make a run folder under ${parent_k4p}" >&2
 	return 1
 }
 
@@ -319,3 +297,4 @@ fSweep_Summary(){
 ##		- 20261028 JC: Removals go through the guard in saferm.bash.
 ##		- 20261031: Run folders, and the stale ones after a few days.
 ##		- 20261101: Things removed with no count, for the run's one cleanup line.
+##		- 20261222: fSweep_RunDir moved to rundir.bash.

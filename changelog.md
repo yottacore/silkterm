@@ -28,6 +28,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - This is the first release candidate for 1.0.
 
+### Added
+
+- Find: Ctrl+Shift+F, or Command+F on macOS, searches the focused pane and its scrollback. It's on the Edit and right-click menus too.
+
+	- Find next and Find previous, on the Edit menu, repeat the last search with the dialog closed. They can be given hotkeys on the Keys tab. On macOS they're Command+G and Shift+Command+G.
+
 ### Changed
 
 - SilkTerm windows that can't be seen, release their GPU memory - even while their shells might be printing.
@@ -37,6 +43,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Config file: Adding or removing a shell, or setting a value back to its default, retains the comments.
 
 - Fixed: A few rare cases where a settings save or backup could overwrite another file or a shell entry.
+
+- Fixed: On macOS, a touchpad scrolled much too far in programs that use the mouse, such as `vim` and `tmux`, and a slow swipe went too far everywhere.
+
+- Fixed: A slow touchpad swipe or a hi-res wheel now scrolls `less` and `man`, and a sideways swipe no longer scrolls down.
+
+- Fixed: On macOS, Shift and a plain mouse's wheel didn't scroll the scrollback.
+
+- Fixed: On macOS with XQuartz installed, every launch took the remote profile, with no wallpaper.
+
+- Fixed: A shell installed under a folder with an apostrophe in its name, such as `C:\Users\O'Brien`, was missing from the shell list.
+
+- Fixed: Dropping a Shift+dragged pane after its shell ended, or after changing tabs, left a pane that no longer resized.
+
+- Fixed: A menu left open stayed up after switching to another window, and typing on return picked rows in it.
+
+- Fixed: On X11, a volume key or another program's hotkey moved the highlight in an open menu, or in a list in Settings, from the row the arrow keys picked to the one under the pointer.
+
+- Fixed: With a non-Latin keyboard layout, such as Russian, Greek, Hebrew, or Arabic, Ctrl+C and the other Ctrl and Alt shortcuts did nothing.
+
+- Fixed: Several lines pasted into a program that had just started could run one by one, instead of going in as one paste.
+
+- Fixed: In Settings, a paste lost its line breaks, and one too long for its box was cut short. Line breaks are spaces now, and a paste that doesn't fit is refused with a message.
+
+- Fixed: With the git-aware prompt, changing to the folder of a downloaded repository could run a command set in that repository's `core.fsmonitor`.
+
+- Settings marks remembering the window size per monitor as experimental.
 
 - The one-line Linux installer no longer exits without installing when run without an interactive terminal.
 

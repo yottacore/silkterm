@@ -280,6 +280,9 @@ pub fn value_text(chords: &[Chord], mac: bool) -> String {
 const TABLE: &[(Hotkey, &str, &str, &str)] = &[
 	(Hotkey::Copy,                      "copy",             "Ctrl+Shift+C",         "Command+C"),
 	(Hotkey::Paste,                     "paste",            "Ctrl+Shift+V",         "Command+V"),
+	(Hotkey::Find,                      "find",             "Ctrl+Shift+F",         "Command+F"),
+	(Hotkey::FindNext,                  "find_next",        "none",                 "Command+G"),
+	(Hotkey::FindPrevious,              "find_previous",    "none",                 "Shift+Command+G"),
 	(Hotkey::NewTab,                    "new_tab",          "Ctrl+Shift+T",         "Command+T"),
 	(Hotkey::CloseTab,                  "close_tab",        "Ctrl+Shift+W Ctrl+F4", "Command+W"),
 	(Hotkey::PrevTab,                   "previous_tab",     "Ctrl+PageUp",          "Shift+Command+[ Command+PageUp"),
@@ -528,7 +531,7 @@ mod tests {
 			let (bindings, notes) = Bindings::with(mac, &[]);
 			assert!(notes.is_empty(), "{notes:?}");
 			for (hotkey, _) in config_paths() {
-				if mac || hotkey != Hotkey::Quit {
+				if mac || !matches!(hotkey, Hotkey::Quit | Hotkey::FindNext | Hotkey::FindPrevious) {
 					assert!(bindings.shown(hotkey).is_some(), "{hotkey:?} mac={mac}");
 				}
 			}

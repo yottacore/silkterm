@@ -50,12 +50,11 @@ set -Eeuo pipefail
 
 declare -r _here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 declare -r _repo="$(cd "${_here}/../.." && pwd)"
-## Resolved, so the guard can name it as the one parent.
-declare -r _tmpBase="$(realpath -e -- "${TMPDIR:-/tmp}")"
-declare -r _work="$(mktemp -d "${_tmpBase}/termbench-XXXXXX")"
 
 source "${_here}/bench-common.bash"                                ## fEcho, fKillPids
-source "${_repo}/cicd/utility/include/saferm.bash"                 ## fSafeRm_Under
+source "${_repo}/cicd/utility/include/rundir.bash"                 ## fRunDir_Temp, fSafeRm
+
+declare _work=""; fRunDir_Temp _work; readonly _work
 
 declare -i _swayPid=0 _termPid=0 _xvfbPid=0
 declare -i _keepRig=0
@@ -70,10 +69,11 @@ fCleanup(){
 	fi
 	if ((_swayPid)) && ((!_keepRig)); then kill ${_swayPid} 2>/dev/null || true; fi
 	if ((_xvfbPid)) && ((!_keepRig)); then kill ${_xvfbPid} 2>/dev/null || true; fi
-	if ((!_keepRig)); then fSafeRm_Under "${_tmpBase}" "${_work}" 2>/dev/null || true; fi
+	if ((!_keepRig)); then fSafeRm "${_work}" || true; fi
 	exit ${rc}
 }
-trap fCleanup EXIT INT TERM
+## EXIT alone runs once on Ctrl+C too. With INT named as well, the cleanup ran twice.
+trap fCleanup EXIT
 
 
 ##•••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••
@@ -394,3 +394,4 @@ exit 0
 ##		- 20260918 JC: Every terminal runs on a throwaway account and session bus; the +candy row pins its profile.
 ##		- 20260928 JC: Tabby entry. WezTerm gets the compositor's Xwayland display.
 ##		- 20260929 JC: xterm runs on a private X server, as its row was taken.
+##		- 20261222: The cleanup runs once on Ctrl+C.

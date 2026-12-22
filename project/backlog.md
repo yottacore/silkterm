@@ -90,19 +90,96 @@ Round target: rc.1
 	- Notes:
 		- Pre-next-cut.
 		- 20261221: JC: The bug looks the same as before - many repeated lines of "Jump to bottom" (etc), that disappear as smooth scrolling settles. It only manifests when scrolling up from the bottom (when the msg doesn't already appear) - and not when already mid-content, with the resting display already showing the "Jump to bottom" message.
+	- Reproduced: Yes, 20261221. A replay of wheel gestures, with the pill first drawn a moment after the scroll, showed up to 9 copies at once. The new scroll scene showed the pill's row in the moving text on every sliding frame of the build before the fix.
+	- Actual cause:
+		- A slide decided which rows to hold still on its first step. On the first notch up from the bottom, muffer scrolls before it draws the message. So there was nothing to hold yet, and every later step slid the message's row and left a copy of it behind.
+		- With the message already up, the first step saw it, which is why it was fine mid-content.
+		- It came back because the August fix only looked at the first step, and the September one only at scrolls the engine recorded. The tests for both drew the message in the same write as the scroll.
+	- Actual fix: Both kinds of scroll now use the same rules, checked on every frame with new content, scroll or not. The held rows can grow while a slide runs, and never shrink. The text rows they take over still slide out. They're always counted from the edge the region had when the slide began, and a row is only held when something covers it. A row that came along with the scroll, with a bit of it changed, is text and slides.
+	- Decisions:
+		- That muffer draws the message late is inferred from what was seen, and matches it. It wasn't recorded from a real session. If it's wrong, the message can still be caught late, on a later step.
+		- The fix also covers 3 smaller faults of the same kind. The message vanished until a scroll down settled, a late one rode the text until the next step, and turning round mid-slide could smear it.
+		- A message that first shows on a notch down still slides in with the new lines, once. Nothing tells it from new text by then, and muffer puts it up on the way back.
+		- A blank row at the edge that reads the same on the first step is still held, as before. It can't be told from a blank status row.
+		- 20261221: Both scroll paths compare cells now, so a badge of under 4 characters drawn over a line it leaves mostly readable slides with the text. It was held on the recorded path before. That's the same size that tells an overlay from text elsewhere, and a smaller one can't be told from a scrollbar.
+		- 20261221: A clock that changes 4 or more characters at once, or a scrollbar cell beside a blank line, can still be held when it's right at the edge. That added 1 or 2 rows at most over 60 notches, and it doesn't add up.
+	- Swept: Both scroll paths and the frames between them, each edge in both directions, and the paths mixed in one gesture. `repainted_edge`, `slide_bands`, `static_bands` and `vanished_range` keep their meaning, and are only called from the new shared rules. The output ease's own band (`output_band`) already grows on every step.
+	- Verified: The 3 replay tests fail with the old rules and pass with the new ones, and each new rule has a test that fails without it. About 1,900 random gestures had no stray, missing, or repeated line or message. The new scene fails on the build before the fix, and passes after it on X11 and Wayland. The other X11 scenes pass.
+	- Branch: dec21-1
+	- Test case: dgyhy (a late message is drawn once), dgyhz (notches down and turns), dgyj0 (no text line lost), dgyj1 to dgyj4 (each rule alone), dgyjy (a long slide doesn't hold more and more rows), dgykc (rows are counted from the slide's first edge), dgykd (text with a bit changed isn't an overlay), dgymb and dgymc (a window made taller or shorter mid-slide), and scroll scene dgyj5 (`pilllate`).
+	- Progress log:
+		- 20261221: The fix makes long slides worse in a program with a scrollbar or live counters. Rows that change as they scroll are held one after another, with no limit. In 60 notches the held rows went from 8 to 25 of 34, and most of the screen stops sliding. The build before kept them as they were. dgyjy fails on it. Finding F1.
+		- 20261221: Every scroll scene passes on Wayland. `pilllate` fails there on the build before the fix. The 2 rarer faults are in 2026122119434596 and 2026122119434618.
+		- 20261221: Finding F1 is fixed. Each step had looked on from the rows already held, and took any row that didn't match for an overlay, so every step could add one. Counting from the slide's first edge ends that, and comparing cells keeps scrollbars and counters sliding. In dgyjy the held rows now stay at the first step's count over a repainted scrollbar, and under a quarter of the region in the rest.
+		- 20261221: Verified: dgyjy fails before this change and passes after. dgykc and dgykd each fail with the part they guard broken. Over 320 random gestures on plain text, there wasn't any stray, missing, or repeated line or message. All 15 X11 scroll scenes pass, and pilllate, less, pill, nano, muffer and vim pass on Wayland.
+		- 20261221: The 2 rarer faults stay open, since this doesn't settle either. A third, older one is in 2026122120062256.
+		- 20261221: Resizing the window during a slide breaks it. Rows are now counted from the region the slide began with, and that isn't updated for the new height. In a taller window every row past the old bottom is held, and lines are drawn twice. In a 24-row window made taller, the held rows at the bottom went from 4 to 34, and the build before the fix kept 4. In a shorter one a late message isn't held, and rides the text as in the report above. It lasts until the slide ends. dgymb and dgymc fail on it. Finding F5.
+		- 20261221: Everything else checked passes. Long gestures over scrollbars and counters don't pile up held rows. A message of 4 or more characters stayed on its row in every notch up over plain text. The 9 Wayland scenes that were left pass too, so all 15 have now passed there.
+		- 20261221: The retry failed its check too, on a resize in the middle of a slide, so nothing from it was merged. The work is on wip/dec21-1-2026122118102800, and what's left is in 2026122120333443.
+	- Prereq IDs: 2026122120333443
 
-- Touchpad scroll is way too sensitive on macOS
-	- ID: 2026122118102801
+- Double-click cuts a quoted path at a period and a space in a folder name
+	- ID: 2026122123464004
 	- Type: Bug
 	- Status: Queued
 	- Severity: High
-	- Opened: 20261221-181028
-	- Opened by: JC
-	- Target OS: macOS
+	- Opened: 20261221-234640
+	- Opened by: CC
+	- Related IDs: 2026122118102802
 	- Target version: rc.1
-	- Incorrect behavior: Touchpad scroll is way too sensitive on macOS.
-	- Notes:
-		- Pre-next-cut.
+	- Progress log:
+		- 20261221: The work on 2026122118102802 and 3 small bugs beside it is on wip/dec21-1-2026122118102802 (6fc12979), not merged. It got 2 tries this round, and both failed their check.
+		- Try 1 (b7b193b1) cut paths with a period before a space in a folder name, such as /music/Dr. Dre/2001/a.mp3 (test dgyt2).
+		- Try 2 (28443ec4) fixed those, but '/srv/St. John Smith/a' in quotes is still cut at /srv/St, and it was picked whole before (test dgytg, failing). name_goes_on in shapes.rs uses the opening quote only when the closing quote comes before the separator.
+		- Next: skip the period check while the path's own quote is still open. All 20 shapes tests passed with that as a trial. Also look again at unquoted numbered folders, such as /docs/1. Getting started/a.md, which are cut by a recorded decision.
+	- Branch: wip/dec21-1-2026122118102802
+	- Caused by: 2026122118102802
+
+- Double-clicking a path takes in the path after it
+	- ID: 2026122123260640
+	- Type: Bug
+	- Status: Queued
+	- Severity: High
+	- Opened: 20261221-232606
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print `cp /etc/hosts /tmp/x` and double-click "hosts".
+	- Incorrect behavior: `/etc/hosts /tmp/x` is selected. In `/etc/hosts and /etc/passwd` the whole text is.
+	- Expected behavior: Only `/etc/hosts` is selected.
+	- Reproduced: 20261221 on b23, by a unit-test probe of `span_at` for both lines.
+	- Possible cause: `separator_within_reach` in `shapes.rs` crosses a space when any separator follows within 40 characters, even one that starts a path of its own. The check for that is only made after a period today.
+	- Origin: Finding F12, seen while fixing 2026122118102802.
+	- Actual cause: A space was taken as part of a folder name whenever a separator came up within 40 characters, whatever that separator belonged to.
+	- Actual fix: The separator doesn't count when a path, a URL, or a lone slash starts before it. `name_goes_on` in `shapes.rs` decides this together with the period and the quotes.
+	- Swept: The one place that crosses a space. The word and pair rules never do. URLs stop at a space already.
+	- Decisions:
+		- 20261221: `./x`, `../x`, `$HOME/x`, and `nas:/x` count as a new path too, though a double-click doesn't know them as patterns. A folder such as `Big $ales` is now cut before the `$`. If that's wrong, the fix is to remove one line.
+		- 20261221: A relative path after a path, as in `cp /etc/hosts src/x`, is still taken in. It can't be told from a folder name with a space.
+		- 20261221: In `"/srv/my dir" /tmp/x` the space is still part of the name, since the closing quote comes first.
+	- Test case: dgyt6
+	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after. Old and new picks were compared over 169,000 lines of docs, code, and command output. The one name cut wrongly, a folder ending in a quote, was fixed and is in dgyt6.
+	- Branch: dec21-1-2026122118102802
+	- Commit: 28443ec4
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+
+- Holding a late overlay during a slide breaks when the window is resized mid-slide
+	- ID: 2026122120333443
+	- Type: Bug
+	- Status: Queued
+	- Severity: High
+	- Opened: 20261221-203334
+	- Opened by: CC
+	- Related IDs: 2026122118102800
+	- Target version: rc.1
+	- Progress log:
+		- 20261221: The work so far on 2026122118102800 is on wip/dec21-1-2026122118102800 (3055150a), not merged. It got 2 tries this round, and both failed their check.
+		- Try 1 (56501828) added held rows on every step, so a long slide over changing rows stopped most of the screen from sliding (test dgyjy).
+		- Try 2 (95156b89) fixed that by counting held rows from the edge the region had when the slide began. A resize mid-slide clears the strip but leaves that edge at the old height, so too many rows are held in a taller window, and a late message rides the text in a shorter one (tests dgymb and dgymc, both failing).
+		- Next: when strip.dir is 0, take the edges from the held rows, (held.0, lines - held.1), in build as well as the replay. That passed all 15 replay tests when tried in the replay alone. Then check it in the real binary with a resize in the middle of a slide.
+	- Branch: wip/dec21-1-2026122118102800
+	- Caused by: 2026122118102800
 
 - URL and file-path selection includes an ending '.'
 	- ID: 2026122118102802
@@ -115,2415 +192,374 @@ Round target: rc.1
 	- Expected behavior: URL and file-path selection doesn't include an ending '.'. Files and URLs usually don't end with that, and is more often a sentence period for a sentence that ends with a URL or path.
 	- Notes:
 		- Pre-next-cut.
+	- Reproduced: 20261221 on b23, by test. A rooted path and a URL with a scheme already lost the period. A relative path, a bare file name, and a host with no scheme kept it. A rooted path also ran on past a sentence's period when another path came within 40 characters.
+	- Actual cause:
+		- Only rooted paths, remotes, and URLs with a scheme are recognized as patterns. The rest is picked as a plain word, and a period isn't a word separator. Separately, the rule for spaces in folder names didn't look at a period before the space.
+	- Actual fix: A word with a path separator or an inner dot loses one trailing period, also when it's alone in a pair. A period and a space end a path, unless the next word goes on with the folder name. A last `..` now stays on a path.
+	- Swept: Links (hover, Ctrl+click, Copy link) already trim. Every copy route reads the same selection. A triple-click takes the line on purpose. Tab rename and dialog boxes select plain words in `textedit.rs` and are left alone.
+	- Test case: dgysq, dgysr, dgyss, dgyst, dgysv, dgyt2, dgytg
+	- Verified: 20261221 on b23. The first 5 tests failed with the `shapes.rs` changes turned off and pass with them on. dgyt2 failed on b7b193b1 and passes now.
+	- Branch: dec21-1-2026122118102802
+	- Decisions:
+		- 20261221: Plain words keep their period, and so does a file name without a dot, such as `Makefile.`, since it can't be told from a word.
+		- 20261221: A period and a space are inside a folder name when the first word after them runs up to a separator, as in `/music/Dr. Dre/a.mp3`. With more words in between, as in `/srv/St. John Smith/a`, a path with forward slashes is cut at the period, since a sentence is more likely. With backslashes it isn't. If that's wrong, the fix is to remove one condition.
+		- 20261221: A double-click then a drag from such a word extends by cell rather than by word, as it does for other paths.
+	- Commit: b7b193b1, 28443ec4
+	- Related IDs: 2026122123260640
+	- Note: 20261221: The first fix (b7b193b1) cut `/music/Dr. Dre/a.mp3` and `C:/Acme Inc. Tools/a.exe` at the period, finding F13. They are whole again.
+	- Note: 20261221: A path in quotes is still cut at a period and a space when more words follow, as in `'/srv/St. John Smith/a'`. It was whole before this fix. Finding F18, and dgytg fails on it.
+	- Prereq IDs: 2026122123464004
+	- 20261221: The retry failed its check too, on quoted paths, so nothing from it was merged. The work is on wip/dec21-1-2026122118102802, and what's left is in 2026122123464004.
 
-- Automatic text color: dimmer regular text on dark backgrounds
-	- ID: 2026122118173000
-	- Type: Enhancement
+- The Wayland clipboard test's double-click check fails now and then
+	- ID: 2026122209131201
+	- Type: Bug
 	- Status: Queued
-	- Priority: High
-	- Opened: 20261221-181730
-	- Opened by: JC
-	- Target version: rc.1
-	- Requirements:
-		- If the background, after adjustments, is very uniformly dark, use a dimmer regular text color.
-		- The dimmest regular text color on a black background, in auto-mode, should be somewhere between the "standard" light gray text of most dark-mode terminals, and the brightest currently used.
-		- On a black background, use a slightly dimmer version of the pastel green of the non-auto default.
-		- For light backgrounds, don't ease up as much - dark text on a light-ish background is already somewhat hard to see, so keep it on the dark side - don't lighten it as much as you dimmed dark-mode text.
-		- Is the current regular text a bold font? If so, use regular weight not bold.
-	- Notes:
-		- Pre-next-cut.
-
-- Windows out of sight keep their GPU memory, and take it back whenever their shell prints
-	- ID: 2026120815261697
-	- Type: Bug
-	- Status: Closed
-	- Severity: Critical
-	- Opened: 20261208-152616
-	- Opened by: JC
-	- Assigned to: CC
-	- Target OS: All
-	- Test environment: b23 (X11, xfwm4), vm925w (Windows 11, VirtuaWin), headless sway 1.10.1
-	- Target version: rc.1
-	- Incorrect behavior: Several running instances, unfocused behind other windows and not on the current virtual desktop for over 2 minutes, don't give up resources. Some pop in and out of high GPU memory use and back to low.
-	- Expected behavior: If the window isn't visible, however that can be determined, including minimized, desktop visibility, and-or desktop locked, take its memory back using the lower of the two timers. X11 can't tell if a window is merely fully obscured. If necessary, be smarter about tmux, if that's part of the problem.
-	- Requirements:
-		- Windows and macOS also have multiple virtual desktops. On Windows I even use a third-party one, that behaves more like XFCE's multi desktop manager. Also needs to work with other desktop managers, including gnome, Compiz, wayland desktops, etc.
-	- Reproduced: 20261208 on b23 under X11 and xfwm4, with 11 dogfood instances all on other desktops. The 4 still holding about 93 MiB each were each reading about 1.5 KB/s of output from a busy program in tmux. The 7 quiet ones had let go.
-	- Actual cause: winit reports occlusion on X11 only from VisibilityNotify, which X never sends for a window that is unmapped, as xfwm4 does to windows on other desktops. So a window on another desktop counted as shown. It waited "Minutes otherwise", and any output started the wait over, or took a released device straight back. tmux isn't part of it. On Windows a window hidden or parked by a desktop manager, or behind a locked screen, also counted as shown, and winit drops Wayland's suspended state.
-	- Decisions:
-		- 20261208: A hidden window waits the shorter of the 2 waits, so a short "Minutes otherwise" also cuts a hidden window's wait.
-		- 20261208: On X11 only override-redirect windows count as covering, since a managed window may be see-through under a compositor. That catches screen lockers, which draw one per monitor.
-		- 20261208: A focused window is checked too, since a lock or a desktop manager can put away a window that is never told it lost focus. On Windows 2 hooks stay on while focused, for desktop switches and for our own windows shown or hidden. On X11 the check runs on its own thread, and wakes the window only when the answer changes.
-		- 20261208: On X11 a released window shown again takes its device back for one frame, since X drops an unmapped window's pixels, and its own redraw request comes while it still counts as hidden.
-		- 20261208: Wayland goes through a winit fork branch, occluded-suspended-0.30.13. A compositor without xdg-shell 6, such as sway 1.10, never sends suspended, so a window there still waits "Minutes otherwise". "Minutes when hidden" is no longer grayed on Wayland.
-		- 20261208: tmux isn't part of it, so nothing changed there.
-	- Actual fix: Each platform now says when a window can't be seen, and a hidden window waits the shorter of the 2 times. On X11 a window counts as hidden when it's unmapped, minimized, on another desktop, off the screen as on a Compiz viewport, or under a screen locker. On Windows it's hidden or parked off every monitor by a desktop manager, the session is locked or disconnected, or another desktop object has the screen, along with the cloaked and covered checks from before. On Wayland it's the compositor's suspended state. macOS already reported it through winit.
-	- Verified: 20261208. On b23's private display under xfwm4, printing windows on another desktop, minimized, and focused under an override-redirect window each let go at 60 s. So did one with the shorter wait, a window on screen kept its device, and one brought back took it back. A dogfood build from 11-30 failed 4 of those checks. deskswitch and idleother pass. On vm925w, windows hidden as VirtuaWin does and parked off every monitor while focused each let go at 60 s while printing, and came back. Covered windows and Windows' own virtual desktops pass as before. A locked session was seen within half a second on a focused window, which let go at 61 s and came back after the unlock. The unit suite and clippy on Linux and Windows pass, and the arm64 Linux, arm64 Windows, and macOS builds check.
-	- Branch: hidden-gpu
-	- Commit: 021287c5
-	- Test case: dgc25 `cicd/tests/idlehidden/run.bash`, new, in the full run. dgc2s and dgc2t, new unit tests. dgc3d `cicd/tests/wingui/idleaway.ps1`, new, by hand on vm925w, since it takes about 3 minutes. dcr6f now checks the shorter wait. dfsmp and dfskh read the new log words. The lock was checked by hand.
-	- Acceptance signoff: Self-closed: every platform that changed passed a check except Wayland, which is left on 2026120816385516. macOS changed nothing, and still owes a look on b26.
-	- Closed: 20261208-163855
-	- Closed reason: Done
-
-- X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
-	- ID: 2026120908410001
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261209-084100
+	- Severity: Avg
+	- Opened: 20261222-091312
 	- Opened by: CC
 	- Target OS: Linux
-	- Target version: rc.1
-	- Related IDs: 2026120815261697
-	- Incorrect behavior: The hidden check compares the window's desktop number with the current one before it looks at whether the window is mapped and on the screen. Window managers with a workspace per monitor, such as i3, awesome, bspwm, herbstluftwm, qtile, and xmonad with EwmhDesktops, set the current desktop to the focused monitor's workspace and keep every shown workspace mapped. A SilkTerm on the other monitor then counts as hidden once focus leaves it. Its frames are skipped, so output stops drawing, and after "Minutes when hidden" it lets go of the GPU.
-	- Expected behavior: A window that is mapped and has some of it on the screen keeps drawing. `covered.rs` says a window wrongly taken as covered must never stop drawing, and 2026120815261697 asks for other desktop managers to work.
-	- Reproduced: 20261209, on a private X display with no window manager and SILK_IDLEDBG=1. With the window mapped and on screen, setting the current desktop to 0 and the window's to 1 logged "on another desktop". Setting it back logged "seen again". How those window managers set the 2 properties is from their docs.
-	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
-	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
-	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
-	- Swept: minimized is `_NET_WM_STATE_HIDDEN`, which no window manager sets for a workspace on another monitor. Off the screen goes by the window's place, not its desktop. The override-redirect test is 2026120908410003's.
-	- Actual cause: The desktop number was taken as proof the window was out of sight, on every window manager. Only one whose desktops span every monitor and that keeps other desktops' windows mapped, as KWin does for thumbnails, needs it. The rest unmap them, which the map test already catches.
-	- Decisions:
-		- 20261209: rc.1, since a shown window stops drawing.
-		- 20261209: The desktop number still hides a mapped window on screen under KWin, found by the name its window manager check window gives. Dropping the test outright would have left KWin's other desktops on "Minutes otherwise". Any other window manager that keeps them mapped falls back to that wait, which is the safe way. KWin's side is read from its source, not seen, and is left on 2026120915501138.
-	- Actual fix: A window that's mapped and partly on the screen counts as seen whatever its desktop number, unless the window manager is KWin.
-	- Verified: 20261209. In idlehidden under xfwm4, a window left on screen with its `_NET_WM_DESKTOP` set to 1 while the current desktop stayed 0 kept its device past 80 s. The build from the round branch's head let it go at 60 s. The other arms pass on both. dgdey fails with the old rule put back and passes with the fix. The unit suite and the quick gate pass.
-	- Note: 20261209, dgc2s's "mapped on another desktop", "on every desktop" and "no desktops known" asserts now set `keeps_mapped: true`, the KWin case, since without it the desktop number no longer hides anything. What each checks is unchanged.
-	- Branch: dec9-2026120908410001
-	- Commit: 1e3ebbd8
-	- Test case: dgdey `an_x11_window_on_another_monitors_workspace_is_seen`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run.
-	- Acceptance signoff: Self-closed: reproduced by the new arm, which fails before the fix and passes after. KWin is left on its own task.
-	- Notes:
-		- Code review 20261209 item 1.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Closed: 20261209-155032
-	- Closed reason: Done
+	- Test environment: The build container on b23, with 3 other groups of tests starting at the same time.
+	- Target version: rc.2
+	- Incorrect behavior: In ddzwc, with DISPLAY set, the double-click left the primary selection empty. The other checks passed, the same double-click without DISPLAY included.
+	- Reproduced: 20261222, once in 7 runs. It passed 3 times beside other tests and 3 times with one CPU.
+	- Possible cause: Not known. The 2 clicks may have come more than 400 ms apart on the busy box, which makes them 2 single clicks.
+	- Estimated effort: Low
+	- Origin: Found while fixing 2026122208583950. F57 in the findings ledger. Confirmed.
 
-- X11: an invisible or see-through override-redirect window counts as covering the windows under it
-	- ID: 2026120908410003
+- Memory grows a little each time a dialog is opened and closed
+	- ID: 2026122208355340
 	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261209-084100
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-083553
 	- Opened by: CC
+	- Target version: rc.2
+	- Progress log:
+		- 20261222: Finding F52. About 41 KB a time in a debug build, the same for Find and Settings. Settings grows about 20 KB a time in the 12-08 build and the 12-21 release build, so it's older than this work. Searching without reopening stays flat. The cause isn't known. A heap trace on 12-10 was flat, so it may be outside the normal heap.
+
+- The delcfg test's font zoom check fails now and then on a busy box
+	- ID: 2026122206074155
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-060741
+	- Opened by: CC
+	- Related IDs: 2026122202470873
 	- Target OS: Linux
-	- Target version: rc.1
-	- Related IDs: 2026120815261697
-	- Incorrect behavior: Any mapped override-redirect window counts as covering. An InputOnly window draws nothing, yet one over SilkTerm makes it stop drawing. Tools that share a keyboard and mouse between computers are thought to map one over the whole screen while the pointer is on the other computer. A window with a 32-bit visual under a compositor, or one cut to a shape, can be seen through too.
-	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The Windows check already leaves out click-through, layered, and shaped windows.
-	- Reproduced: 20261209, on a private X display with SILK_IDLEDBG=1. A full-screen override-redirect InputOnly window logged "under a full-screen window, as a screen locker's", then "seen again" once it was unmapped. The 32-bit and shaped cases weren't run.
-	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
-	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
-	- Sweep: Windows' `opaque()`, which has the matching filters.
-	- Swept: Windows' `opaque()` already leaves out layered, click-through, shaped and no-redirection windows, the X11 matches for opacity, InputOnly and shape. Its blur-behind gap is 2026120908410004. `overlays_above` is the only place X11 counts a covering window.
-	- Actual cause: `overlays_above` counted every mapped override-redirect window, without reading its class, depth, opacity or shape.
+	- Target version: rc.2
+	- Incorrect behavior: ddhms fails "zoom: with the new zoom" under load.
+	- Expected behavior: The check passes under load.
+	- Reproduced: 20261222, 3 of 24 runs with 6 at once, 1 of them with the older `gui-headless.bash`, so it isn't from that change.
+	- Possible cause: The test waits for `config.shcl` to come back, then reads the zoom from `state.shcl`. In a failed run's folder the state file still had its first contents. It could wait for the state file instead.
 	- Decisions:
-		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
-		- 20261209: `_NET_WM_WINDOW_OPACITY` below full counts as see-through too, as a layered window does on Windows, since compositors such as picom honor it on override-redirect windows.
-		- 20261209: A locker drawn with a 32-bit visual no longer counts as covering, so its windows wait "Minutes otherwise". A window wrongly taken as covered is the worse fault.
-		- 20261209: An overlay that counts is watched for property and shape changes, so one that fades or takes a shape after it's mapped stops counting at once rather than at the next restack.
-	- Actual fix: An override-redirect window counts as covering only when it's InputOutput, isn't 32-bit, isn't shaped, and isn't below full opacity.
-	- Verified: 20261209. In idlehidden under xfwm4, a window under an InputOnly, a 32-bit, a shaped and a half-opaque override-redirect window, each over all of it, kept its device past 80 s. The build from the round branch's head let it go at 60 s. On a private display, a full-screen override-redirect window that faded to half, or took a shape, 3 s after its map was seen through at once. Before the watch was flushed, that took until the window went away. dgdez fails with the filter taken out and passes with it.
-	- Branch: dec9-2026120908410001
-	- Commit: 1e3ebbd8
-	- Test case: dgdez `an_x11_overlay_that_might_be_seen_through_never_covers`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run. The fade and shape after a map aren't in it, since its overlays restack every half second, which hides the difference. `x11_overlay_fade_rig.bash` in the private tools folder checks them by hand.
-	- Acceptance signoff: Self-closed: each kind reproduced by the new arm, which fails before the fix and passes after.
-	- Notes:
-		- Code review 20261209 item 3.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Closed: 20261209-155032
-	- Closed reason: Done
+		- 20261222: rc.2, since it isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- Windows: a window with Transparency on that is partly behind other windows never frees resources
-	- ID: 2026112512414281
+- A rig started right after a killed one uses the killed run's display, then loses it
+	- ID: 2026122206074121
 	- Type: Bug
-	- Status: Closed
-		- The behavior passed its check on vm925w. Only the new wording is left to judge: the "Minutes otherwise" help, and the Windows warning on Transparency.
-	- Severity: High
-	- Opened: 20261125-124142
-	- Opened by: CC
-	- Parent ID: 2026112509070667
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: With Transparency on, a window still partly in view is never let go, however long it sits unfocused and quiet. It waits until it's minimized.
-	- Reproduced: 20261125, on vm925w. A window covered but for a strip on its left, unfocused, with the pointer over the other window, logged "kept: on screen, and would go blank" and held its device for 81 s with "Minutes otherwise" at 1.
-	- Possible cause: Built that way since 2026100319134501. With Transparency on the window draws through a composition visual and has no surface of its own, so letting the device go leaves it black. The help for "Minutes otherwise" says so.
-	- Against: the releasing resources design doc, "On Windows with Transparency on, a window in view never lets go".
-	- 20261125: answered, Transparency was on. Go with B: free everything but the device and its swapchain, so the last frame stays up.
-	- Actual cause: A window that would go black without its device kept all of it while in view. Nothing let go of the rest.
-	- Actual fix: In view, such a window lets go of everything but the device and its swapchain after "Minutes otherwise": the glyph atlases, the wallpaper, the scrim, the other renderers, and the CPU caches kept for them. The last frame stays up. A sign of life or a resize brings the rest back on the kept device. Once the window is out of sight, the device and swapchain go too, after "Minutes when hidden". The "Minutes otherwise" help, the Windows warning on Transparency, and the releasing resources design doc say so.
-	- Decisions:
-		- 20261125: A window that kept its swapchain ignores the desktop's repaint requests, since its last frame is still up. Otherwise each move of a window over it would bring everything back.
-		- 20261125: Any resize to a real size brings the rest back, a restore included, since the kept swapchain still has the old size.
-		- 20261125: The hidden wait for what was kept counts from the last sign of life, as for any hidden window. A window idle for long and then covered lets the device go at once, and takes it back when shown, as a minimized one already did.
-		- 20261125: Being shown again is a sign of life only for a window with nothing left on screen. A window that still holds its device or swapchain no longer restarts its wait when shown.
-	- Verified: 20261125 on vm925w, idlebehind with Transparency off and on. With it on, partly in view, the window let go of all but its device and swapchain 60 s after it was covered, in about 2 ms. The strip in view was the same picture 6 s later. A click brought the rest back on the kept device in about 42 ms. Transparency off was as before. With the whole device let go in view instead, the same check failed: the strip went black. The idle unit tests, clippy on the Linux and Windows targets, and the quick run's 5 areas pass.
-	- Swept: every release and rebuild goes through `State::idle_release` and `State::rebuild_gpu`. The release in about_to_wait and its wake both read `State::next_release`. A lost device, the software rendering switch, and a repaint's release all let go of everything, a kept swapchain included. The 2 places that took the device back for a window that would go blank, a repaint and being shown, read `goes_blank`. The heal after a console return only runs while the device is held.
-	- Test case: dfsvf `a_window_that_would_go_blank_keeps_its_swapchain_in_view`, which fails with the old hold put back. `cicd/tests/wingui/idlebehind.ps1` (dfskh), seethru arm, now checks the partial release, the picture in the strip, and the rebuild on the kept device, by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlebehind`.
-		- 20261125: ddga8 `a_window_that_would_go_blank_is_never_let_go_in_view` is commented out, since the answer reverses what it checked. dfsvf replaces it.
-		- 20261125: df4cn `each_hold_on_the_device_names_itself`: a window that would go blank, unfocused in view, was held as "on screen, and would go blank" and now isn't held.
-	- Branch: nov25b-2026112512414281
-	- Commit: 56d07667
-	- Acceptance signoff: Self-closed: the behavior passed dfskh on vm925w, and the 2 help strings read plainly and match it
-	- Closed: 20261125-170447
-	- Closed reason: Done
-
-- Windows: "Minutes otherwise" doesn't sleep resources when SilkTerm is behind other windows
-	- ID: 2026112509070667
-	- Type: Bug
-	- Status: Closed
-		- The rest is in its 2 children: 2026112512414281 (Transparency on, partly covered) waits on UAT for its wording, and 2026112512414302 (fully covered) is Done.
-	- Severity: High
-	- Opened: 20261125-090706
-	- Opened by: JC
-	- Related IDs: 2026111009560100, 2026110609500001, 2026103010083401
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: "Minutes otherwise" doesn't sleep resources when silkterm is behind other windows.
-	- Reproduced: 20261125, on vm925w, with "Minutes otherwise" at 1 and "Minutes when hidden" at 30, read from the file. The window was covered but for a strip on its left by another program's window, which had the focus and the pointer.
-		- Transparency off: it let go 60 s after it was covered, and a click brought it back.
-		- Transparency on: it never let go. The log said "kept: on screen, and would go blank" for the whole 81 s.
-		- winit's Windows backend drops a pointer move to the same place, so a resting pointer doesn't restart the wait there.
-	- Actual cause: With Transparency on, a Windows window that is on screen, even mostly covered, keeps its device by design, since it would go black without it. Windows sends no occlusion events, so a fully covered window counts as on screen too.
-	- Decisions:
-		- 20261125: The design doc's hold for a window in view with Transparency on is a recorded decision, so it isn't changed without an answer. The question is on child 2026112512414281.
-		- 20261125: Treating a fully covered window as hidden is what the "Minutes when hidden" help already says, so it's a bug of its own, child 2026112512414302. It wasn't built in this pass. A window wrongly taken as covered would stop drawing while someone reads it, so it needs a careful build and a run on a real desktop.
-	- Test case: its children's: 2026112512414281: dfsvf `a_window_that_would_go_blank_keeps_its_swapchain_in_view`, which fails with the old hold put back. `cicd/tests/wingui/idlebehind.ps1` (dfskh), seethru arm, now checks the partial release, the picture in the strip, and the rebuild on the kept device, by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlebehind`.; 2026112512414302: dfsm7 `a_window_counts_as_covered_only_with_none_of_it_left` and dfsm8 `a_window_cut_into_too_many_pieces_counts_as_shown`. `cicd/tests/wingui/idlecover.ps1` (dfsmp), new, and `idlebehind.ps1` (dfskh), now also checking a window partly in view is never taken as covered, both by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlecover idlebehind`. About 3 and a half minutes each, so not in the pipeline.
-	- Branch: nov25-2026112509070667
-	- Closed: 20261125-170448
-	- Closed reason: Done
-
-- Does not release resources in tmux and/or muffer
-	- ID: 2026112006320249
-	- Type: Bug
-	- Status: Closed
-	- Stand-in: none (20261120). What's left is what muffer itself writes while idle, and test windows never run muffer. A silent alt-screen app in tmux writes no more than the quiet shell idletmux already covers.
-	- Needs hand testing: No. Checked on b23 with muffer idle in tmux on 20261121.
-	- Severity: High
-	- Opened: 20261120-063202
-	- Opened by: JC
-	- Assigned to: CC
-	- Target version: rc.1
-	- Incorrect behavior: Does not release resources in tmux and/or muffer. (In this case muffer in tmux.)
-	- Notes:
-		- Pre-next-cut.
-		- 20261120: The item's words are the idle release's own, so the work went there. Leaks of memory, file descriptors, threads or child processes when muffer exits or a pane closes weren't measured. muffer itself wasn't run, since test windows never run it.
-	- Reproduced: 20261120.
-		- tmux 3.7 with no config and a quiet shell wrote 87 bytes once a minute: its status line, with the clock's new minute. It wrote nothing else in 130 s, and nothing at all with the status line off.
-		- In SilkTerm under Xvfb, an unfocused window with "Minutes otherwise" at 1 and tmux in front, its clock redrawn every 5 s, logged "wait restarted: output" at each tick. It still held its device at 100 s.
-	- Actual cause: tmux redraws the clock in its status line once a minute with nobody there. Any output in the front tab of a window on screen counted as a sign of life and started the wait over. So a window showing tmux never let go, whatever ran inside it.
-	- Actual fix: Output that only redrew one row the cursor isn't on, and left the cursor where it was, isn't a sign of life. It's drawn while the device is held. A released window keeps its last frame up until a sign of life. The releasing-resources design doc says so.
-	- Decisions:
-		- 20261120: A status line is told apart by what the output changed on screen, from the engine's change tracking, rather than by knowing it's tmux. So a tmux started by hand is covered, and so are GNU screen, a clock in vim, and `watch`.
-		- 20261120: A released window doesn't take its device back for a status line, so its clock stays as it was until a sign of life. The other choice was one frame per tick, as a repaint gets. See the Check entry in questions.md.
-		- 20261120: Output that changes nothing on screen, such as a new title alone, still counts, as before. New lines, a scroll, a progress bar on the cursor's row, and 2 rows or more all still count.
-		- 20261120: A released window stays asleep for a status line tick, as built. Confirmed by JC.
-		- 20261120: The item is about the idle release, not a leak. Confirmed by JC.
-	- Swept: output reaches the idle clock in one place, the wakeup in app.rs, then `note_output`. Nothing read the engine's change tracking before, so reading and clearing it at each wakeup takes it from nobody.
-	- Verified: 20261120. idletmux fails on the build before the fix, where the clock window never let go in 100 s. It passes after: the window let go at 61 s, a tick after that left it let go, and the window whose shell prints inside tmux kept its device. The quick gate passes in all 5 areas.
-	- Test case: `only_a_status_line_redraw_away_from_the_cursor_is_a_status_line` (dfj7p), and `cicd/tests/idletmux/run.bash` (dfj7n), new, in the full run.
-	- Branch: nov20-2026112006320249
-	- Commit: a7e25bfe
-	- Acceptance signoff: JC, 20261121: tested on b23 and marked Done.
-	- Closed: 20261121-093036
-	- Closed reason: Done
-
-- Splitting a pane, or opening a tab from it, runs a script that was opened by double-click again
-	- ID: 2026112016030001
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A window opened with `--open`, such as a script double-clicked on Windows, keeps the script as its pane's command. A split or a new tab from that pane copies the command, so the script runs a second time, without a question. Whatever it changes, it changes again.
-	- Expected behavior: A split or new tab from such a pane starts the default shell in the same folder. A pane started with `--shell` still passes its shell on.
-	- Reproduced: No. Traced from `--open` through the first pane to the split and new tab paths.
-	- Possible cause: `--open` puts the file's run line in the launch shell, and splits and new tabs copy the pane's command.
-	- Origin: c6eaa043, 20260628, for splits copying the command. It became a rerun with `--open` in 9301f8e6, 20260930. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `PaneManager::split`, `inherit_spawn` for a new tab, and any other spawn that reads `pane.command`.
-	- Related IDs: 2026111713374940, a different fault with relative `--open` paths
-	- Notes:
-		- Code review 20261120 item 1.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: confirmed. `--open` sets the launch shell to the file's run line, and `PaneManager::split` and `inherit_spawn` copied the pane's command as it was.
-	- Progress log:
-		- 20261120: fixed. A pane `--open` made is marked, and keeps the file as its command for its label. A split, a new tab, or a command-line pane made from it gets the default shell, in the same folder. A `--shell` pane still hands its shell on. usage.md says so in the `--open` row.
-	- Swept: `PaneManager::split`, `inherit_spawn` (new tab and new tab in tmux), and the command-line layout's split cascade, which now skips a tab's or window's `--open` file too. The other readers of the command, `launched` and `tab_facts`, only name the tab. A new window takes only the folder.
-	- Decisions:
-		- 20261120: the mark sits beside the command rather than replacing it, so the tab still names what the pane ran.
-	- Test case: dfjtj `a_split_or_new_tab_does_not_run_an_opened_file_again`.
-	- Verified: 20261120. dfjtj passes, and fails with the mark ignored in `passed_on` and with `--open` not setting it. The quick gate's format, lint, test and docs areas pass. Not run on Windows, since the change has no platform code.
-	- Branch: nov20b-2026112016030001
-	- Commit: 35175998
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its test passes.
-	- Closed: 20261120-165827
-	- Closed reason: Done
-
-- While scrolled back, new output moves the view, so the text being read slides away
-	- ID: 2026112016030002
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: With the view scrolled back and output still coming, each new line moves the view down a line. The text being read keeps sliding, so the scrollback can't be read while a program prints. glossary.md says the scrollback is kept for reading back. alacritty, kitty, VTE and Windows Terminal keep the view on its text.
-	- Expected behavior: A view that isn't following the bottom stays on the same text while output arrives, until that text is dropped from the scrollback.
-	- Reproduced: No. Traced through the engine's grid scroll and the frame build.
-	- Possible cause: The engine raises its display offset to keep the text still. Each frame then sets it back to the smooth scroll position, which counts from the bottom and isn't moved for output while scrolled back.
-	- Origin: c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
-	- Decisions:
-		- 20261120: JC: a view that isn't following the bottom stays on its text while output arrives, as filed. It stays a High defect.
-		- 20261120: the minimap's count of lines the view hasn't shown stays as it was. Moving it with the view would hide from the map all output that arrives while scrolled back. The map's catch-up is 2026112016030008.
-	- Notes:
-		- Code review 20261120 item 2.
-		- 2026112016030008 has the same root. Nothing counts the lines pushed while scrolled back with a full scrollback.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: confirmed. The engine raises its display offset by the lines that go up, and each frame set it back to the view's place, counted from the bottom, which output didn't move while scrolled back.
-	- Actual fix: while the view isn't following the bottom, each frame moves it up by the lines that went into the scrollback, until it reaches the top. With the scrollback full, the engine's own count of those lines is used, since the depth stays flat there. An ease in flight keeps its course.
-	- Swept: the frame build's grid snap is the only place the grid offset is set from the view. The alt screen has no scrollback, so it can't be scrolled back.
-	- Test case: dfjtz `a_parked_view_stays_on_its_text_while_output_arrives`, dfjv0 `keep_place_shifts_a_parked_view_with_the_text`.
-	- Verified: 20261120. dfjtz passes, with the scrollback full and not. It fails with the fix taken out, and fails at a full scrollback with only the depth's growth counted. dfjv0 passes. The quick gate's format, lint and test areas pass.
-	- Acceptance signoff: Self-closed: the behavior JC chose, red before and green after.
-	- Closed: 20261120-171200
-	- Closed reason: Done
-	- Branch: nov20b-2026112016030002
-	- Commit: 0a5f5823
-
-- An OSC sequence that never ends grows the parser's buffer until memory runs out
-	- ID: 2026111713374900
-	- Type: Bug
-	- Status: Closed
-		- 20261119: The cap is in, and child 2026111714235965 gives the memory back through the vte fork.
-	- Severity: High
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: `printf '\e]2;'; yes` in a pane appends every byte to the parser's OSC buffer with no limit. The memory stays allocated after the sequence ends, until the pane closes. A 500 MB OSC 52 is also buffered whole before the 1 MiB clipboard cap drops it.
-	- Expected behavior: An OSC longer than the largest one the program accepts is cut off, and a large buffer is given back when the sequence ends.
-	- Reproduced: No. It was traced in vte 0.15.0, where the buffer is capped only in the `no_std` build.
-	- Possible cause: vte's `osc_raw` is a plain `Vec` under the `std` feature, which alacritty_terminal turns on.
-	- Origin: The vte dependency, since the first commit, c6eaa043, 20260628. It's the same class as Code review 20260914 item 65, which capped the other parser buffers. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: Every other parser buffer is bounded: CSI params, intermediates, the sync buffer, the title and title stack, and combining marks.
-	- Related IDs: Code review 20260914 item 65
-	- Notes:
-		- Code review 20261117 item 1.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Under its `std` feature, vte 0.15.0 stores every byte of an OSC without a cap, and doesn't free the memory after the sequence ends. The parser is private to alacritty_terminal's event loop.
-	- Actual fix: The PTY tap blanks an OSC's payload past 2 MiB on its way to the parser, so the parser's buffer never grows past that. The sequence still ends where it did and is read cut short, as vte's own `no_std` build does. A 2 MiB cap fits the largest clipboard write that's kept, and matches vte's own sync buffer. Giving the memory back needs vte itself, and is child 2026111714235965.
-	- Decisions: The cap is in the tap rather than in a vte fork, since a fork needs a new repo on the git host first. The tap follows vte's states only as far as entering and leaving an OSC, which every state does the same way, and a fuzz test holds it to vte. Past the cap a byte becomes a NUL, which vte drops inside an OSC. Ending the sequence early with CAN was ruled out, since the rest of the payload would then print as text.
-	- Test case: dfeeg `an_endless_osc_stops_growing_the_parser_buffer` and dfeeh `capped_stream_parses_the_same`.
-	- Swept: vte 0.15.0 caps CSI params at 32, intermediates at 2, OSC params at 16 and the sync buffer at 2 MiB. The tap's own OSC 7 scanner stops collecting at 4 KiB. Title and combining marks are capped in the alacritty fork. No other parser buffer grows with input.
-	- Upstream draft: the vte patch and issue text are in the private upstream drafts, under this ID. It wasn't filed, since vte closed the same report as #151 in 2026-05. The patch is kept for a vte fork branch.
-	- Branch: nov17-2026111713374900
-	- Commit: c298d1a8
-	- Progress log: 20261117: Verified: dfeeg and dfeeh pass. Both fail with the cap made a no-op. dfeeh also fails with the cap left in an OSC after its ESC, and with Escape left early on a C0 control. The quick gate passes. The drafted vte patch passes vte's own tests, and its new test fails without the cap.
-	- Acceptance signoff: Self-closed: the cap is in and tested, and the memory is given back through child 2026111714235965.
-	- Closed: 20261119-071644
-	- Closed reason: Done
-
-- macOS: a character typed with Option is sent to the shell with ESC in front of it
-	- ID: 2026111713374903
-	- Type: Bug
-	- Status: Closed
-	- Needs external testing: On b26, at a shell prompt under `cat -v`, Option+f on a US layout shows "ƒ" with no `^[` in front. With a German layout, if one is set up there, Option+5 and Option+8 type `[` and `{`, and the next keys type as usual. Option+Backspace still erases a word.
-	- Severity: High
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: macOS
-	- Target version: rc.1
-	- Incorrect behavior: On a German layout, Option+5 is `[` and Option+8 is `{`. Typing `[` sends `ESC [`, which starts an escape sequence and eats the next keys. `{` sends `ESC {`. On a US layout, Option+f sends ESC plus ƒ. Most non-US Mac layouts type `@ [ ] { } | \ ~` with Option.
-	- Expected behavior: Option types the character it composes, as in Terminal.app, iTerm2, and alacritty. Option as Meta is a setting.
-	- Reproduced: No. It was traced through winit 0.30.13's macOS key events, but not run on a Mac.
-	- Possible cause: `encode_key` adds the ESC prefix for Alt on every platform. On a Mac, Option composes characters.
-	- Origin: c6eaa043, 20260628. Code review 20260914 found input.rs clean. Item 2026100219240881 fixed the text boxes only. Plausible.
-	- Sweep: Option+arrows send `CSI 1;3D`, which Mac shells don't bind by default. `hotkey_in` and `opens_menu_title` are already off on a Mac.
-	- Related IDs: 2026100219240881
-	- Notes:
-		- Code review 20261117 item 4.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: winit on a Mac reports the character Option composes as the key's text, with Alt held. `encode_key` put ESC in front of any text typed with Alt, so `[` went to the shell as `ESC [`.
-	- Actual fix: On a Mac, a character typed with Option goes to the shell as the text alone. Ctrl+Option and the named keys, such as Option+Backspace and Option+arrows, keep their ESC and CSI forms. Linux and Windows are unchanged.
-	- Decisions:
-		- 20261117: Every Option+character on a Mac drops the ESC, rather than only when the text differs from the plain key. winit's plain key ignores Shift too, so that test would get Option+Shift wrong. Once winit's Option as Alt is on, the text it hands over is already the plain key, and the setting can turn the ESC back on.
-		- 20261117: Option+arrows stay `CSI 1;3D`, as in iTerm2 and alacritty. Terminal.app sends `ESC b` and `ESC f` instead, which a person can bind in the shell.
-		- 20261117: The Option as Meta setting is its own child, 2026111715155480. Until it's done, a Mac doesn't have a way to send Meta with Option+letter.
-	- Swept: The other arms of `encode_key`, the one `encode` caller in `app.rs`, every other reader of the Alt key (mouse report bits, the text boxes, hotkey matching), and `hotkey_in` and `opens_menu_title`, which already skip a Mac. None of them put ESC in front of typed text.
-	- Test case: `option_types_its_character_on_a_mac` (dfegj). It fails with the fix undone, on `[` sent as `ESC [`, and passes with it.
-	- Verified:
-		- The input unit tests on Linux, with the platform passed in.
-		- 20261117: The hosted `mac.yml` run 44214655794 on nov17 at c19866aa passed its tests on macOS arm64, `option_types_its_character_on_a_mac` among them.
-		- 20261118: On b26 at 664f75be, release build, US layout: Option+f typed "ƒ" alone, Option+5 typed "∞" alone, Option+Backspace sent ESC DEL, and the next key typed as usual.
-	- Progress log:
-		- 20261117: The key check on b26 didn't run, since the console was locked. The round's release build there passed.
-	- Branch: nov17-2026111713374903
-	- Commit: 8b8d7703
-	- Acceptance signoff: Self-closed: passed on b26 with a US layout and in the hosted Mac tests. There's no German layout set up there, but the unit test checks `[` from Option+5.
-	- Closed: 20261118-093203
-	- Closed reason: Done
-
-- A settings file with one stray flat key loses its `kept` block when it's converted
-	- ID: 2026111713374901
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A current config.shcl with a `kept:` block, such as theme color changes, gets one line at the left margin, like `rows: 40`. At launch the file is rebuilt from the template, and every `kept.changes.*` and `kept.set_aside.*` line is dropped. The launch says only that the config was converted and the old file kept. Nothing says settings were lost. Deleting the file while the program runs does the same through the regrow path.
-	- Expected behavior: A rebuild keeps every block the program owns, and a conversion that drops lines says so.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `rebuilt_config_text` copies template paths, `themes.*`, monitor sizes and `shells.*`, and drops everything else. `kept.*` was never added to that list.
-	- Origin: The drop branch is from 8553a335, 20261003. The `kept` block is from b043ccbf, 20261009. It's a regression of the class in Code review 20260914 item 1, whose fix added `shells.*` only. Confirmed by trace.
-	- Sweep: Callers of `rebuilt_config_text`: `converted_config_text`, `regrown_doc`, `upgrade`, `unreadable`, `dropped` and `imported_beta1_config`. Only the first 2 and `dropped` can meet a `kept` block.
-	- Related IDs: Code review 20260914 item 1, test dcnw4
-	- Actual cause: The rebuild copied template paths, themes, monitor sizes and the shell list, and dropped every other path. The typo check had its own list of the same subtrees, with `kept.*` in it, and the 2 lists drifted apart. The legacy conversion also threw away the count of what it left behind.
-	- Decisions:
-		- 20261117: The rebuild and the typo check now share one list, `copied_as_is`, so a subtree the check accepts is one a rebuild keeps. The `kept` lines are copied as dotted lines at the end, as themes are. The block's comment line isn't copied.
-		- 20261117: A legacy conversion that leaves a setting behind reports it through the same terminal line and notice as a format conversion that writes a new file, with no new wording. A clean conversion still prints the old line.
-		- 20261117: The regrow path after a delete doesn't report its count. What it leaves is typos and settings written twice, which the launch already named.
-	- Actual fix: `kept.*` goes through the rebuild like `themes.*`. `convert_legacy_config` reports what it left behind.
-	- Swept: Every caller of `rebuilt_config_text` goes through the one branch, so `converted_config_text`, `regrown_doc`, `upgrade`, `unreadable` and `dropped` all keep the block. `imported_beta1_config` ignores the count by an earlier decision. The 3 older tests that convert a flat file with leftovers now hold the config lock, since the conversion now sets the shared notice.
-	- Branch: nov17-2026111713374901
-	- Commit: 2505c845
-	- Test case: dfef3 `a_rebuilt_file_keeps_the_kept_block`, through the conversion, the launch step with its notice, and a save after a delete. It fails with the old rebuild branch, and fails on the notice with the report taken out.
-	- Verified: The backlog quick run passes in all 5 areas, with 1495 unit tests.
-	- Acceptance signoff: Self-closed: the intent was clear and its test passes.
-	- Closed: 20261117-144029
-	- Closed reason: Done
-	- Notes:
-		- Code review 20261117 item 2.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- A lost GPU device on Vulkan, DX12, or Metal freezes the window for good
-	- ID: 2026111713374902
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A Windows driver reset, an NVIDIA Xid, or a resume without saved video memory loses the device. Every later frame fails, and the app backs off to its 2 s cap and retries on the same dead device forever. The window shows its last frame or black while the shell keeps running.
-	- Expected behavior: A lost device is seen, and the window rebuilds its GPU state the way an idle release and wake does.
-	- Reproduced: No. It was traced through wgpu-core 29.0.3, which drops device-lost errors and leaves them to a callback that's never set.
-	- Possible cause: Nothing calls `set_device_lost_callback`. `begin_frame` maps the failure to `NoFrame::Other`. The VRAM sentinel and the console watcher watch only the GL path.
-	- Origin: c6eaa043, 20260628, with the match arms from 4f2fa502, 20261001. Not seen by an earlier round. Plausible.
-	- Sweep: The dialog's own Gfx has the same refused-frame loop, and the warm dialog device can be lost too.
-	- Swept: every device comes from `request_device` in gfx.rs, which now watches it: the terminal's on the native and GL paths, the warm dialog device, and a dialog's cold one (`grep -n request_device source/src`). The terminal, an open dialog, and the warm device each act on it. The notice window is a `DialogWin`, so it has the dialog's handling.
-	- Notes:
-		- Code review 20261117 item 3.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: wgpu reports a lost device only through the device's lost callback, which was never set. Every later frame was refused and retried on the same dead device. A surface that reported Lost was only reconfigured, which wgpu says doesn't mend it.
-	- Actual fix:
-		- Each device gets a lost callback that marks it. The terminal lets a lost device go the way the idle release does and builds a new one at once, or at the reveal when hidden. A surface reported Lost does the same.
-		- An open dialog builds a new device on its own window, letting the old surface go first, since Wayland takes one per window. The warm dialog device is let go when lost and built again.
-		- No frame starts on a device known to be lost, and a frame that ran into the loss counts as refused, so the retry finds it.
-		- `SILK_LOSE_DEVICE=<file>` loses every device made before the file was last touched, at its next frame, for tests.
-	- Decisions:
-		- On the X11 GL path with a dialog up, the terminal waits for the dialogs to close before building again, since there a dialog's context can't outlive the terminal's. Its frames are refused on the 2 s backoff until then.
-		- There's no rebuild after a count of refused frames, which the detail notes listed as a backstop. The loss is now seen directly, and a count would also rebuild under a busy GPU that only times out.
-		- A surface reported Lost rebuilds the whole device rather than only the surface. It's rare, and it reuses the tested release path.
-		- 20261117: Closed without the window run on b26, whose console was locked. The Metal half of it, the lost callback firing, ran in the hosted Mac tests on Metal. The rebuild that follows is the same code that passed on Vulkan and DX12.
-		- 20261117: On vm925w the opaque arm runs on Vulkan, which the app picks there, and only the transparent arm runs on DX12. Both were checked as the app runs them, rather than forcing DX12 for the opaque arm.
-	- Progress log:
-		- 20261117: Reproduced with `SILK_LOSE_DEVICE` before the app's handling was in: frames were refused every 2 s for good with nothing else said. With Settings up, the dialog ended the program, filed as 2026111715110622.
-		- 20261117: A dialog's first new surface on Wayland was a protocol error ("Tearing control object already exists"), since the old surface was still there. The old surface now goes first.
-	- Verified:
-		- 20261117: `a_lost_device_is_seen` and `a_lost_warm_device_is_let_go` fail with the lost callback taken out and pass with it.
-		- 20261117: `cicd/tests/devlost/run.bash` fails 5 of 11 checks with the terminal's handling taken out and passes 11 of 11 with it, on software Vulkan under headless sway.
-		- 20261117: On b23's RTX 3060 Ti through Vulkan under headless sway, the terminal built a new device about 0.15 s after each loss and kept drawing output, and Settings drew on a new device after a key.
-		- 20261117: The quick gate passed (fmt, clippy, tests, scripts, docs), and Windows-target clippy too.
-		- 20261117: On vm925w's RTX 2060 at c19866aa, with Transparency off (Vulkan) and on (DX12): the terminal said it built a new device after each loss, its frames stopped being refused, and output kept changing the picture with no input. With Settings up and Tab pressed, the terminal and Settings each built a new device, Settings drew, nothing panicked, and the program kept running. All 28 checks passed.
-		- 20261117: The hosted `mac.yml` run 44214655794 on nov17 at c19866aa passed build, clippy and tests on macOS arm64, on Metal. `a_lost_device_is_seen` and `a_lost_warm_device_is_let_go` ran there and passed, and neither was among its 2 skips.
-		- 20261117: The window run on b26 was skipped, since its console was locked.
-		- 20261118: On b26's Intel Iris Plus 655 through Metal at 664f75be: the terminal built a new device after a loss and its frames were drawn again. With Settings up, Settings built a new device, and the terminal built one as soon as it was shown again. macOS counted the terminal as hidden under Settings, and a hidden window doesn't draw, so the terminal found the loss late. Nothing panicked. 11 of 12 checks passed, the twelfth being that timing.
-	- Branch: nov17-2026111713374902
-	- Commit: e3085ef1
-	- Test case: `a_lost_device_is_seen` (dfefp), `a_lost_warm_device_is_let_go` (dfefq), and `cicd/tests/devlost/run.bash` (dfeg0), in the pipeline after dlgwl.
-	- Acceptance signoff: Self-closed: passed on vm925w (DX12 and Vulkan) and in the hosted Mac tests on Metal.
-	- Closed: 20261117-173102
-	- Closed reason: Done
-
-- Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
-	- ID: 2026120908410002
-	- Type: Bug
-	- Status: Closed
+	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261209-084100
+	- Opened: 20261222-060741
 	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Related IDs: 2026112016030005
-	- Incorrect behavior: When the shell list gains or loses an entry, the save takes every entry out of the file and writes it again. The comments above and inside each entry go with it, and so do keys typed by hand. The launch scan adds a newly installed shell by itself, so installing a shell is enough.
-	- Expected behavior: Only the entry added or removed changes. design.md says a save keeps the user's comments. The Swept row on 2026112016030005 says the list is rewritten whole only for a reorder.
-	- Reproduced: No. Traced with a file of 2 shells, each with a comment, and a third found by the launch scan.
-	- Possible cause: `write_shells` compares the keys in order, so a list of a different length counts as a reorder.
-	- Origin: 9ab0ea11 or earlier. A gap in the sweep of 2026112016030005, which named the shell list as handled. Confirmed by trace.
-	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
+	- Related IDs: 2026122202470873, 2026120918044456
+	- Target OS: Linux
+	- Target version: rc.2
+	- Incorrect behavior: The test scripts that use `gui-headless.bash` ask it for its status first, and start a display only when there isn't one. For about a second after a run is killed its server is still up. A script started then takes that display, and the server goes away under it. livecfg failed that way, and hung.
+	- Expected behavior: A script started then gets a display that stays up.
+	- Reproduced: 20261222. A startsize run was killed with kill -9 and livecfg started at once on the same number. The status right after a kill says the server is up, with the script from before 2026122202470873 too.
+	- Possible cause: Only the status check is wrong. A plain start at the same moment takes the server over and keeps it (checked), so the scripts could always call start.
+	- Sweep: The 21 scripts under cicd/tests that check the status before they start.
 	- Decisions:
-		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
-		- 20261209: A new entry the list puts above an existing one still rewrites the whole list, since shcl adds a new block at the end. That only happens when this window moved something too.
-	- Notes:
-		- Code review 20261209 item 2.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Confirmed. `write_shells` compared the file's keys with the list's in order, so any change of length read as a reorder, and every entry was taken out and written again.
-	- Actual fix: The list is written again whole only when the entries that stay change order, or a new one would go above an old one. Otherwise a dropped entry's block is removed, a new one is added at the end, and the rest are edited where they are.
-	- Swept: Themes edit in place since 685388af. Monitor sizes set each number in place. The `kept` block is the program's own. The other `write_shells` callers, the launch's regrown file, the 2.x rebuild and the `shell.default` adoption, go through the same check.
-	- Verified: dgdfv failed with the old reorder check and passes with the fix. The backlog quick run passes in all 5 areas.
-	- Branch: dec9-2026120908410002
-	- Commit: fbe120be
-	- Test case: dgdfv `a_new_shell_leaves_the_other_entries_comments_alone`.
-	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
-	- Closed: 20261209-161315
-	- Closed reason: Done
+		- 20261222: rc.2, since it isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
-	- ID: 2026120816532870
+- The removal guards refuse a folder with .. inside its name
+	- ID: 2026122203293612
 	- Type: Bug
-	- Status: Closed
+	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261208-165328
+	- Opened: 20261222-032936
 	- Opened by: CC
-	- Related IDs: 2026120815261697
+	- Related IDs: 2026122203041599, 2026111713374949
 	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- `cicd/cicd.bash --backlog-run-quick scripts --no-container` on dev at a5b4f983.
-	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
-	- Expected behavior: The scripts area passes.
-	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
-	- Actual fix: The 5 calls name their arguments.
-	- Commit: 0506fea6
-	- Acceptance signoff: Self-closed: the scripts area and the quick run pass.
-	- Closed: 20261208-191800
-	- Closed reason: Done
-
-- Docs check fails on 2 plain comments in `covered.rs`
-	- ID: 2026120817235401
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261208-172354
-	- Opened by: CC
-	- Related IDs: 2026120815261697
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
-	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
-	- Expected behavior: The docs area passes.
-	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
-	- Actual fix: Both are doc comments now.
-	- Commit: a62c5157
-	- Acceptance signoff: Self-closed: the docs area and the quick run pass.
-	- Closed: 20261208-191800
-	- Closed reason: Done
-
-- Windows: a window fully covered by other windows isn't treated as hidden
-	- ID: 2026112512414302
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261125-124143
-	- Opened by: CC
-	- Parent ID: 2026112509070667
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: The help for "Minutes when hidden" says it covers a minimized or covered window. On Windows only a minimized one counts. winit sends no occlusion events there, so a window fully covered by other windows waits "Minutes otherwise", and with Transparency on it never lets go.
-	- Requirements:
-		- A window fully covered by other visible windows, or cloaked on another virtual desktop, counts as hidden. It builds no frames and waits "Minutes when hidden".
-		- A window that comes back into view draws again at once, and takes its device back if it would be black without it.
-		- No polling while the window is focused, and no steady wakeups while it's idle.
-	- Reproduced: No. Read from the code and winit's Windows backend, which sends no `Occluded` event.
-	- Note: SetWinEventHook on z-order, location, show, hide, cloak and minimize events, as Chromium's occlusion tracker does, is the likely route. Only a window known to be opaque may count as covering: a layered, no-redirection, cloaked or minimized one doesn't. A fully covered arm in `cicd/tests/wingui/idlebehind.ps1` (dfskh) would test it.
-	- Actual cause: Windows doesn't tell a window it's covered, and nothing worked it out, so only a minimized window counted as hidden.
-	- Actual fix: While the window is unfocused, it works out whether other windows cover all of it, the way Chromium does. Hooks on the desktop's window events (the window in front, moves and resizes by hand, minimize and restore, show, hide and close, z-order, maximize and restore, and virtual desktop moves) say when to look again. The look walks down the windows above this one and takes away each one sure to hide what's under it. Moves are followed only from the programs whose windows cover it. A window on another virtual desktop counts as hidden. A covered window freezes and takes the hidden wait, the same as a minimized one, and comes back through the same catch-up.
+	- Target version: rc.2
+	- Incorrect behavior: With HOST_TEMP as a folder such as `/tmp/a..b`, a run's own folder is refused at the end and stays. The hooks do it too since 2026111713374949.
+	- Expected behavior: Only `..` as a whole part of a path is refused, as in install.bash.
+	- Reproduced: 20261222, with `rundir.bash`'s folder. The PowerShell and Python guards were only read.
+	- Origin: 2026102807494103 and its copies. Reproduced. Finding F37.
+	- Sweep: `saferm.bash`, `saferm.ps1`, `saferm.py`, and `fSafeRm_Under` in `install.ps1`.
+	- Against: The guard's written rule refuses any `..`, so the rule needs the same change.
 	- Decisions:
-		- 20261125: A window never counts as covering when it's layered, click-through, drawn without a redirection bitmap, a tool window, a popup, shaped by a window region, cloaked, minimized, or another of SilkTerm's own. Some popups and borderless windows that do hide it won't count, which only leaves things as they were.
-		- 20261125: A focused window always counts as shown, and nothing is hooked while it has focus, which is the "no polling while focused" requirement.
-		- 20261125: Moves of other windows are hooked only for the programs that cover it, since hooked for every program they come with every pointer move. Each hooked event wakes the loop once, as read from winit's wait, which wakes for accessibility messages. That wasn't measured.
-		- 20261125: The covered area is the client area. A part off screen still counts as showing, so a window half off screen with the rest covered stays shown.
-	- Verified: 20261125 on vm925w, with Transparency off and on. All covered by another program's window, it logged "covered by other windows", took the hidden wait, and let its device go at 61 s. Moved off by that program without the focus changing, it was taken as shown within a second, and with Transparency on it took its device back without a click. Moved to another virtual desktop and back, it was taken as hidden and then as shown. With a strip in view, neither setting was ever taken as covered, and both behaved as before. The unit suite, clippy on the Linux and Windows targets, and the quick run's 5 areas pass.
-	- Swept: the one hidden check, `State::window_hidden`, which both render entry points and the idle release read. The idle release, the freeze and the reveal read only that.
-	- Test case: dfsm7 `a_window_counts_as_covered_only_with_none_of_it_left` and dfsm8 `a_window_cut_into_too_many_pieces_counts_as_shown`. `cicd/tests/wingui/idlecover.ps1` (dfsmp), new, and `idlebehind.ps1` (dfskh), now also checking a window partly in view is never taken as covered, both by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlecover idlebehind`. About 3 and a half minutes each, so not in the pipeline.
-	- Branch: nov25-2026112512414302
-	- Commit: 18a59ece
-	- Acceptance signoff: Self-closed: covering, coming back, and virtual desktops each passed a check on vm925w with both Transparency settings. Nothing is hooked while focused, by construction. The wakeups while covered weren't counted.
-	- Closed: 20261125-132455
-	- Closed reason: Done
+		- 20261222: rc.2, since it isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- An environment variable that isn't valid UTF-8 crashes SilkTerm at launch
-	- ID: 2026112016030003
+- A test run by itself fails where another account made the silkterm temp folder first
+	- ID: 2026122203293588
 	- Type: Bug
-	- Status: Closed
+	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261120-160300
+	- Opened: 20261222-032935
 	- Opened by: CC
+	- Related IDs: 2026122203041627
 	- Target OS: Linux, macOS
-	- Target version: rc.1
-	- Incorrect behavior: One variable with bytes that aren't UTF-8 aborts every launch, `--version` included, with exit 134. `OLDPWD` after a `cd` into a folder with a Latin-1 name is enough.
-	- Expected behavior: SilkTerm starts, and the variable reaches the shell as it was.
-	- Reproduced: Yes, 20261120. `FOO=$'\xe9' silkterm --version` aborted with exit 134.
-	- Possible cause: The shell environment cleanup reads the environment with `std::env::vars()`, which panics on a value that isn't Unicode.
-	- Origin: 393b34ef, 20260821. The fix for 2026111713374941 checked command-line arguments only. Confirmed.
-	- Sweep: Every read of the whole environment, or of one variable, that assumes Unicode.
-	- Related IDs: 2026111713374941
-	- Notes:
-		- Code review 20261120 item 3.
-		- It crashes, so it's on rc.1 by the rule used for Code review 20261117.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Target version: rc.2
+	- Incorrect behavior: With HOST_TEMP unset, a test script or `cargo test` started by hand stops with "Permission denied" when `/tmp/silkterm` is another account's. `arm-smoke.bash` makes its folder on the box the same way.
+	- Expected behavior: Each account gets a folder of its own, as `fRunDir_Base` in `rundir.bash` does.
+	- Reproduced: 20261222, dehwp with a silkterm folder it can't write in. The Rust, Python, and PowerShell helpers were only read.
+	- Origin: fTestDir_Make as rewritten in 2026110514393095. Reproduced. Finding F36.
+	- Sweep: `_testdir.bash`, `_testdir.py`, `_testdir.ps1`, `toolkit::testdir`, `cicd/utility/arm-smoke.bash`.
 	- Decisions:
-		- 20261120: A variable whose name isn't Unicode is skipped by the cleanup, since no listed name can match it. A value that isn't Unicode is compared in lossy form, since only listed names are ever written back.
-	- Actual cause: `sanitize_shell_env` in term.rs read the whole environment with `std::env::vars()`, which panics on the first entry that isn't Unicode. It runs at the top of main, before the arguments are read.
-	- Actual fix: The cleanup reads `vars_os()` through a new `inherited_env`, which skips a non-Unicode name and keeps a non-Unicode value in lossy form. Nothing else in the environment is rewritten, so other variables reach the shell as raw bytes.
-	- Swept: `std::env::vars()` had one caller, in term.rs. There are none in forks/, knobs/ or cicd/. Single reads with `std::env::var` return an error rather than panic on a non-Unicode value, and none unwraps it outside build.rs, which reads cargo's own variables. Those reads treat such a value as unset, such as `SHELL` in shells.rs and in the alacritty fork, which then fall back.
-	- Verified: Before the fix, `FOO=$'\xe9' silkterm --version` panicked in `sanitize_shell_env` with exit 101 on the debug build. Now it prints the version with exit 0. On a private Xvfb, a pane started with `FOO=$'caf\xe9'` and `OLDPWD=$'/data/caf\xe9'` got `FOO` byte for byte and no `OLDPWD`, as designed. dfjva fails with `inherited_env` unwrapping as `vars()` does, and passes with the fix. The backlog quick run passes in all 5 areas, with 1529 unit tests, and clippy is clean for the Windows target. It wasn't run on macOS.
-	- Test case: dfjva `a_variable_that_is_not_unicode_does_not_stop_the_launch`.
-	- Branch: nov20b-2026112016030003
-	- Commit: 118dfd62
-	- Acceptance signoff: Self-closed: reproduced, and the test and a run of the binary fail before the fix and pass after.
-	- Closed: 20261120-172900
-	- Closed reason: Done
+		- 20261222: rc.2, since it isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- With a menu open, a Ctrl or Ctrl+Shift chord picks a menu row, so the copy chord can close the tab
-	- ID: 2026112016030004
+- A shell typed with an unquoted apostrophe is switched off, and the scan doesn't offer the one it finds
+	- ID: 2026122202285307
 	- Type: Bug
-	- Status: Closed
+	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261120-160300
+	- Opened: 20261222-022853
 	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: An open menu takes any typed letter as its accelerator, whatever modifiers are held. Ctrl+Shift+C with the Tabs menu open closes the tab, and with the Panes menu open it closes the pane. Neither asks, so what was running there is gone. Ctrl+Shift+V in the right-click menu splits the pane.
-	- Expected behavior: A letter picks a row only on its own or with Shift. Other chords do nothing in the menu, or close it and run as hotkeys.
-	- Reproduced: No. Traced through the menu key handler.
-	- Possible cause: The menu's letter handling never looks at the modifiers, and winit leaves Ctrl out of the key it reports.
-	- Origin: c6eaa043, 20260628, and ec829224, 20260706. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: Any other place that matches an accelerator letter, such as Settings dropdowns.
-	- Notes:
-		- Code review 20261120 item 4.
-		- On rc.1 since it can end a running program, by the rule used for Code review 20261117.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: The open menu's key handler matched the typed letter against the rows and never read the held modifiers. winit reports Ctrl+Shift+C as a plain "C", so it picked the Tabs menu's Close tab row.
-	- Decisions:
-		- 20261120: A chord does nothing while a menu is open, the first of the 2 readings offered. The menu stays up. Closing it and running the hotkey could close a tab or send a control byte to the shell from a press aimed at the menu.
-		- 20261120: Alt alone still picks a row, beyond the wording's "on its own or with Shift". That keeps Alt+F then Alt+N working with Alt held, as on Windows, and it's the same rule that makes Alt plus a letter open a menu title. Alt+Shift picks nothing, since the pane chords use it, such as Alt+Shift+W.
-	- Actual fix: A letter picks its row on its own, with Shift, or with Alt alone. With Ctrl or Super held (Command on a Mac) it picks nothing. The UI style guide says so under the menu rules.
-	- Swept: The only place a letter is matched to a menu row is the open menu's key handler, which every in-window menu goes through: the bar dropdowns, their submenus, the right-click menu, and the tab rename's menu. The Settings dropdowns and its field menu have no letter keys, and its Alt button keys already need Alt. The macOS menu bar is drawn by macOS.
-	- Test case: `a_ctrl_or_command_chord_picks_no_menu_row` (dfjvn), which walks every menu and letter, and `a_letter_picks_a_menu_row_only_alone_or_with_shift_or_alt` (dfjvm). dfjvn fails with the modifier check taken out.
-	- Verified: The quick gate, all 5 areas, and clippy for Windows.
-	- Branch: nov20b-2026112016030004
-	- Commit: f624b3bb
-	- Acceptance signoff: Self-closed: the intent was clear, and the test failed before the fix and passes after.
-	- Closed: 20261120-173128
-	- Closed reason: Done
-
-- Saving or renaming a theme drops the comments in its block and moves it to the end of the list
-	- ID: 2026112016030005
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A theme's comments, inside its block and on the line above it, are lost when it's saved or renamed in Settings. The block is written again after the other user themes, so the order in the theme dropdown changes too. design.md says a user's comments and grouping survive a save, and theme.rs says a rename rewrites only the name.
-	- Expected behavior: A save changes only the lines that changed. A rename changes only `name`. Comments and order stay.
-	- Reproduced: Yes, 20261120, with the same remove and set steps through the shcl command line on a scratch file.
-	- Possible cause: The theme writer removes the whole block, then writes it again.
-	- Origin: e79a250e, 20260805. Not seen by an earlier round. Confirmed.
-	- Notes:
-		- Code review 20261120 item 5.
-		- On rc.1 since it loses text the user wrote, by the rule used for Code review 20261117.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: `write_user_themes` removed a changed theme's whole block and wrote it again, which took its comments with it and added it after the other themes.
-	- Decisions:
-		- 20261120: G30 rewrites a theme's whole subtree on purpose, so stale colors can't survive. A fix keeps that by removing the keys the theme no longer has, rather than the block.
-		- 20261120: A value that already reads the same is left as written, quotes and case included, since a save never rewrites a value. Any other line under the block goes, a key typed in by hand included, as it did when the block was rewritten.
-		- 20261120: A block shaped so a value can't be set where it is, such as an ANSI list written as a block, is still written again whole. That's checked by reading the theme back.
-	- Actual fix: A changed theme is edited in its block. Each value that doesn't read the same is set, and every other line under the block is taken out. The block's path is quoted the way the file lists it, so a slug such as `80s` is found.
-	- Swept: The shell list edits its entries in place, and rewrites the whole list only for a reorder, on purpose. Monitor sizes are set in place. The `kept` block is the program's own. Deleting a theme still removes its block.
-	- Verified: dfjvz and dfjw0 failed on the old writer and pass with the fix. Switching off the whole-block fallback, or the quoting, makes dfjw0 fail. The backlog quick run passes in all 5 areas, with 1534 unit tests.
-	- Branch: nov20b-2026112016030005
-	- Commit: 130ad220
-	- Test case: dfjvz `a_theme_save_changes_only_its_changed_lines`, and dfjw0 `a_theme_save_drops_what_the_theme_no_longer_has`.
-	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
-	- Closed: 20261120-174609
-	- Closed reason: Done
-
-- A settings file from before shcl 3 that is written new loses renamed and moved settings
-	- ID: 2026111917525263
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261119-175252
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- Write a config with no Format line that shcl can't migrate, such as one with a raw block that never closes, or one with a line that isn't UTF-8.
-		- Put `scroll.inview_tau_ms`, `colors.focus`, `shell.default`, a `window.tab_shows_*` box, or `window.remembered_columns` in it.
-		- Launch.
-	- Incorrect behavior: The file is written new from the template. Each of those settings is left out and counted as lost, and a theme color isn't moved into the theme's changes. Retired settings with nowhere to go are counted as lost too. A pre-nesting file loses `default_shell`, `remembered_columns`, and `remembered_rows` the same way.
-	- Expected behavior: The settings read as they do when the file converts in place. Renamed ones are renamed, and moved ones go to the shell list, the tab text, and the state file. Theme colors are kept as changes to the theme. Retired settings are dropped without being counted.
-	- Reproduced: 20261119, by dfhf6 in a test build. A file with every renamed and retired name counted 17 or 18 settings as lost, where 0 or 1 is right.
-	- Possible cause: `rebuilt_config_text` maps only current names, pre-nesting names, and `CONFIG_CONVERTS`. It never applies `CONFIG_RENAMES`, and it drops every `CONFIG_REMOVED` path before the later launch steps can move it.
-	- Decisions:
-		- 20261119: JC: rc.1. It loses settings, though the old file is kept and the launch says how many it couldn't copy.
-		- 20261119: A rename applies in the rebuild only while the file doesn't have the new name, as the launch's rename does. So `colors.focus` beside `colors.highlight` stays the newer focus color.
-		- 20261119: A retired setting that a later launch step moves is kept in the new file as a dotted line, before the footer, so that step moves it as it does after a conversion in place. Any other retired setting is dropped there.
-		- 20261119: A pre-nesting file's `colors.focus` now goes to `colors.highlight` too, since the rename came after the nesting. 2 tests that asserted `focus: "#abcdef"` after a pre-nesting conversion now assert `highlight: "#abcdef"`: `legacy_config_converts_with_values_kept` and `pipeline_convert_migrate_backfill_on_disk` (daq6c).
-	- Actual cause: The rebuild never applied the renames, and it dropped every retired setting before the later launch steps could move it, counting the nested ones as lost.
-	- Actual fix: `rebuilt_config_text` puts a renamed setting under its new name, keeps a retired one that is moved later for the step that moves it, and drops the rest without counting them. The state paths are one list, `MOVED_TO_STATE`, shared with `move_state_out`.
-	- Swept: Every caller of `rebuilt_config_text` goes through the one change: `upgrade`, `unreadable`, `dropped`, `converted_config` for pre-nesting files, `regrown_doc` and `imported_beta1_config`. `regrown_doc` reads text the renames already ran on. `imported_beta1_config` now leaves beta1's remembered size for the state move, where it was dropped before. `migrated_text` uses the same `retired` check.
-	- Verified: dfhf6 failed with its 3 gap entries for this item taken out, counting 17 and 18 lost, and passes with the fix. dfhga fails with the rename and the retired carry turned off, and passes with them. The backlog quick run passes in all 5 areas, with 1521 unit tests.
-	- Test case: dfhf6 `every_old_setting_upgrades_the_same_from_every_format`, with this item's 3 `KNOWN_GAPS` entries removed, and dfhga `a_file_written_new_renames_and_retires_as_a_launch_does`.
-	- Branch: nov20-2026111917525263
-	- Commit: f36ae382
-	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
-	- Closed: 20261119-183538
-	- Closed reason: Done
-
-- Pressing OK again after the "config is open elsewhere" refusal saves nothing
-	- ID: 2026111713374904
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: Linux
-	- Target version: rc.1
-	- Incorrect behavior: Another program has config.shcl open. A change made in Settings is refused on OK, and the dialog stays open to try again. The other program closes, OK is pressed again, and the dialog closes with nothing written. The value lasts only for the session. Value-row reverts are lost too.
-	- Expected behavior: A retry writes the same changes the first OK tried to write.
-	- Reproduced: 20261117 on b23, by a unit test that holds the file open from a child process, with the old retry put back. The retry wrote nothing.
-	- Possible cause: `apply_dialog_settings` calls `commit_baseline()` even when the write was refused, so the retry finds no change.
-	- Origin: 1d12aa3a, 20260629, then a283cb39, 20260713, which added the busy check. It's a regression of the closed old-format item "Config file rewriting is proving problematic". Not seen by an earlier review. Confirmed by trace.
-	- Sweep: `commit_baseline` doesn't have any other caller.
-	- Related IDs: Old-format item "Config file rewriting is proving problematic", closed 20260713
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: The live baseline still moves on every Apply, rather than only after a write as the possible cause suggests. A second baseline for the file is kept instead. The live one tells a pick made in the dialog from a remote switch made since. The save's shell list also comes from the live list, so going by `shells_to_save`, holding back only the live baseline would still lose a shell edit.
-	- Notes:
-		- Code review 20261117 item 5.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: The Apply after a refused write diffed against the values the first Apply had applied live, so it found no change. Going by the code, a shell list edit was lost the same way, since the save takes the list's baseline from the live list, which the first Apply had already changed.
-	- Actual fix: When a write doesn't go through, the dialog keeps the baseline the file still has, and the next Apply's save diffs against it. The dialog still moves its live baseline on every Apply. A dialog holding such a change counts as changed, so another window's save doesn't replace what it shows, and a shell scan or a window resize is folded into that baseline too.
-	- Swept: `commit_baseline` has its one caller in `apply_dialog_settings`. `persist` callers outside Settings (window size, zoom, ratings, shells at launch) save their own diffs each time and don't keep a baseline. Hotkey reverts were already kept until a write went through.
-	- Test case: `ok_again_after_a_busy_save_writes_the_same_changes` (dfegz). It failed with the retry diffing against the applied values, at the check that the edit was written, and passes now.
-	- Verified: The backlog quick run passes in all 5 areas, with 1500 unit tests. clippy is clean for Windows.
-	- Branch: nov17-2026111713374904
-	- Commit: 95f85d8b
-	- Acceptance signoff: Self-closed: the retry's test fails without the fix and passes with it.
-	- Closed: 20261117-153635
-	- Closed reason: Done
-
-- Settings: Left or Right at the end of a closed dropdown drops a theme's color changes
-	- ID: 2026111713374905
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: Theme SilkTerm with one edited color shows "SilkTerm *". With the Theme box focused, Left at the first option snaps the colors back and drops the changes, and the next OK removes them from the file. Left on Function at "Distance field" turns Text scrim on. Left on Fit at "Stretch" turns Wallpaper on. The box shows no change in any of these.
-	- Expected behavior: A key that can't move the choice does nothing.
-	- Reproduced: 20261117, by test. dfehc and dfehd fail on the code before the fix.
-	- Possible cause: `key_horizontal` calls `set_radio` with the clamped index even when it equals the current one. `Model::set` drops theme changes and turns on the parent setting on any set.
-	- Actual cause: `key_horizontal` and `step_slider` set the value even when the press can't move it. Any set counts as a change, which drops a theme's changes, turns the row's switch on, and lifts the automatic mark.
-	- Origin: e79a250e, 20260805, with 3a052615, 20261009, which made a set drop changes. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `step_slider` at either end calls `set_f32` with the same value. Up at the top of Font size turns "Use system size" off, and Columns or Rows at the top turn Remember size off. Picking the same option again from an open popup is a recorded behavior and stays.
-	- Swept: the Radio and Dropdown arms of `key_horizontal`, and `step_slider`, which Left, Right, Up and Down all go through. The other `set_radio` and `set_f32` callers are picks by hand and stay as they are: a popup option, a click on a radio, a slider drag, a typed number, and the theme buttons. dfehc walks every slider, radio and dropdown at both ends.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: An open number box is still refreshed on a press at the end, so a typed number past the end gives way to the value, as before.
-		- 20261117: A click on the radio already picked still sets it, like the popup's same pick.
-	- Actual fix: A press at the end of a closed dropdown, a radio row or a slider does nothing. The value is set only when the step moves it.
-	- Notes:
-		- Code review 20261117 item 6.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Branch: nov17-2026111713374905
-	- Commit: b889657c
-	- Test case: dfehc (every slider, radio and dropdown at both ends, with its switch off, changes nothing), dfehd (the theme box at both ends keeps an edited color). dfehc fails at "Function, falloff" with the dropdown check taken out, and at "Opacity %" with the slider check taken out. dfehd fails with the dropdown check taken out. The automatic mark case isn't pinned, since the desktop's size would have to be at the top.
-	- Verified: 20261117, the quick gate (fmt, clippy, 1503 unit tests, scripts, docs).
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after.
-	- Closed: 20261117-155300
-	- Closed reason: Done
-
-- A setting written twice in the file can't be changed or reverted from Settings, and OK closes as if it saved
-	- ID: 2026111713374906
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A key written twice reads as its default, with a warning on stderr. Changing it in Settings fails inside the write and is reported only on stderr, and OK closes the dialog anyway. The next launch is back at the default. Revert edits only the last copy, so the setting then reads as the first copy's value.
-	- Expected behavior: Settings writes one copy and removes the others, as the rating line already does, or refuses the save with a notice.
-	- Reproduced: No. It was traced, and the shcl CLI shows that a set on a doubled path fails with "matches multiple instances".
-	- Possible cause: `edit_setting_lines` keeps only the last active line per path. `persist` ignores a `SetStatus::Multiple`. `place_rating_line` handles the same case correctly.
-	- Origin: 9f26b242, 20261003, 5a861038, 20261106, and b043ccbf, 20261009. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `disabled_text` shares `edit_setting_lines`. `persist_state` and `keep_tested` on the state file stop updating the window size when a key is doubled there.
-	- Actual cause: shcl refuses to set a path that matches more than one copy, and the program's setters only printed that refusal, so the save wrote the file unchanged and reported success. The line edit for a revert or a cleared box kept only the last active line per path, so the first copy stayed in force.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: The fix takes the first of the 2 expected outcomes. A write keeps the first copy with the new value and removes the later ones, as the rating line does. Refusing the save would leave the user to fix the file by hand for a value they just chose.
-		- 20261117: A comment above a removed copy moves above the kept one, rather than going with the line.
-		- 20261117: A revert or a cleared box acts on the first copy and removes the later ones, rather than commenting them out, so the file doesn't keep stale copies of the value.
-		- 20261117: Other refusals from a setter are still printed only, and the save still counts as written. The doubled copy is the only refusal the trace found that a user's file can cause.
-	- Actual fix: Every program write to the config or the state file goes through one helper, which on a doubled path removes the later copies and sets the value again. The line edit collects every active line per path, edits the first and drops the rest.
-	- Swept: Every setter call in `persist`, `persist_state`, `keep_tested`, and the shell, theme, key and monitor writes goes through the one helper. `reverted_text` and `disabled_text` share `edit_setting_lines`. The rating line already handled it. The other bare shcl setters in config.rs write a fresh document or the rating, which can't have a doubled line.
-	- Test case: dfehx `a_setting_written_twice_is_written_once` (line edits and a write, in one block and across a block written twice, with a note between the copies) and dfehy `a_save_over_a_setting_written_twice_sticks` (a Settings save, a revert, and the state file's window size and machine test pick). Both fail with the old setter and line edit, and dfehy's revert check fails with the old line edit alone. Both pass now.
-	- Verified: The backlog quick run passes in all 5 areas, with 1505 unit tests.
-	- Branch: nov17-2026111713374906
-	- Commit: d9036094
-	- Acceptance signoff: Self-closed: the intent was clear and its tests fail without the fix and pass with it.
-	- Closed: 20261117-160452
-	- Closed reason: Done
-	- Notes:
-		- Code review 20261117 item 7.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- A failed pull in the pipeline leaves all uncommitted work in a git stash, with no word of where it went
-	- ID: 2026111713374907
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: cicd-win.ps1's publish and stage 0 of both pipelines stash the tree, including untracked files, then pull. When the pull fails, the run dies and the tree is left at HEAD. Every edit is only in `stash@{0}`, and nothing names it. A second failed run stacks another stash.
-	- Expected behavior: A failed pull pops the stash before stopping, a leftover stash stops the run before it starts, and a failed pop names the stash.
-	- Reproduced: 20261117, by dd5np on the old `cicd.bash`, where a failed pull left the edits only in the stash.
-	- Possible cause: These are copies of the publisher's stash, pull, and pop sequence from before Code review 20260914 item 74 fixed it there.
-	- Origin: f80e5654, 20260715, and 96da7106, 20260722. Code review 20260914 item 74 fixed the shared publisher only. Confirmed by trace.
-	- Sweep: n8git_backup-and-publish already has the fix. There isn't any other `stash push` under cicd/ or utility/.
-	- Related IDs: Code review 20260914 item 74
-	- Actual cause: Both pipelines ran the pull under fail-fast with nothing to catch it, so a failed pull ended the run between the stash and its pop. A failed pop ended it the same way, with git's own message only. Nothing checked for a stash an earlier run had left.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: A leftover `auto-stash` stops stage 0 in both pipelines, and also the Windows publish, since `-NoSync` skips stage 0. With `--no-sync`, `cicd.bash` relies on the publisher's own check, which comes after the build.
-		- 20261117: The leftover check stops a run with a clean tree or no upstream too. A build past it would leave the stashed work out of what gets published.
-		- 20261117: A failed pop names `stash@{0}` and says to keep it, without listing the untracked files left out, as the publisher does. That listing is 30 lines of git plumbing to copy into 2 more places.
-		- 20261117: The sync test now runs the stage under `cicd.bash`'s own shell options. In a command substitution it ran without fail-fast, so a failed git call went on, and the bug didn't show.
-	- Actual fix: Stage 0 in both pipelines and the Windows publish pop the stash before stopping on a failed pull, name the stash when a pop fails, and stop when an earlier run's `auto-stash` is still there. `cicd-win.ps1` does this in one place for both callers.
-	- Swept: `n8git_backup-and-publish` already had the fix. `grep -rn 'stash push'` finds no other site under `cicd/` or `utility/`, outside the copies under `forks/`.
-	- Test case: dd5np `cicd/tests/sync/run.bash` (a failed pull, a failed pull with a failed pop, a leftover stash, and a failed pop after a good pull) and dd5nw `cicd/tests/cicd-win/_lift.ps1` (the same through the lifted helpers, and that stage 0 and publish call them). dd5np's new checks fail on the old `cicd.bash`, with the work left only in the stash, and dd5nw can't lift the helpers from the old `cicd-win.ps1`. Both pass now.
-	- Verified: dd5np and dd5nw pass, and the backlog quick run passes in all 5 areas.
-	- Branch: nov17-2026111713374907
-	- Commit: 8a1c919e
-	- Acceptance signoff: Self-closed: the intent was clear and its tests fail without the fix and pass with it.
-	- Closed: 20261117-161712
-	- Closed reason: Done
-	- Notes:
-		- Code review 20261117 item 8.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- A held tab close button closes a different tab when a background tab closes during the press
-	- ID: 2026111713374908
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: There are tabs A, B, and C. The close button on B is pressed and held. A's shell exits and A closes, so C moves into B's place. On release C closes, and its programs are ended without a question. The double-click and hover tip state point at the wrong tab too.
-	- Expected behavior: A tab closing under a held press cancels the press.
-	- Reproduced: No, but it was traced. The pointer is over the new tab's close box whenever tabs are at their natural width.
-	- Possible cause: `close_tab_at` cancels a rename but leaves `tab_close_arm`, `tab_dbl`, `tab_hover` and the tab tip, which are all kept by position. `forget_tab_pointer()` exists for this and is called on insert only.
-	- Origin: ff7c5829, 20260723. 75ebca3c, 20261005 fixed the insert side only. It's the same class as Code review 20260914 item F50, fixed for menus only. Confirmed by trace.
-	- Sweep: `Tabs::move_active` also moves tabs without clearing that state.
-	- Related IDs: 2026100513581812, Code review 20260914 F50
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: A close anywhere in the strip drops the hold, rather than only one left of the held tab. That's what the item asks, and a tab closing during a press is rare enough that the simpler rule costs nothing.
-	- Notes:
-		- Code review 20261117 item 9.
-		- Detail: `detail_backlog.md`, under this ID.
-		- The drop wasn't tried in a real window. It's the same call adding a tab already makes.
-	- Actual cause: Closing a tab and moving one with the hotkey both left the pointer's hold on the old position.
-	- Swept: every place in the window code that changes the tab order: adding a tab, closing one, and the move-tab hotkey. The kept labels compare what they show, so they follow their tab.
-	- Actual fix: Closing a tab and moving one now drop the held close button, the double-click and the hover tip, as adding a tab already did.
-	- Branch: nov17-2026111713374908
-	- Commit: 0f025ca1
-	- Test case: dfejm `tab_reorder_drops_pointer_state`. It fails with the drop taken out of the close, and again with it taken out of the move.
-	- Verified: 20261117, the quick gate (fmt, clippy, 1506 unit tests, scripts, docs).
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its test fails before the fix and passes after.
-	- Closed: 20261117-162600
-	- Closed reason: Done
-
-- A window resized past the GPU's largest texture size crashes
-	- ID: 2026111713374910
-	- Type: Bug
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A window manager, or a drag across monitors, makes the window wider or taller than the device's texture limit, 8192 on some older Intel and Mali parts and 16384 on most cards. The surface or the offscreen texture is refused, and wgpu's default error handler ends the process.
-	- Expected behavior: The window can't grow past the limit, or draws at the limit when it does.
-	- Reproduced: 20261117 on b23, in software on a private X display and on headless sway. A resize past 16384 ended the program at the offscreen texture on X11 and at the surface on Wayland, with or without a window manager.
-	- Possible cause: `fit_px` limits only the sizes the app asks for. The Resized path passes the window size straight to `Gfx::resize`. No error handler is set outside tests.
-	- Origin: c6eaa043, 20260628, last changed a44e556f, 20261004. The clamp for the app's own sizes is 7d8ccbef, 20261006. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `Scrim::resize` makes layers at the surface size. Dialogs are held by their own caps, and the wallpaper by its 4096 edge.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it crashes. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: The fix does both halves of the expected behavior. A max size hint keeps the window within the limit where the window manager heeds it, as xfwm4 does. The surface clamp handles the ones that don't, and sway's tiling, where the window is bigger than what is drawn.
-	- Notes:
-		- Code review 20261117 item 11.
-		- Detail: `detail_backlog.md`, under this ID.
-		- The Windows and macOS paths weren't run. On those a window larger than the screen is rare, and the same hint and clamp apply.
-	- Actual cause: Only the sizes the app asks for were held to the limit. A size the window manager gave went straight to the surface, the offscreen texture and the scrim layers, and wgpu ends the program on a refusal.
-	- Actual fix: The window asks the window manager to keep it within the limit, again after each device rebuild. The surface is held at the limit whatever the window's size, at creation and at each resize, and the scrim and the layout follow the surface, so the grid fits what is drawn. Past the limit the rest of the window isn't drawn.
-	- Swept: `Gfx::resize` and both surface setups, GL and native, handle every window, dialogs included. The scrim now takes the surface's size at launch and at each resize. Other textures at the window's size read the surface's size. Dialogs and the wallpaper keep their own caps.
-	- Test case: `cicd/tests/oversize/run.bash` (dfek4). It failed 6 of 7 checks on the old build and passes with the fix.
-	- Verified: The backlog quick run passes in all 5 areas. clippy is clean for Windows. The new test was run both ways.
-	- Branch: nov17-2026111713374910
-	- Commit: b1e1924c
-	- Acceptance signoff: Self-closed: reproduced, and the test fails without the fix and passes with it.
-	- Closed: 20261117-164510
-	- Closed reason: Done
-
-- X11: check a window on another desktop lets go under KWin
-	- ID: 2026120915501138
-	- Type: Task
-	- Status: Closed
-	- Severity: Avg
-	- Opened: 20261209-155011
-	- Opened by: CC
-	- Related IDs: 2026120908410001, 2026120815261697
-	- Target OS: Linux
-	- Target version: rc.1
-	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
-	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
-	- Test environment: kwin_x11 6.3.6 on Xvfb in a Debian 13 container, compositing on through OpenGL with software rendering, 2 desktops
-	- Verified: 20261209, with the round branch's debug build, 3 printing windows, waits of 1 and 240 minutes. A window sent to the second desktop stayed mapped, logged "on another desktop", and let go 60 s later. Brought back, it logged "seen again" and took its device back. A window left on the current desktop kept its device past 80 s. Once the current desktop was switched away from it, it stayed mapped, logged "on another desktop", let go 61 s later, and took its device back once switched back. A minimized window let go at 60 s.
-		- Control: a build with the KWin name check made to never match failed 4 of those checks. Neither window on another desktop let go.
-	- Decisions:
-		- 20261209: Not added to the pipeline. It needs kwin_x11 in an image of its own, about 1.1 GB, and takes about 3 minutes, as with 2026120816385516. The check is `kwinx11/run.bash` in the private tools folder.
-	- Note: 20261209, KWin 6.3 here unmapped a minimized window, so it logs "unmapped, as on another desktop" rather than "minimized". It lets go on time either way.
-	- Test case: none in the pipeline, per Decisions. The private tools folder's `kwinx11/run.bash`, 11 checks, by hand.
-	- Branch: dec10-2026120915501138
-	- Acceptance signoff: Self-closed: every case the item names passed under KWin with the stand-in it names, and the control failed. No code changed.
-	- Closed: 20261209-184200
-	- Closed reason: Done
-
-- Wayland: check a hidden window lets go on GNOME and KDE
-	- ID: 2026120816385516
-	- Type: Task
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261208-163855
-	- Opened by: CC
-	- Parent ID: 2026120815261697
-	- Target OS: Linux
-	- Target version: rc.1
-	- Requirements:
-		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
-	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
-	- Test environment: headless gnome-shell 49.10 (mutter 49.8) and kwin_wayland 6.7.6 with its virtual backend, in a Fedora 43 container, with software rendering
-	- Verified: 20261209, with the round branch's debug build, 3 printing windows per desktop, waits of 1 and 240 minutes. On both GNOME and KDE, a minimized window and one moved to the second workspace each logged "occluded, as the desktop says" within 3 to 6 s and let go 60 s after it. Brought back, each logged "no longer occluded" and took its device back. A window left on screen stayed unoccluded until the screen was locked, then logged it and let go 60 s later. On GNOME the check made the shell's own lock screen, since with no display manager the shell doesn't make one.
-	- Decisions:
-		- 20261209: Not added to the pipeline. It needs gnome-shell and KWin in an image of their own, about 630 MB, and takes about 3 minutes per desktop, which is past what a full run may add. The check is `wlsuspend/run.bash` in the private tools folder.
-	- Test case: none in the pipeline, per Decisions. The private tools folder's `wlsuspend/run.bash`, 11 checks per desktop, by hand.
-	- Branch: dec9-2026120816385516
-	- Acceptance signoff: Self-closed: every case the item names passed on both desktops, with the stand-in it names. No code changed.
-	- Closed: 20261209-170304
-	- Closed reason: Done
-
-- Release notes: downloads table at the top, under `## Downloads`
-	- ID: 2026120818220132
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261208-182201
-	- Opened by: JC
-	- Related IDs: 2026120816594834
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
-	- Decisions:
-		- 20261209: The changelog section moves to the end, under a new `## Changes` heading. Without it the changelog's own `### Added` and `### Notes` read as parts of Downloads. Questions has a `Check:` entry for it.
-		- 20261209: The other downloads, checksums, build and README lines stay with the table, in that order, before the changes.
-	- Progress log:
-		- 20261209: The private release copies the public notes, so its release test now looks for the table first and the changes last too (silkterm-private ded5ab3).
-	- Verified: 20261209, the release notes test passes, and 8 of its checks fail against the old script. silkterm-private's release test passes with the new script. The backlog quick run passes.
-	- Swept: release.bash is the only public caller, and silkterm-private's release.bash the only other one. design.md's Delivery line now says the table comes first.
-	- Branch: dec9-2026120818220132
-	- Commit: 9c60b7d9
-	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline. silkterm-private's dgc5c checks the same order.
-	- Acceptance signoff: Self-closed: the test checks the order, and a by-hand check needs a real release.
-	- Closed: 20261209-171500
-	- Closed reason: Done
-
-- Release notes: downloads table at the bottom, with a row per OS and Linux flavor
-	- ID: 2026120816594834
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261208-165948
-	- Opened by: JC
-	- Assigned to: CC
-	- Related IDs: 2026100408214205
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- Note going forward: Add a table at the bottom of the release notes:
-			- Rows: OS and flavor (e.g. Windows, macOS, Linux - Debian/Ubuntu flavor, Linux - Redhat/Fedora flavor, Linux - any, etc.)
-			- Columns: Architecture
-	- Decisions:
-		- 20261208: No macOS row, the same as the 20261004 item. The release has no macOS download.
-		- 20261208: The table has a "Downloads" heading, so it doesn't read as part of the changelog's last section.
-	- Progress log:
-		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
-		- 20261208: A file can be given as a URL, which is linked as it is, and a caller can add rows to the table.
-	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
-	- Branch: relnotes
-	- Commit: e6353b7
-	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline.
-	- Acceptance signoff: Self-closed: the test checks the table, and a by-hand check needs a real release.
-	- Closed: 20261208-165948
-	- Closed reason: Done
-
-- CICD: build ARM64 only under `--long`, and when backlog work needs it
-	- ID: 2026120816441000
-	- Type: Task
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261208-164410
-	- Opened by: JC
-	- Assigned to: CC
-	- Target OS: Linux, Windows
-	- Target version: rc.1
-	- Requirements:
-		- Going forward, only build ARM64 versions with `cicd.bash --long` and equivalents, and as needed for backlog work - but not bare `cicd.bash`. Make script and/or code changes necessary, and fake tests if necessary, but don't run through whole builds to validate so that this request doesn't take too long.
-	- Actual fix: `cicd.bash` builds and packages ARM64 only under `--long`, `--slow`, or the new `--arm`, which is for backlog work that needs it. `--no-arm` still drops them, under `--long` too, and the last of `--arm`, `--no-arm`, and `--quick` wins. `cicd-win.ps1` does the same with `-Long` and `-Arm`, and `-Wsl` hands `--arm` on. The plan says what adds them. `release.bash` refuses a release whose ARM64 binaries are missing, since a plain full run no longer builds them. build.md says so.
-	- Decisions:
-		- 20261208: `--merge-gate` and `--backlog-run-full` follow the default run, so they leave ARM64 out unless `--long` or `--arm` is given.
-	- Verified: 20261208. The flag tests for cicd.bash, cicd-win.ps1, the release check, packaging, and the container pass, and the new default was broken on purpose to see them fail. Each flag mix was planned with `--list`. No build was run, as asked.
-	- Branch: arm-opt-in
-	- Acceptance signoff: Self-closed: the flag and plan tests cover each mix, and no build path changed.
-	- Closed: 20261208-170500
-	- Closed reason: Done
-
-- Demo: the cursor should go to 50% width when the cursor size and animation change
-	- ID: 2026092812581720
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20260928-125817
-	- Opened by: JC
-	- Assigned to: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- When changing the cursor size and animation, change to 50% width.
-	- Progress log:
-		- 20261022: The cursor scene now goes from the full block to a 50% wide one, with the phase animation, in place of the 25% bar. `cursor.size.width` is a percent of the cell. `script.txt` says the same. The gif isn't re-recorded, per the decision below.
-		- Verified: the demo test drives the cursor scene and finds width 50 and the phase animation. It failed with the old 25, and passes now. The Python lint is clean on both files.
-		- Swept: `script.txt`, the recorder's config comment, scene comment and history, and the docs. Only the cursor scene sets the width on camera. The starting config still has the 100 block.
-		- 20261023: The demo recorder test (dcrxy) passed in the full run at 2da75a7.
-		- 20261126: The gif was recorded again for beta4. Its cursor scene goes from the block to a half-width bar, with the phase animation.
-	- Decisions:
-		- 20260928: Held for the release, with the other demo recorder change.
-	- Branch: rnd1022
-	- Test case: `cicd/tests/demo/run.py`, "the cursor scene narrows the cursor to half width".
-	- Acceptance signoff: Self-closed: the beta4 gif shows the cursor at half width.
-	- Closed: 20261126-104500
-	- Closed reason: Done
-
-- Settings, Keyboard tab: when a key mapping already exists, clear the other one that the new one conflicts with
-	- ID: 2026112316112356
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261123-161123
-	- Opened by: JC
-	- Assigned to: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- Settings/Keyboard tab: When a key mapping already exists, clear the other one that the new one conflicts with.
-	- Notes:
-		- Pre-next-cut.
-	- Progress log:
-		- 20261125: A chord pressed on the Keys tab now comes off any other hotkey that has it, by default as well as set. That hotkey is saved with what it has left, or "none" when nothing is left, and its row says where the chord went. Before this, a chord another hotkey had only by default was left for the launch to take, so the file kept the clash and every launch reported it.
-	- Decisions:
-		- 20261125: This replaces the 20261003 decision on 2026100307252506 that a chord another hotkey has by default is taken from it the way the file takes it.
-		- 20261125: Only the chord comes off. A hotkey with 2 chords by default, such as Close tab with Ctrl+Shift+W and Ctrl+F4, keeps the other one.
-		- 20261125: Reverting the row that took a chord doesn't give the chord back. The row that lost it keeps its new value until its own revert arrow is used. This was already so for a chord taken from a set value.
-		- 20261125: A clash already in the file is still shown on both rows when Settings opens, and the next press of that chord settles it.
-	- Swept: `set_hotkey` is the only place the dialog changes a hotkey. Its other callers in tests set chords nothing else has. The uiux style guide's Keys tab line was updated. design.md and the split panes design don't describe a clash.
-	- Verified: The quick gate passed in all 5 areas. dfsn8 failed with the old lookup put back, and passes with the fix.
-	- Branch: nov25-2026112316112356
-	- Commit: 359bc391
-	- Test case: `a_pressed_chord_comes_off_a_hotkey_that_had_it_by_default` (dfsn8).
-		- 20261125: `a_chord_another_hotkey_had_is_said_on_both_rows` (ddev1): the Close pane note goes from "took Ctrl+Shift+W from Close tab" to none, and Close tab is no longer at its default. The old asserts are commented out beside the new ones.
-		- 20261125: `a_hotkey_set_in_settings_saves_as_a_hand_edit_would` (ddev4): the saved file has 2 hotkey lines on Linux, not 1, since close_tab is saved with Ctrl+F4. The hand edit and the revert cover both lines.
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its test failed before and passes after.
-	- Closed: 20261125-133534
-	- Closed reason: Done
-
-- macOS: Create a setting to use Option as Meta in the terminal
-	- ID: 2026111715155480
-	- Type: Feature
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261117-151554
-	- Opened by: CC
-	- Parent ID: 2026111713374903
-	- Target OS: macOS
-	- Target version: rc.1
-	- Requirements: A setting, off by default, that makes Option send ESC plus the plain key, as Terminal.app's "Use Option as Meta key" does. With it off, Option types the character it composes. It can be left only, right only, or both, as iTerm2 and alacritty offer. It applies to open windows when changed.
-	- Note: Since the parent's fix, Option+letter on a Mac doesn't send Meta at all, so a Meta binding in emacs or readline needs this setting.
-	- Note: winit's `with_option_as_alt` and `set_option_as_alt` make it report the plain key with Alt held. `encode_key` then has to add the ESC again, which its `mac` flag turns off today.
-	- Progress log:
-		- 20261118: `keys.option_as_meta` in the config file takes off, left, right, or both. Use as Meta under a new Option key group on the Keys tab sets it, in the Mac build only. A window sets winit's Option as Alt from it at launch and again whenever the setting changes, from Settings, Reload config, or another window's save. The key encoder adds the ESC back for a press winit hands over as the plain key.
-		- 20261118: The Settings row needed a Mac-only row flag, `macos:`, kept by test builds the way `windows:` rows are.
-		- 20261118: The b26 key check is in the private tools folder as b26_optmeta.bash. It sends left and right Option+f as CGEvents with the side's device flag, under Left, then Off, then Both, each read live through `silkterm --reload-settings` from the window's own shell. The hosted mac.yml run 44372722100 on 81d86b94 ran dffm4 to dffm7.
-		- 20261118: Verified: hosted mac.yml run 44372722100 on nov18 (81d86b94) passed, 1490 tests, 0 failed, 0 filtered, so dffm4 to dffm7 ran and passed on macOS arm64. Only the b26 key check is left.
-		- 20261118: Renamed, as JC approved: `keys.option_as_alt` in the config file, the same name alacritty, kitty and Ghostty use. On the Keys tab the row is Option key, with Types special characters, Left acts as Alt, Right acts as Alt, and Both act as Alt, under a Keyboard heading. Most Mac users don't know the word Meta.
-		- 20261118: dffm7's pinned labels changed with the rename: the heading from Option key to Keyboard, and the choices from Off, Left, Right, Both to the 4 new ones. Its other checks are as they were.
-		- 20261118: Verified: the quick gate (fmt, clippy, tests, docs) passed after the rename, 1513 tests with dffm4 to dffm7, and clippy for aarch64-apple-darwin is clean.
-	- Decisions:
-		- 20261118: The setting is under `keys:` in the file, beside the hotkeys, even though it isn't a hotkey. The hotkey reader only looks at hotkey names, so it isn't flagged.
-		- 20261118: Whether a press is Meta is judged the way winit judges whether to hand over the plain key, which is a named side held with no Ctrl or Command. So the ESC and the plain key always come together. With Ctrl, Option keeps its ESC either way, as before.
-		- 20261118: The Option key group goes first on the Keys tab, so it isn't lost under the hotkey list.
-		- 20261118: With Meta on, Option on that side types the plain key in a tab rename too, as winit hands it over for the whole window. iTerm2 does the same.
-	- Test case: `option_as_alt_sends_esc_for_the_side_it_names` (dffm4), `option_as_alt_reads_from_the_file_and_defaults_off` (dffm5), `the_option_key_group_leaves_every_build_but_the_mac` (dffm6), and `the_option_as_alt_pick_is_the_setting_under_keys` (dffm7). dffm4 and dffm5 fail with the side check or the file path broken.
-		- 20261118: `only_software_rendering_leaves_the_macos_build` (ddkm1) and `the_windows_rows_leave_every_other_build` (ddamq) pass the new Mac-row argument. ddkm1's last check now says a test build keeps every row, since the Windows build no longer does.
-	- Swept: the one `encode` caller in `app.rs`, and the window attributes, which only the terminal window sets. The Settings dialog's own windows don't take shell keys.
-	- Verified: The unit suite on Linux, 1516 tests, and the quick gate. clippy for macOS and Windows is clean. None of it ran on a Mac.
-		- 20261119: On b26 at 2a97eb46, release build, US layout, reading the bytes the shell got. With Left acts as Alt, left Option+f sent ESC f and right Option+f typed "ƒ". Set to Types special characters through `--reload-settings`, both sides typed "ƒ". With Both act as Alt, both sent ESC f. It was the same window the whole time.
-		- 20261210: Verified: `b26_optmeta.bash` on b26 at dev ada51c23, release build, macOS 15.8.3, US layout, all 6 checks passed. Left: `1b 66` then `c6 92`. Off: `c6 92` on both sides. Both: `1b 66` on both sides. The settings changed in one running window.
-	- Branch: nov18-2026111715155480
-	- Commit: a162ca4d, df3b970e
-	- Acceptance signoff: Self-closed: passed on b26 for each side and each choice, with the setting changed in a running window.
-	- Closed: 20261119-171500
-	- Closed reason: Done
-
-- Tab labels and the window title are worked out again on every frame
-	- ID: 2026111623500001
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- Each frame copies every tab's title, command, and folder only to compare them with the last frame's, and builds the window title's parts before finding it unchanged.
-		- Work them out only when a tab's facts or a title input changed.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: The tab labels and the window title are done. A tab's facts are lent from its pane and compared where they are, and copied only when one moved. The window title is built only when what follows the app name, or the note after it, changed. The app name and dogfood part is worked out once.
-		- 20261117: At rest, in ddkre's window (2 tabs, 3 panes), the window thread went from 166 allocations per frame to 145, the same in a second pair of runs. A drag went from 325 to 328 per frame down to 304 to 306.
-		- 20261117: The tip and rating banner part of the detail is in child 2026111708444862, Done.
-	- Decisions:
-		- 20261117: The window title's source is now worked out without reading the tab's label, by `suffix_from`, so the caller can borrow it. The old `window_suffix` stays, test-only, so its tests run unchanged.
-		- 20261117: The tip and banner part went to a child. Their lines pass through 3 layout functions and the whole render, the per-line shaping costs more than the copy, and no window test puts a tip up to measure.
-	- Verified: 20261117. Both new tests fail with the old copy-then-compare and build-then-compare put back, and pass with the fix. The quick run passed in all 5 areas. Clippy for Windows is clean. It wasn't run on Windows, where the task probe's code path is the same as before.
-	- Swept: Every caller of `tab_facts`, `task()`, and `title_prefix`. The tab tip reads the lent facts too. The tip and the banner are in the child.
-	- Branch: nov17-2026111623500001
-	- Commit: 172c03df
-	- Test case: `idle_frames_copy_no_tab_facts` (dfe46), no allocations over 240 idle frames. `an_unchanged_window_title_builds_nothing` (dfe45), no allocations over 240 frames with the title unchanged, and a new title for each part that moves. ddkre's figures above.
-	- Acceptance signoff: Self-closed: its last child, 2026111708444862, closed.
-	- Closed: 20261117-093908
-	- Closed reason: Done
-
-- Settings: tips, labels, and search results are built again on every frame or pointer move
-	- ID: 2026111623500002
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- A pointer move over the dialog builds a row's whole tip text only to learn whether there is one.
-		- Each frame copies every label into a new string, and rebuilds each visible search result's heading trail.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: It was measured as heap allocations on the test thread, in a debug build, with the default dialog on the General tab. A sweep of 360 pointer spots, 141 of them over a tip, went from 2159 to 1. One frame's text went from 148 to 91 for 69 items. One frame's text with "size" typed in the search box went from 105 to 24.
-		- 20261117: Done: finding the tip under the pointer names it without building its words. The words are built only for a frame that draws the tip. A row's words are built to decide only when it has no help of its own.
-		- 20261117: Done: the dialog's text items borrow the fixed words (labels, tab titles, captions, icons, fixed options) rather than copying them each frame.
-		- 20261117: Done: each search result's line and marks are worked out once per query, rather than once per frame.
-		- 20261117: Done: the hotkey check that runs for every key of every row each frame turns away a key that isn't a hotkey before it walks the rows.
-	- Decisions:
-		- 20261117: A search result's line is still copied into its text item each frame, since a text item can only borrow fixed words. That copy is one string and one list per shown result, where the old path rebuilt the whole trail.
-		- 20261117: The theme list that `choices` builds per call is left alone, since the frame path doesn't call it at rest. So is `shell_cols`, which is a few sums without any allocation.
-	- Swept: every `TextItem` builder in `settings_ui.rs`, `picker.rs`, `prompt.rs` and `search.rs`. Every caller of `hover_tip`, now test only, and of `tip_under` in `dialog.rs`. Every caller of `dd_closed_label`, which now returns borrowed text for a fixed option. Every caller of `hotkey_for_key`.
-	- Verified: the quick gate passed in all 5 areas. Each new test failed with its part of the change undone (282 tip words built in the sweep, a label copied, 9 result lines worked out again) and passes with it.
-	- Branch: nov17-2026111623500002
-	- Commit: cd8c3861
-	- Test case: `only_a_drawn_tip_builds_its_words` (dfe4h), `a_frame_borrows_the_fixed_words` (dfe4j), `a_frame_reuses_the_result_lines` (dfe4k). The older `a_dialog_frame_looks_up_the_tip_once` (ddgh4) still passes.
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests failed before and pass after.
-	- Closed: 20261117-085922
-	- Closed reason: Done
-
-- Window moves and resizes on Linux open a new X server connection for each question they ask
-	- ID: 2026111623500003
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Avg
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target OS: Linux
-	- Test environment: Xvfb with xfwm4; headless sway with Xwayland for herdback
-	- Target version: rc.1
-	- Requirements:
-		- Several monitor and button queries run per resize or move event, and each one connects to the X server again.
-		- Keep one connection per window.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: It was measured on Xvfb under xfwm4, with per-monitor sizes on, as the number of X server connects the process made. Before: 3 per move (layout, button held, monitor under the window), 1 per resize, 17 at launch. After: 0 per move, 0 per resize, 12 at launch.
-	- Decisions:
-		- 20261117: The window's state owns the connection, made at the first read and dropped with the window. A read that fails drops it, and the next read connects again, so a server that comes back is picked up.
-		- 20261117: The XWAYLAND check and the 2 fullscreen atoms are looked up once per connection. The atoms are kept only once a window manager has made both.
-		- 20261117: The monitor list is still read from the server each time, since it changes without telling a connection that never asks for events. Its RandR requests now go out together before the replies are read.
-		- 20261117: Events the server sends every client unasked are read off and dropped after each read, so they can't pile up on a connection that stays open as long as the window.
-		- 20261117: Item 2026100314050005 had left this alone as small. This item asks for it, so it's done here.
-	- Swept: every `x11rb::connect` in the source. The KDE blur hint and the initial window state (app.rs) run at startup or on a toggle. The transient-for hints, restack and work area (dialog.rs) run when a dialog opens or is activated. The GLX error hook and MIT-SHM check (gfx.rs) run at startup. None runs per move or resize.
-	- Verified: 20261117. dfe50 and dfe51 pass, and both fail with the connection dropped after every read. herdback (deqx1) passes all 20 checks and startsize (ddg81) passes, on the new build. Format, clippy and the unit tests (1477) passed in the quick gate. Clippy is clean for the Windows and macOS targets.
-	- Branch: nov17-2026111623500003
-	- Commit: 903fee6c
-	- Test case: `one_x_connection_per_window` (dfe50), `a_failed_x_read_reconnects` (dfe51)
-	- Acceptance signoff: Self-closed: the change does what the item asked, measured before and after, and its tests fail with the keeping broken.
-	- Closed: 20261117-091811
-	- Closed reason: Done
-
-- A cicd GUI step left its Xvfb on :99 running after the run ended
-	- ID: 2026120918044456
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-180444
-	- Opened by:
-	- Target OS: Linux
-	- Target version: rc.1
-	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
-	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
-	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
-	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
-	- Actual cause:
-		- A `gui-headless.bash` server lived until someone ran its stop. Nothing stopped it when the run that started it was killed, or when it was started from a shell that then exited.
-		- Every pipeline caller passes :98, so the :99 one came from a start without `CICD_HEADLESS_DISPLAY`, most likely by hand. Its owner started a moment before the server, which fits a one-off shell more than a test script. This is inferred from the leftover pid and owner files, not seen.
-		- The profiler stage in `cicd.bash` stopped its display only after the app ran. Its EXIT trap didn't, and a background server in a script ignores Ctrl+C, so a run stopped there left the Xvfb or headless sway behind.
-	- Actual fix:
-		- `gui-headless.bash start` leaves a detached watcher that stops the session once its owner exits, also after a kill -9. It leaves alone a session that was stopped or taken over since. `start --keep` opts out for a start by hand, which is then stopped by hand.
-		- The default display is :98.
-		- `cicd.bash` stops the profiler's display from its EXIT trap too.
-		- `win-unlock.bash` sets its trap before it starts its Xvfb. `demo-video.py` cleans up on SIGTERM and SIGHUP as well as Ctrl+C.
-	- Decisions:
-		- 20261209: The watcher ties the server to its owner rather than to a time limit, so a long run keeps it and a dead one never does. A start by hand that should outlive its shell now needs `--keep`.
-	- Swept:
-		- The 18 test scripts that call `gui-headless.bash` all pass :98 and stop it from an EXIT trap, which bash runs on Ctrl+C, TERM and HUP (checked). The watcher covers a kill -9 for all of them.
-		- Scripts that start their own server stop it from an EXIT trap set before the start: herdback, monwl, wlclip, dlgwl, devlost, monwake, oversize, swnoshm, mem-per-window, sizebench-run and termbench-run. win-unlock was the one set after, and is fixed. dpirand's Python handles SIGTERM. demo-video's didn't, and is fixed.
-		- Left: a script that starts its own server directly still leaves it after a kill -9, since only `gui-headless.bash` has a watcher.
-	- Test case: dcbdz `cicd/tests/install/run.bash`, the rig's display checks: a run that ends without its stop, a killed run, and `start --keep`. The 2 "goes with it" checks failed on the old script and pass on the fix.
-	- Branch: dec10-2026120918044456
-	- Commit: 8f88dc52
-	- Acceptance signoff: Self-closed: the test fails before and passes after.
-	- Closed: 20261209-183000
-	- Closed reason: Done
-
-- Adopting an old config can replace a config written at the new place meanwhile
-	- ID: 2026120916322716
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-163227
-	- Opened by: CC
-	- Related IDs: 2026111914450006
+	- Related IDs: 2026111713374917
 	- Target OS: All
 	- Target version: rc.2
-	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
-	- Expected behavior: The move never replaces a file at the native name.
-	- Reproduced: 20261209, with a seam between the check and the move. A config written at the native name there was replaced by the old one.
-	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
-	- Actual cause: The native name was checked free and the old config was then renamed onto it, and a rename replaces whatever is there.
+	- Incorrect behavior: A command such as `C:\Users\O'Brien\nu.exe`, typed into the Shell tab without quotes, doesn't name a program, so the scan switches it off. The scan finds the same shell but takes it for the switched-off entry by its name, and doesn't add it.
+	- Expected behavior: The found shell is listed, or the typed command runs.
+	- Reproduced: 20261222, by a unit test with `/opt/o'brien/bin/nu` stored and found. The list kept the one entry, switched off. It was the same before 2026111713374917, by reading the code.
+	- Possible cause: `Ident::same` takes a stored entry that doesn't resolve for the found one when the names match. An unclosed quote isn't an error in `shell_split`, so a mistyped command looks the same as an uninstalled shell.
+	- Against: design.md, "The shell list and how it is filled". A name match is enough for an entry that doesn't resolve, so a reinstall isn't listed twice, and a scan never rewrites a command.
+	- Origin: Ledger row F30. Found while checking 2026111713374917. Confirmed.
 	- Decisions:
-		- 20261209: A hard link to the native name, then removing the old name, rather than a rename that refuses to replace. A hard link never replaces its target on any platform, and `write_new_file` already uses it that way. A filesystem with no hard links, or a move across volumes, takes the existing copy path, which never replaces a file either.
-		- 20261209: A crash between the link and the remove leaves the same file under both names. The next launch uses the native one and says the old one is being ignored, as it does for any 2 configs.
-	- Actual fix: The old config is hard linked to the native name and then removed. When something is already there, the link fails, and the launch keeps that file and says the old one is being ignored.
-	- Swept: The only other rename onto a name checked free in config.rs is `move_to_free_name`, which `backup_aside` and `keep_beta1_config` go through, fixed with a claim in 2026111914450006. `write_new_file` and `copy_whole` already link or create new.
-	- Verified: 20261209. dgdmg fails with the old rename and passes with the fix. dfeh1, the quick gate in all 5 areas (1557 unit tests), and clippy for Windows and macOS pass. The tests ran on Linux only, and the code has no platform branch.
-	- Branch: dec10-2026120916322716
-	- Commit: 12866baf
-	- Test case: dgdmg `adopting_an_old_config_never_replaces_one_written_meanwhile`, new.
-	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
-	- Closed: 20261209-183041
-	- Closed reason: Done
+		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- Setting a value back to its default in Settings drops the comment at the end of its line
-	- ID: 2026120908410005
+- A shell under a folder with a $ or a pair of % in its name is left out of the shell list
+	- ID: 2026122202173665
 	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A value set to its default stores nothing now, and the save puts the template's line in place of the user's. A note after the value, such as `margin: 12.0  # wide for the projector`, is gone.
-	- Expected behavior: design.md says user comments survive a save. Before the knobs update the value was set in place, which kept the note.
-	- Reproduced: No. Traced through `put_own`, `write_model`, and `reverted_text`. `shcl set` on a copy keeps the note, as the old path did.
-	- Origin: 470e76eb, 20261128. Not seen by an earlier round. The revert arrow already did this, and the knobs update spread it to every edit. Confirmed by trace.
-	- Sweep: `disabled_text` comments the line out and keeps the note.
-	- Decisions:
-		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
-		- 20261209: The template's line, with the note after it, rather than the default value set in place. A value set in place would pin today's default, which the knobs update stopped storing on purpose.
-	- Notes:
-		- Code review 20261209 item 5.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Confirmed. `reverted_text` put the template's line in place of the value's whole line, note included, and dropped the line outright when the template's commented line was already beside it.
-	- Actual fix: A note after the value is kept after the template's line. A value with a note keeps its line even beside the template's own, so 2 commented lines can stand for one setting. The template's own trailing comment, such as `## Default`, isn't taken for a note.
-	- Swept: `disabled_text` keeps the note. `refresh_superseded_default` leaves a line with a note alone. The 2.x and pre-nesting rebuild drops an old trailing note on purpose, since the template's comments describe the setting there. `with_setting_value` keeps it.
-	- Verified: dgdfx and dgdfy failed with the note ignored and pass with the fix. The backlog quick run passes in all 5 areas.
-	- Branch: dec9-2026120908410002
-	- Commit: fbe120be
-	- Test case: dgdfx `a_value_set_back_to_its_default_keeps_its_note`, and dgdfy `a_save_at_the_default_keeps_the_values_note` through a save.
-	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
-	- Closed: 20261209-161327
-	- Closed reason: Done
-
-- A new shell whose key the settings file already has replaces that entry
-	- ID: 2026120908410006
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261209-084100
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Related IDs: 2026112016030006
-	- Incorrect behavior: Another window saves a new shell after this one loaded. This one then adds a shell that gets the same key, and its save writes over the other window's entry. A hand-typed entry that didn't load, such as one with no command, is merged into and loses its comment.
-	- Expected behavior: By the decision on 2026112016030006 for themes, a new entry takes a key that's free in the file at save time. The `shells_to_save` comment says another window's new entry stays.
-	- Reproduced: No. Traced with 2 windows that each add a "Python" shell.
-	- Possible cause: `shells_to_save` treats an entry found in the file, but not in what was loaded, as the same entry.
-	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
-	- Decisions:
-		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
-		- 20261209: A new entry with the same command as the file's entry under its key is the same shell, as when 2 windows' scans find one program, so it keeps the file's copy rather than adding a second. dd5fn pins that.
-		- 20261209: A save from the background scan, outside Settings, doesn't read the file again after a moved key. The window has the right list after the next peer notice or launch, and the scan's duplicate check drops a second copy of one program.
-	- Notes:
-		- Code review 20261209 item 6.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Confirmed. A new entry's key was checked only against the list the window loaded, so the save merged it into the file's entry of that key. A block with no command wasn't read at all.
-	- Actual fix: `shells_to_save` checks a new entry's key against every block in the file at save time, and moves it to the next free one, such as `python_2`, the way the list numbers a second shell of one name. The window and an open Settings dialog read the file again after a save that moved a key, through the flag themes already use.
-	- Swept: Themes use `theme::free_slug` the same way since 685388af. Monitor sizes are keyed by the monitor, so a shared key is the same monitor. Hotkeys have fixed keys.
-	- Verified: dgdfw failed with the key check taken out, where the other window's Python was written over, and passes with the fix. dd5fn still passes. The backlog quick run passes in all 5 areas.
-	- Branch: dec9-2026120908410002
-	- Commit: fbe120be
-	- Test case: dgdfw `a_new_shell_keeps_off_a_key_the_file_already_has`.
-	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
-	- Closed: 20261209-161327
-	- Closed reason: Done
-
-- Windows: the `savenotice` scenario no longer gets a refused save, so its notice never comes up
-	- ID: 2026112612100000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261126-121000
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: `savenotice` (dct88) fails "a message box came up for the refused save" on vm925w, twice in a row, on the beta4 build.
-	- Reproduced: 20261126, on vm925w. On Linux the same file, with or without a Format line, is filled from the template at launch. The unreadable line and both `shells:` blocks are kept, and the save goes through.
-	- Possible cause: Since the 11-19 template work, a save beside an unreadable line keeps it rather than refusing. The scenario's file no longer leads to a refused save. The notice may still work for a save that is refused some other way.
-	- 20261126: JC asked for it fixed before beta4.
-	- Actual cause: A save beside the doubled `shells:` block keeps the lines now, so the scenario's file never had a refused save. With a save that is still refused, a second fault showed: the notice named the line where the early launch save found it. The launch then fills in the missing settings, so the file had that line 317 lines further down.
-	- Actual fix: The scenario's file has the old `shell.default` and a second `shell:` block with the unreadable line. Moving the old default into the shell list is refused there, as `an_old_default_shell_waits_for_a_save_that_can_happen` already shows. The notice reads the lines from the file as it is when it goes up, and says nothing if the file reads clean by then.
-	- Expected behavior: The scenario sets up a save that is still refused, and sees the notice. If no save can be refused any more, the notice and its scenario go.
-	- Notes:
-		- b29w's console has been locked in recent full runs, so the scenario skipped there and this went unseen.
-		- Nothing is lost: the line stays in the file.
-	- Verified: 20261126 on vm925w, `savenotice` with a Windows build of this tree: the box names line 328, where the file has it. With the beta4 exe the box came up naming line 11. The unit tests, clippy, and the quick run's 5 areas pass.
-	- Swept: `take_refusal` is the one way the window gets a refusal, so every notice reads the file again.
-	- Test case: dfv0a `a_refusal_names_the_line_where_the_file_has_it_now`, which fails without the fix. `cicd/tests/wingui/savenotice.ps1` (dct88), by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w savenotice`.
-	- Branch: savenotice2
-	- Acceptance signoff: Self-closed: the scenario passes on vm925w, and the new test fails without the fix.
-	- Closed: 20261126-123500
-	- Closed reason: Done
-
-- Miri: white text on white counts as dark on light
-	- ID: 2026112808150000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261128-081500
-	- Opened by: JC
-	- Target version: rc.1
-	- Incorrect behavior: The 11-27 full run failed Regression tests on `only_text_darker_than_its_background_is_corrected` (dcxys) under Miri, `left: 1.0`, `right: 0.0`. The other 819 tests passed.
-	- Actual cause: Miri makes `cbrt` slightly inexact on purpose, so `to_oklab` of one color could come out darker than itself. Real hardware gives the same answer for the same color.
-	- Actual fix: `text_blend` treats equal colors as not dark on light before comparing their lightness.
-	- Verified: 20261128. dcxys under Miri over 24 seeds fails on 10 without the fix and passes on all with it. All 24 `text::tests` pass natively and under Miri.
-	- Test case: dcxys `only_text_darker_than_its_background_is_corrected`
-	- Branch: miriblend
-	- Acceptance signoff: Self-closed: the failing test passes under Miri on every seed tried, and fails without the fix.
-	- Closed: 20261128-082500
-	- Closed reason: Done
-
-- The full run fails config conversion because beta4 has no config files to convert
-	- ID: 2026112818500000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261128-184000
-	- Opened by: CC
-	- Target version: rc.1
-	- Incorrect behavior: The 11-28 full run failed Regression tests on ddf6j: "v1.0.0-beta4 has no row in releases.tsv". Every other check passed, Miri and CodeQL included.
-	- Actual cause: beta4 was tagged on 11-26 without its config files in `testdata`.
-	- Actual fix: The beta4 Linux release build wrote them: its template on a first launch, and both beta3 files converted in place, with the state file it moved the remembered size to. Each launch had no shells to find, as the older files have none. dfhf5 has beta4 on the first launch and beta3 save routes, and reads a state file beside its config.
-	- Verified: 20261128. dfhf5 and the 269 config tests pass, and ddf6j passes. dfhf5 fails with the state file left out.
-	- Test case: dfhf5 `every_route_from_a_release_ends_the_same`, ddf6j
-	- Branch: beta4fix
-	- Acceptance signoff: Self-closed: ddf6j passes and dfhf5 runs every beta4 file.
-	- Closed: 20261128-185000
-	- Closed reason: Done
-
-- The full run fails ddwnj because a save back to the default writes no line
-	- ID: 2026112901450000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261129-011600
-	- Opened by: CC
-	- Target version: rc.1
-	- Incorrect behavior: The 11-28 evening full run failed Regression tests on ddwnj, "the file has the minimap on", twice. Window a showed the minimap, and window d opened with it.
-	- Actual cause: Since the knobs sync, a value put back to its default stores nothing, so the minimap turned on leaves the template's `# enabled: true  ## Default` line. The test read only an uncommented line.
-	- Actual fix: ddwnj reads the minimap's own line, or the template's default line when there is none. A later section's `enabled` line no longer counts.
-	- Verified: 20261129. ddwnj passes twice on b23, and every script test passes in the cicd container.
-	- Test case: ddwnj
-	- Branch: livecfgfix
-	- Acceptance signoff: Self-closed: ddwnj passes, and its check still fails on a file with the minimap off.
-	- Closed: 20261129-014500
-	- Closed reason: Done
-
-- CodeQL takes 3 to 4 hours of a long run
-	- ID: 2026112911200000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261129-112000
-	- Opened by: CC
-	- Target version: rc.1
-	- Incorrect behavior: CodeQL took 11984 to 14620 s in the 11-27 to 11-29 long runs, where it took 65 minutes on 11-03.
-	- Actual cause: With no `--ram`, the evaluator took a 4.8 GB heap and about 10 GB in all, though its step may use 48 GB. Its last queries spent hours clearing their cache.
-	- Actual fix: `codeql.bash` gives the evaluator 3/4 of the step's memory cap, or half of the free memory with no cap. `CODEQL_RAM_MB` overrides it.
-	- Verified: 20261129. CodeQL took 4503 s with 36864 MB, with no new results.
-	- Branch: codeqlram
-	- Acceptance signoff: Self-closed: the same scan in a third of the time.
-	- Closed: 20261129-124500
-	- Closed reason: Done
-
-- Dragging the scrollbar thumb while output arrives can make the text jump
-	- ID: 2026112017124593
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261120-171245
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-021736
 	- Opened by:
-	- Related IDs: 2026112016030002, 2026112016030026
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: While output arrives, a drag of the scrollbar thumb sets the view's place directly, so the next pointer move can jump the text.
-	- Expected behavior: The text under the view stays put during a drag, as it does since 2026112016030002 when the view is parked.
-	- Reproduced: No. Found while fixing 2026112016030002.
-	- Note: not a duplicate of 2026112016030026. That one is the grab during an ease, measured against the drawn thumb. This one is output arriving during a drag.
-	- Actual cause: each drag move set the place from the pointer alone. Output moves a parked view up with its text, and the next move put it back. The minimap marker went back by every line that went up. The thumb went back by most of them, since a deeper scrollback also rescales the track.
-	- Decisions:
-		- 20261120: the minimap marker drag had the same fault and is fixed with it.
-		- 20261120: while output arrives during a drag with the pointer still, the text stays put and the thumb moves a little, since the same text sits higher in a deeper scrollback. The handle tracks the pointer's moves rather than its exact spot then.
-		- 20261120: a view held at the top of a full scrollback doesn't move with the output, and the drag doesn't count those lines either, so dragging down moves it at once.
-	- Actual fix: a handle drag goes on from where it started, moved by the lines output has carried the view up since. The thumb drag maps the pointer's move from the grab at the current scrollback's scale.
-	- Swept: the thumb drag and the marker drag are the only drags that set the place from the pointer. A track click, a marker jump and a selection's edge scroll are one-shot or relative.
-	- Test case: dfjwf `a_handle_drag_keeps_the_text_still_while_output_arrives`.
-	- Verified: 20261120. dfjwf passes, with the scrollback growing and full. With the shift taken out of the drag it fails, the view going back to where it was grabbed. Counting the lines that went up rather than what the view moved fails its top-of-scrollback case. daqnd, dfjtz, dfjv0 and dc0b5 pass. The quick gate's format, lint, test, script and docs areas pass.
-	- Acceptance signoff: Self-closed: the behavior the item asked for, red before and green after.
-	- Closed: 20261120-175800
-	- Closed reason: Done
-	- Branch: nov20b-2026112017124593
-	- Commit: bb874dd1
-
-- Saving a new theme can delete a theme block of the same name that Settings didn't list
-	- ID: 2026112016030006
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A new theme whose name makes the same key as a block already in the file removes that block. That happens when another window saved a theme of that name while this Settings was open, or when a hand-typed theme didn't load, such as one with an unquoted color.
-	- Expected behavior: A new theme takes a key that's free in the file as it is at save time.
-	- Reproduced: No. The remove step was checked with the shcl command line.
-	- Possible cause: The free-key check looks only at the themes the dialog loaded.
-	- Origin: e79a250e, 20260805. Not seen by an earlier round. Plausible.
-	- Related IDs: The shell list got a 3-way merge against the file for the same case, in c6d68c11
-	- Notes:
-		- Code review 20261120 item 6.
-		- On rc.1 since it can delete user text, by the rule used for Code review 20261117.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Confirmed. A new theme's key was checked only against the themes the dialog loaded, and the save removed whatever block the file had under it before writing.
-	- Decisions:
-		- 20261120: A new theme whose key the file already has takes the next free number after it, as the dialog numbers a second theme of one name. The block it would have hit is left as it is.
-		- 20261120: After an Apply that moved a key, the window and the dialog read the file again, as they do after another window's save. Without that, a later Apply in the same dialog would edit the block the new theme kept off.
-	- Actual fix: `write_user_themes` picks a new theme's key against the file at save time. The dialog's numbering and the save's are one helper, `theme::free_slug`.
-	- Verified: dfjw1 failed on the old writer, where the hand-typed block was gone, and passes with the fix. The reread after a moved key was read, not run.
-	- Swept: The dialog's `free_slug` and the save use the one helper. The shell list already merges against the file.
-	- Branch: nov20b-2026112016030005
-	- Commit: 130ad220
-	- Test case: dfjw1 `a_new_theme_keeps_off_a_block_it_never_read`.
-	- Acceptance signoff: Self-closed: the test failed before the fix and passes after.
-	- Closed: 20261120-174609
-	- Closed reason: Done
-
-- Both installers still rewrite a hand-edited launcher that wraps the program in `sh -c` or names it bare
-	- ID: 2026112016030007
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: Linux, Windows
-	- Target version: rc.1
-	- Incorrect behavior: An upgrade keeps a launcher whose Exec line names the installed program, but it misses `Exec=sh -c "/home/u/.local/bin/silkterm --x"` and `Exec=silkterm --x`. Those launchers are overwritten and the edits are lost. The 20261118 decision on 2026111713374947 says a wrapper around the program counts as naming it.
-	- Expected behavior: Both forms are kept, by install.bash and install.ps1.
-	- Reproduced: No. Traced through `fLauncherNames` in both installers.
-	- Possible cause: The match wants the path after a space or after the quote that opens the value, and never takes the bare name.
-	- Origin: 5c03a06a, 20261118, the fix for 2026111713374947. Confirmed by trace.
-	- Related IDs: 2026111713374947
-	- Notes:
-		- Code review 20261120 item 7.
-		- On rc.1 as a gap in an rc.1 fix that loses user edits.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Decisions:
-		- 20261120: The bare name counts only as a whole word, after a space, a quote or `=`, and before a space or a quote. So `silkterm-old` and `/opt/elsewhere/silkterm` are still rewritten. A bare name that PATH resolves to some other copy is kept too, since the launcher can't tell which one it gets.
-	- Actual cause: `fLauncherNames` matched the plain path only between spaces, and never matched the bare name.
-	- Actual fix: Both installers also take the path or the bare name after a quote or `=`, and before a quote. Installer version 1.3.3.
-	- Swept: `fLauncherNames` in install.bash and install.ps1 are the only launcher matchers. The Windows shortcut check compares the target path and isn't touched, so Target OS Windows has nothing to change.
-	- Verified: dcbdz passes for bash, bash 3.2 and pwsh on Linux. Its 2 new keep checks failed on the old installers, for each of the 3. The quick gate passed.
-	- Branch: nov20b-2026112016030007
-	- Commit: 73434409
-	- Test case: dcbdz `cicd/tests/install/run.bash` ("an upgrade keeps a launcher that wraps it in sh -c", "an upgrade keeps a launcher that names it bare", "a launcher naming silkterm-old is rewritten").
-	- Acceptance signoff: Self-closed: dcbdz failed before the fix and passes after.
-	- Closed: 20261120-181000
-	- Closed reason: Done
-
-- After a long OSC ends, the parser keeps up to 2 MiB of buffer per pane until the pane closes
-	- ID: 2026111714235965
-	- Type: Bug
-	- Status: Closed
-		- 20261119: The fork is `jim-collier/vte`, and the patch is on its `osc-buffer-0.15.0` branch.
-	- Severity: Low
-	- Opened: 20261117-142359
-	- Opened by: CC
-	- Parent ID: 2026111713374900
+	- Related IDs: 2026111713374917
 	- Target OS: All
 	- Target version: rc.2
-	- Incorrect behavior: An OSC that runs to the 2 MiB cap leaves the parser's buffer at that size until the pane closes. vte clears the buffer when a sequence ends but keeps its memory.
-	- Expected behavior: A buffer that grew past a few KiB is given back when its sequence ends.
-	- Possible cause: vte 0.15.0 `osc_end` calls `clear()`, which keeps capacity. The parser is private to alacritty_terminal's event loop, so this can't be fixed from our side.
+	- Incorrect behavior: A shell found at a path such as `C:\Users\a$b\nu.exe` is dropped from the list. The program word of a command has its variables expanded, and a name that isn't set becomes nothing.
+	- Expected behavior: Every found shell is listed and runs, whatever its path contains. A variable typed in a command still expands.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `command_argv` expands the program after the split, so quotes and backslashes can't keep a `$` or `%` as written.
 	- Estimated effort: Low
-	- Possible fix: The vte patch in the private upstream drafts under 2026111713374900 caps the buffer under `std` and shrinks it in `osc_end`. It goes in a vte fork branch with a `[patch.crates-io]` line, and then `OscCap` in `cwd.rs` can go.
-	- Actual fix: vte is taken from the fork's `osc-buffer-0.15.0` branch (92970ac) through `[patch.crates-io]`. It caps the OSC buffer at 2 MiB under `std`, and shrinks it back to 4 KiB in `osc_end` once a long sequence ends. `OscCap` in `cwd.rs` stays, since it still blanks over-long payloads before the parser sees them.
-	- Test case: `unterminated_osc_is_bounded` in the vte fork. It fails with the cap and the shrink taken out, and passes with them.
-	- Verified: 20261119: the fork's 32 tests, a `no_std` build and clippy passed, and `unterminated_osc_is_bounded` failed with the fix taken out. The quick gate (fmt, clippy, tests) passed with the fork in the lock, 1513 tests.
-	- Acceptance signoff: Self-closed: the fork's test fails without the fix and passes with it, and silkterm builds and passes on the fork.
-	- Closed: 20261119-071644
-	- Closed reason: Done
-
-- A GPU device lost inside one text prepare still ends the program, since the glyphon fork maps a vertex buffer it grows
-	- ID: 2026111717080404
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-170804
-	- Opened by: CC
-	- Parent ID: 2026111715110622
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements: Push the patch drafted in the upstream folder under this item's parent ID to the fork's `text-srgb-blend-0.11.0` branch, then `cargo update -p glyphon`. It fills the buffer with `queue.write_buffer`. Its library tests pass, and with it the parent's dfekm passes with SilkTerm's own guards taken out.
-	- Incorrect behavior: glyphon makes a grown vertex buffer mapped and writes it through a mapped range. When a call inside that same prepare finds the loss first, such as a glyph upload on DX12, the new buffer is invalid and wgpu panics, whatever the error handler is.
-	- Expected behavior: The prepare reports an error, which the device's error handler lets go once the device is lost.
-	- Possible cause: `create_oversized_buffer` in glyphon's `text_render.rs` uses `mapped_at_creation`. Upstream glyphon has the same code.
-	- Estimated effort: Low
-	- Test case: dfekm, run once with the `TextCtx` guards taken out, after Cargo.lock moves to the new commit.
-	- Actual fix: The fork's `create_oversized_buffer` fills the grown buffer with `queue.write_buffer` rather than a mapped range (fork 79c6c97 on `text-srgb-blend-0.11.0`). Cargo.lock points at that commit.
-	- Verified: 20261118: with the 4 `TextCtx` prepare guards taken out, dfekm passes on the new glyphon and panics on the old one with 'Buffer with glyphon vertices label is invalid'. The fork's own tests pass. The quick gate (fmt, clippy, tests) passed with the guards back, 1513 tests.
-	- Acceptance signoff: Self-closed: dfekm passes without the guards on the new fork commit and fails on the old one.
-	- Closed: 20261118-163612
-	- Closed reason: Done
-
-- A GPU device lost partway through a frame can end the program when a text buffer grows
-	- ID: 2026111715110622
-	- Type: Bug
-	- Status: Closed
-		- 20261118: The last part, a loss found inside one text prepare, closed with child 2026111717080404 once the fork took the glyphon patch.
-	- Severity: Low
-	- Opened: 20261117-151106
-	- Opened by: CC
-	- Related IDs: 2026111713374902
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A buffer made on a lost device is invalid, and wgpu panics when glyphon maps it to grow its vertices. It was seen with Settings drawing on a device lost at the start of its frame: 'Buffer with glyphon vertices label is invalid' from Buffer::get_mapped_range.
-	- Expected behavior: A frame that finds its device lost partway through ends quietly, and the device is built again.
-	- Reproduced: 20261117 on b23 under headless sway, with an early build of 2026111713374902's fix that lost the device at the dialog's acquire, before its prepares ran. The final fix doesn't start a frame on a device it knows is lost, so what's left is a loss found by a wgpu call between the prepares.
-	- Possible cause: The prepares run before the acquire in the terminal's frame, and wgpu panics on a mapped range of an invalid buffer whatever the error handler is. A guard between the prepares, or an error scope, could prevent it.
-	- Actual cause:
-		- glyphon grows a vertex buffer by making it mapped and writing a mapped range, and wgpu panics on a mapped range of a buffer made on a lost device, whatever the error handler is.
-		- Nothing set an uncaptured error handler, so wgpu's own panicked on any validation error. Whatever a frame made after the loss was invalid, and its next use raised such an error.
-		- A texture acquired when the acquire found the loss was dropped, and wgpu panics discarding one on a lost device.
-	- Actual fix:
-		- The text context keeps its device's loss flag, and its 4 prepares do nothing once it's set. The frame is refused at its acquire or present as before.
-		- Each device gets an error handler that lets errors go once the device is lost. Before that an error still panics, as wgpu's own handler does.
-		- A texture acquired on a device found lost goes back through a present, which does nothing there, rather than a drop.
-		- The glyphon change that removes the mapped range is drafted, in child 2026111717080404.
+	- Origin: Ledger row F28. Found while fixing 2026111713374917. Plausible (read only).
 	- Decisions:
-		- The guard is in the text context's prepares rather than between the call sites, so a new prepare can't miss it.
-		- Each device gets an error handler rather than error scopes. Scopes are per thread and would have to wrap each frame, and neither one prevents the mapped range panic.
-		- Errors before a loss stay fatal, so a real bug still shows the way it did.
-	- Verified:
-		- 20261117: dfekm fails with each of the 4 prepare guards taken out, with the issue's own panic, and passes with them.
-		- 20261117: dfeks fails with a handler that's always fatal and passes with this one. On a working device the error still panics.
-		- 20261117: With the glyphon patch and the prepare guards taken out, dfekm passes.
-		- 20261117: dfeg0 passes 11 of 11 on software Vulkan under headless sway. The quick gate's fmt, clippy and tests areas passed.
-	- Swept:
-		- Every device comes from `request_device`, which sets the lost callback and the error handler together (`grep -n request_device source/src`).
-		- Every glyphon prepare goes through the text context's 4 functions (`grep -rn "\.prepare(" source/src`).
-		- No buffer in the source is made mapped. The sentinel reads a range only after its map succeeds. The `SILK_DUMP` readback ignores a failed map, and is left alone as a debug aid on the GL path.
-		- Every other acquired texture is passed to `end_frame` and presented, in the terminal and in a dialog.
-	- Test case: `no_text_is_prepared_on_a_lost_device` (dfekm), `errors_after_a_loss_go_quietly` (dfeks), and dfeg0. Child 2026111717080404 adds dfekm run once with the `TextCtx` guards taken out.
-	- Branch: nov17-2026111715110622
-	- Commit: 27014141
-	- Closed: 20261118-163612
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: every part is in and its tests pass, the last through child 2026111717080404.
+		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- Installer signature test errors on a bad signature instead of refusing it
-	- ID: 2026111810462273
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261118-104622
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: verify-sign.ps1 fails on b29w under pwsh 7. Its bad-signature case calls install.ps1's fVerifySignature outside fMain, and fFail then reads `$outputStarted`, which strict mode refuses as not set. So the test sees an error rather than the expected refusal.
-	- Expected behavior: A bad signature is refused with OperationCanceledException, and verify-sign.ps1 passes.
-	- Reproduced: Yes, by win-guard-check.bash on b29w on 20261118, against round nov18.
-	- Possible cause: `$outputStarted` doesn't have a script-level default, so any caller outside fMain trips strict mode.
-	- Origin: d9d7b5b2, 20261111, which made fFail read fMain's `$outputStarted` by dynamic scope. Not from round nov18, which doesn't touch those lines. Confirmed.
-	- Actual cause: fFail read `$outputStarted` as a plain variable, and a caller outside fMain never sets it, so strict mode refused the read.
-	- Actual fix: fFail looks the variable up with Get-Variable, which still sees fMain's by dynamic scope and treats a missing one as not started.
-	- Swept: `$outputStarted` is read only in fFail, and fMain is the only place that sets it.
-	- Verified: On Linux pwsh 7, verify-sign.ps1 failed on the old install.ps1 with the strict mode error and passes with the fix, and the install test (dcbdz) and ps-lint pass.
-	- Test case: dcrgs `cicd/tests/release/verify-sign.ps1` (refuses a changed checksums file, a missing signature and another key's signature).
-	- Branch: nov18b-2026111810462273
-	- Commit: f255eab7
-	- Verified: 20261118: dcrgs passes on b29w under pwsh 7 (4 checks ok) from the nov18b bundle at ff14fc8b, run directly rather than through cicd-win.ps1.
-	- Acceptance signoff: Self-closed: dcrgs passed on b29w.
-	- Closed: 20261118-162700
-	- Closed reason: Done
-
-- A command-line argument that isn't valid Unicode crashes SilkTerm
-	- ID: 2026111713374941
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: `silkterm --directory $'/data/caf\xe9'`, or `--open`, `--config` or `--wallpaper` with a Latin-1 name, aborts. On Linux that's exit 134 with a core dump. A Windows GUI build ends without any message. A bad argument is meant to give exit 2 and "Try --help."
-	- Expected behavior: A non-Unicode argument is a parse error with exit 2, or a path flag takes it as is.
-	- Reproduced: No. std documents that `env::args()` panics on such an argument, and the release build aborts on panic.
-	- Possible cause: `std::env::args()` is used rather than `args_os()`.
-	- Origin: c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: There are only 2 call sites, both in main.rs.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it crashes. rc.1 takes only Critical and High items and anything that crashes or loses data.
-	- Notes:
-		- Code review 20261117 item 42.
-		- Detail: `detail_backlog.md`, under this ID.
-		- 20261118: A non-Unicode argument is a parse error with exit 2, rather than a path flag taking it as is, since the options engine and settings store text.
-	- Swept: There are only 2 call sites, in source/src/main.rs, and both now read `args_os()` through `cli::utf8_args`. The other `env::args()` calls are in dev tools under cicd/ and knobs/demo.
-	- Test case: dffkj `a_non_unicode_argument_is_an_error_not_a_panic`.
-	- Verified: Before the fix `silkterm --directory $'/data/caf\xe9'` panicked with exit 101 on the debug build. Now it prints "argument isn't valid Unicode" and "Try --help." with exit 2. The new test and the quick fmt, clippy and tests areas pass.
-	- Actual cause: main.rs read the arguments with `std::env::args()`, which panics on a non-Unicode one.
-	- Actual fix: `cli::utf8_args` takes `args_os()` and turns a non-Unicode argument into the usual parse error.
-	- Branch: nov18-2026111713374941
-	- Acceptance signoff: Self-closed: the test and a run of the binary show exit 2 where it crashed.
-	- Closed: 20261118-100100
-	- Closed reason: Done
-
-- Both installers rewrite a hand-edited launcher on every upgrade
-	- ID: 2026111713374947
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: Linux, Windows
-	- Target version: rc.1
-	- Incorrect behavior: install.bash says an existing launcher is left alone since it may have been edited by hand, but a new binary also forces the launcher, so every upgrade overwrites the .desktop file. On Windows the shortcut keeps its arguments and hotkey, so it's mostly spared.
-	- Expected behavior: The launcher is written only when it's missing or names another binary.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `needBinary` also sets the launcher flags.
-	- Origin: c09beb3e, 20260806. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: There aren't any other launcher writers.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261118: An Exec line still counts as naming the program with arguments or a wrapper added around it, so those hand edits survive. Only a launcher pointed at some other path is rewritten.
-		- 20261118: The shortcut target is compared as a plain string, ignoring case. If Windows reads a short 8.3 path back in its long form, the shortcut would still be rewritten on upgrade. The Windows test case catches that.
-	- Notes:
-		- Code review 20261117 item 48.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: Both installers set the launcher and shortcut flags whenever the program was new, so every upgrade rewrote them.
-	- Actual fix: An existing launcher is rewritten only when no Exec line names the installed program, and an existing shortcut only when its target isn't the installed program. One that can't be read is left alone.
-		- Swept: `needLauncher` in install.bash, `needMenu` and `needApp` in install.ps1. Nothing else writes a launcher or shortcut.
-	- Verified: dcbdz passes for bash, bash 3.2 and pwsh on Linux. Its 5 new checks failed on the old installers, for each of the 3. dd2n3 passed on b29w under pwsh 7 and Windows PowerShell 5.1 (20261118), after its shortcut object was renamed so it no longer overwrote the validated Shell parameter.
-	- Branch: nov18-2026111713374947
-	- Commit: fe27b469, 67e62e2b
-	- Test case: dcbdz `cicd/tests/install/run.bash` ("keeps a launcher edited by hand", "a launcher naming some other program is rewritten"), and dd2n3 `cicd/tests/install/windows.ps1` ("keeps a shortcut edited by hand", "a shortcut that starts some other program is rewritten").
-	- Acceptance signoff: Self-closed: dcbdz failed before the fix and passes after, and dd2n3 passed on b29w under both PowerShells.
-	- Closed: 20261118-104622
-	- Closed reason: Done
-
-- rename.bash also rewrites untracked files
-	- ID: 2026111713374948
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: Its header says it rewrites tracked files, but untracked files that aren't ignored are edited in place and renamed too, which can include another session's work in progress.
-	- Expected behavior: Only tracked files change, unless untracked ones are asked for.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `git ls-files --others --exclude-standard` is added to the list.
-	- Origin: The first commit, 20260628. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: There weren't any other sites.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261118: Untracked files are an opt-in, `--untracked`, rather than dropped outright, per the expected behavior. A name that starts with a dash, or more than one name, now gets the usage line.
-	- Notes:
-		- Code review 20261117 item 49.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: The file list took untracked files that aren't ignored along with the tracked ones.
-	- Actual fix: Untracked files are left alone unless `--untracked` is given. The header says so, and that an untracked file inside a renamed directory still moves with it.
-		- Swept: rename.bash is the only script that rewrites the tree by name. Its test was the only caller.
-	- Verified: dcrrk failed its 2 new checks on the old script and passes on the new one. The test clones the committed tree, so it ran after the commit.
-	- Branch: nov18-2026111713374947
-	- Commit: fe27b469
-	- Test case: dcrrk `cicd/tests/rename/run.bash` ("an untracked file is left as it was", "with --untracked, an untracked file is rewritten").
-	- Acceptance signoff: Self-closed: the test failed before the fix and passes after.
-	- Closed: 20261118-100900
-	- Closed reason: Done
-
-- A 3-part setting rename written partly dotted moves the value to a setting nothing reads
-	- ID: 2026111713374922
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A 3-part key written as its first part's heading, with the other 2 parts dotted under it, is renamed to the first part plus the new leaf, without the middle part. The value is lost.
-	- Expected behavior: The rename replaces only the last part of the key.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `migrated_text` picks between the full new path and the new leaf, never the key's prefix plus the new leaf.
-	- Origin: 54351bb6, 20261006, on 78b1919a, 20260804. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: Only one renamed key has 3 parts today. The cursor blink rewrite and the converts have 2 and share the pattern.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: Every rename only changes the leaf, so the key keeps whatever part of the path it was written with and takes the new leaf. A key with the whole path still takes the new path as written.
-	- Actual cause: A key that was neither the leaf nor the whole path took only the new leaf, as the possible cause said.
-	- Actual fix: `renamed_key` keeps the key's own parents and swaps the leaf. The renames, the unit converts and the cursor blink rewrite all use it.
-	- Swept: The rename, the unit converts and the `animation: none` rewrite in `migrated_text` share `renamed_key`. No other rename site writes a key.
-	- Branch: nov17-2026111713374901
-	- Commit: 2505c845
-	- Test case: dfef4 `a_rename_written_partly_dotted_keeps_its_parents`. It fails with the old leaf-only rename.
-	- Verified: The backlog quick run passes in all 5 areas, with 1495 unit tests.
-	- Acceptance signoff: Self-closed: mechanical, and its test passes.
-	- Closed: 20261117-144029
-	- Closed reason: Done
-	- Notes:
-		- Code review 20261117 item 23.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Adopting the old config location copies in place, outside the settings lock
-	- ID: 2026111713374926
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: When the rename to the new location fails across volumes, the file is copied in place. A crash during the copy leaves a partial file, and the next launch uses it and ignores the intact old one. A second launch during the copy does the same, then migrates the partial file.
-	- Expected behavior: The copy goes through a temp file and a rename, under the lock.
-	- Reproduced: 20261117 on b23, by a unit test that fails the rename the way a move across volumes does, and has a second launch's file turn up before the copy. The old copy wrote over that file.
-	- Possible cause: `adopt_config_from` uses `std::fs::copy` and runs before `save_lock`.
-	- Origin: eb1dbde0, 20260819. beta2 users on Windows and macOS still take this path. Not seen by an earlier round. Plausible.
-	- Sweep: `import_beta1_config` already runs under the lock and writes atomically.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: The temp copy is linked to the new name rather than renamed, so it can't replace a file that turned up there. On a filesystem without hard links, such as FAT, the shared writer writes the name directly, as it does for the backups.
-	- Notes:
-		- Code review 20261117 item 27.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual cause: `adopt_config_from` copied straight to the new name with `std::fs::copy`, and `load` called it before taking the save lock.
-	- Actual fix: `load` takes the save lock before the adopt. The copy is written under a name of its own and then linked to the new name, through the same writer as the format backups. That link never replaces a file that is already there, and the old file stays when the copy fails.
-	- Swept: `import_beta1_config` already runs under the lock and writes atomically. The only other `std::fs::copy` calls are in tests.
-	- Test case: `an_old_config_copied_across_volumes_is_whole_and_replaces_nothing` (dfeh1). It failed with `std::fs::copy` put back, and with the lock taken after the adopt, and passes now.
-	- Verified: The backlog quick run passes in all 5 areas, with 1500 unit tests. clippy is clean for Windows.
-	- Note: The hosted `mac.yml` run on dev will run dfeh1 on macOS.
-	- Branch: nov17-2026111713374904
-	- Commit: 95f85d8b
-	- Acceptance signoff: Self-closed: its test fails with each half of the old behavior and passes now.
-	- Closed: 20261117-153635
-	- Closed reason: Done
-
-- The terminal window's close button quits while Settings is open and drops its unapplied changes
-	- ID: 2026111713374934
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: With Settings open and changed, a click on the terminal's title-bar X quits and the changes are lost. Ctrl+Q, the macOS Quit menu and a click on the terminal are all held back by the dialog instead.
-	- Expected behavior: With a dialog up, closing the main window focuses the dialog, as a click does.
-	- Reproduced: 20261117, by test. dfehe fails without the close request in the hold.
-	- Possible cause: The dialog's hold on the main window applies to keys, wheel, IME, and presses, but not CloseRequested.
-	- Actual cause: The possible cause was right.
-	- Origin: dca3f532, 20260702, and 80f70698, 20261017. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The notice has the same gap, but doesn't have any changes to lose.
-	- Swept: the dialog's hold in `window_event` and `notice_holds` both use one rule now, `underneath` in `app/dialogs.rs`. The benchmark banner lets a close through on purpose, and isn't a dialog.
-	- Decisions:
-		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
-		- 20261117: The notice holds a close too, per the Sweep, so a notice and a dialog follow one rule. That includes About, and Settings' own close while a notice is in front of it, which now brings the notice forward.
-	- Actual fix: A close request on a window under a dialog or notice brings the one on top forward, as a click does.
-	- Notes:
-		- Code review 20261117 item 35.
-		- Detail: `detail_backlog.md`, under this ID.
-		- The hold's routing wasn't tried in a real window. It's the branch a click already takes.
-	- Branch: nov17-2026111713374905
-	- Commit: ed23125f
-	- Test case: dfehe (a close and a press raise, keys and IME are dropped, the rest goes through). It fails with the close request taken out of the rule.
-	- Verified: 20261117, the quick gate (fmt, clippy, 1503 unit tests, scripts, docs).
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its test fails before the fix and passes after.
-	- Closed: 20261117-155300
-	- Closed reason: Done
-
-- A menu tip runs off a main window narrower than about 340 DIP
-	- ID: 2026111709545547
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-095455
-	- Opened by: CC
-	- Related IDs: 2026111709403848
-	- Target version: rc.1
-	- Requirements: A menu tip wraps at a fixed 320 DIP, whatever the window's width, and the main window doesn't have a minimum width, so in a narrow window the box is wider than the window and its lines are cut off. It was found in the code while the tab tip was being fixed, rather than seen on screen.
-	- Reproduced: 20261117. In a 260 pixel window, the File menu's first tip ran off the right edge mid-word. The new test failed with the old width.
-	- Actual cause: A menu tip wrapped at a fixed 320 DIP, whatever the window's width.
-	- Actual fix: A menu tip wraps at its 320 DIP width, or at the window's width less the box's padding and edge gap when that's narrower. A wide window wraps as before, so a resize there doesn't wrap the tip again.
-	- Decisions:
-		- 20261117: In a window too narrow for the tip on either side of the menu, it still goes to the left edge, over the menu. There's no room anywhere else.
-		- 20261117: A single word wider than the window still runs off, as in every other tip, since `tip::wrap` never splits a word.
-	- Verified: 20261117. dfe6n fails with the old width (a 324 wide box in a 120 wide window) and passes with the fix. dfe5r passes. ddkre passes, with the menu tip at 23 allocations per frame over rest, against a limit of 28. In a 260 pixel window the same tip wraps onto 2 lines inside it. The quick run passed in all 5 areas.
-	- Swept: every caller of `tip::beside`, which is only the menu tip, and every use of `MENU_TIP_MAX_W`. The Settings tip uses `wrap_budget`, and the tab tip fits to the window since 2026111709403848.
-	- Test case: dfe6n `a_menu_tip_fits_a_window_narrower_than_its_cap`.
-	- Branch: nov17-2026111709545547
-	- Commit: c4edf86d
-	- Acceptance signoff: Self-closed: the bug was reproduced, its test failed before the fix and passes after, and the wrapped tip was checked in a narrow window.
-	- Closed: 20261117-100426
-	- Closed reason: Done
-
-- A tab tip wider than the window runs off its right edge
-	- ID: 2026111709403848
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-094038
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements: A tab tip with a long path or shell command is wider than a 900 pixel window, starts at the left edge, and its lines are cut off at the right. It was seen in ddkre's window, whose shell command is a long temp path. `tab_tip_layout` only clamps the box's left to 0, and never shortens or wraps a line, so any line wider than the window does this.
-	- Reproduced: 20261117 in unit tests. A table line wider than its budget came back as one line, as wide as before.
-	- Actual cause: The tip's box was as wide as its longest line, with nothing that fitted a line to the window.
-	- Actual fix: A line wider than the window, less the box's padding, goes on over more lines indented to the value column. Each line's fit is kept until it, the window's width, or the text context changes, so a clock tick fits only the clock line again.
-	- Decisions:
-		- 20261117: Wrap rather than cut the line short, since the tip is where the whole path is shown, and the other tips already wrap to the window.
-		- 20261117: A line breaks after a slash, a backslash, or a space when one falls in the back half of the room, and anywhere otherwise. A window too narrow for the key column wraps the whole line flush left.
-		- 20261117: The fit is kept per line. Fitting every line on each clock tick took ddkre's tab tip to 90 allocations per frame over rest, against its limit of 43.
-	- Verified: 20261117. Both new tests fail with the wrap turned off and pass with it. dfe5s and ddgfv pass. ddkre passes, with 38 allocations per frame over rest with the tab tip up. In ddkre's 900 pixel window, its long shell command and path wrap under the value column inside the window. The quick run passed in all 5 areas.
-	- Swept: every place the tab tip's lines are read: `tab_tip_layout`, the frame's overlay in `render_with`, and `update_tab_tip`. Menu and Settings tips already wrap. A menu tip's wrap width doesn't follow the window, filed as 2026111709545547. The benchmark banner is fixed text.
-	- Test case: dfe67 `a_tip_line_too_wide_wraps_under_its_value`, dfe68 `a_tab_tip_wraps_to_the_window_it_is_in`.
-	- Branch: nov17-2026111709403848
-	- Commit: db50621c
-	- Acceptance signoff: Self-closed: the bug was reproduced in tests, which failed before the fix and pass after, and the wrapped tip was checked in a real window.
-	- Closed: 20261117-095507
-	- Closed reason: Done
-
-- At some cell widths a window or pane exactly N cells wide shows N-1
-	- ID: 2026111708192137
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-081921
-	- Opened by: CC
-	- Related IDs: 2026111708050191
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: The grid is counted by dividing the width by the cell width and rounding down in single precision. With a cell of 9.6, 15 cells make 144, which divides back to just under 15, so it counts 14. The window size read back from a grid, and the pane's own column count, both do this.
-	- Expected behavior: A width that fits N whole cells counts as N.
-	- Note: It was found while 2026111708050191 was being fixed. Cell sizes that are binary fractions, as in ddyqp, never hit it. It isn't known whether a real font's cell width is ever one of the sizes that do.
-	- Reproduced: 20261117 in unit tests. At a cell of 9.6, a length of 144 px counted 14 cells, and the window's and the pane's counts failed the same way.
-	- Actual cause: The window's size and the pane's grid each floored the width over the cell in f32, and a product that rounds down a hair reads as one cell short.
-	- Actual fix: Both counts go through one helper, which counts a cell when the length is within a hundredth of a pixel of it.
-	- Decisions:
-		- 20261117: The slack is 0.01 px. It's well past the f32 error at the largest window, and the part of the last cell it lets through can't be seen. The text buffer doesn't wrap, so a column that much over the width still draws.
-		- 20261117: The width a grid asks for, `window_px`, is left as it is. It still rounds up, which the zoom fix in 2026111708050191 relies on.
-	- Swept: every place a grid count comes from a length over a cell. There are 2, the window's `cells_in` and the pane's `content_dims`, and both use the helper now. The other floors over a cell map a mouse point to a cell, and the command line's split size is a ratio rather than a count.
-	- Verified: 20261117. The 3 new tests failed with the slack at 0 and pass with it. dfe3c and ddyqp still pass. The quick gate passed in all 5 areas.
-	- Test case: dfe3p `a_length_of_whole_cells_counts_every_cell`, dfe3q `a_grid_reads_back_at_any_cell_size`, dfe3r `a_pane_of_whole_cells_shows_every_cell`.
-	- Branch: nov17-2026111708192137
-	- Commit: 79c98a84
-	- Acceptance signoff: Self-closed: the bug was reproduced in tests, which failed before the fix and pass after.
-	- Closed: 20261117-082900
-	- Closed reason: Done
-
-- With Resize window on zoom on, a zoom on the alt screen adds a column
-	- ID: 2026111708050191
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261117-080501
-	- Opened by: CC
-	- Related IDs: 2026111700130407
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce: Turn on Resize window on zoom. Run a full-screen program such as less in a 700x400 window, then press Ctrl+Plus.
-	- Incorrect behavior: The program is told one column more than it had, 64 then 65. On the normal screen the grid is kept, 55 then 55.
-	- Expected behavior: The program keeps its columns and rows.
-	- Note: It was found on Xvfb during work on 2026111700130407, on the dev build and the 11-10 dogfood build.
-	- Reproduced: 20261117 on Xvfb, with the setting on and a program on the alt screen. The zoom held 64 columns and asked for a window 65 wide.
-	- Origin: e5f8a69, the commit that added Resize window on zoom.
-	- Actual cause: After finding the least width that shows the pane's grid, the zoom rounds it out to whole cells of the window's grid, so the saved size reopens as big. That width was already whole cells, but its pixel count was rounded up, so it read as a bit over 64 cells, and rounding up again made it 65. On the normal screen the least width usually falls partway into a cell, which is why it kept its grid.
-	- Actual fix: A width already at whole cells stays as it is. Any other width goes out to the next whole cell, as before.
-	- Verified: 20261117 on Xvfb, the fixed build kept 64 columns on the alt screen and 55 on the normal screen through 2 zooms in and 1 out, and the saved grid stayed 64x15. The new test failed on the old code and passes now. The quick gate passed in all 5 areas.
-	- Swept: the other `ceil` near a cell size in the source is `window_px` itself, which this relies on. The height takes the same path, through the same function.
-	- Decisions:
-		- 20261117: The float edge found on the way, where a width of exactly N cells counts as N-1 at some cell sizes, is its own item, 2026111708192137. It's older than this and touches every grid count.
-	- Test case: dfe3c `a_size_already_at_whole_cells_keeps_its_grid`.
-	- Branch: nov17-2026111708050191
-	- Commit: f8ac2cb1
-	- Acceptance signoff: Self-closed: the bug was reproduced, its test failed before the fix and passes after, and the program kept its grid on Xvfb.
-	- Closed: 20261117-082100
-	- Closed reason: Done
-
-- Remove the line length limit from the rustfmt and ruff settings
-	- ID: 2026112016030047
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- rustfmt.toml sets `max_width` as high as rustfmt allows.
-		- ruff.toml sets `line-length = 320`, its highest.
-	- Origin: Directive 20261118, Line length. Not a defect.
-	- Decisions:
-		- 20261120: JC: go ahead, at the start of the next backlog run, in a commit of its own. Moved above the rc.1 cut so that run takes it.
-		- 20261121: `max_width = 65535`, rustfmt's highest. The 4 nested-call rules scale with it, so calls and chains now stay on one line. Two fallouts: rustfmt leaves a trailing comma before `)` in one-lined macro calls, which clippy's `unnecessary_trailing_comma` rejects, so those were removed. A comment above a match arm made clippy's `match_same_arms` fire on `pd_factors` in `coloremoji.rs`, so the arms were merged.
-	- Notes:
-		- Code review 20261120 item 47.
-		- The house rule since 20261118 is no line length limit in code or comments. Raising rustfmt's width reflows every Rust file once, so it goes in a commit of its own, with nothing else in flight. The forks keep their own settings.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Verified: 20261121 `cargo fmt --check` and `cicd/cicd.bash --backlog-run-quick` with all 5 areas pass. No file under `forks/` changed.
-	- Branch: nov20b-2026112016030047
-	- Commit: bb94fb96
-	- Test case: none, a formatter setting. `cargo fmt --check` and the quick run's fmt area pin it.
-	- Closed: 20261121-021500
-	- Closed reason: Done
-	- Acceptance signoff: Self-closed: mechanical, the formatter and the gates pass.
-
-- shcl: a keep-lines save adds a set value as a new line, beside its commented default
-	- ID: 2026100219054510
-	- Type: Task
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261002-190545
-	- Opened by: CC
-	- Related IDs: 2026100115322366
-	- Target version: rc.1
-	- Steps to reproduce:
-		- Take a file with `performance:` and under it `# profile: "max"  ## Default`. Load it keeping lines, set `performance.profile`, and save keeping lines.
-	- Incorrect behavior: the comment stays and the value goes in as a new line, so every line below moves down one.
-	- Expected behavior: the commented line is filled in where it is, so nothing below it moves.
-	- Reproduced: 20261001 on b23, on the real program with shcl b10c2009. The rating added `profile:` and `rated_hardware:`, and kept the template's 2 commented lines. shcl's dev branch didn't have a fix for it as of 20261002.
-	- Progress log:
-		- It's a rough edge, for shcl to look at. It's why a launch message about a bad line can name a line 2 short once the rating writes (2026100115322366).
-		- It's stalled until a shcl beta has a fix.
-		- 20261007: It's still there, run against shcl dev d7903b73 rather than inferred. The step above with `set_string("performance.profile", "low")` writes `profile: low` as a new line above the commented one, and keeps the commented line, so 5 lines in become 6 out. Nothing in shcl's changelog or log since b10c2009 is for it. There isn't a 3.0 beta yet, and crates.io still has 2.0.0.
-		- 20261110: Still there on shcl 3.0.0-beta1 and shcl dev 4901ecac. The new line goes at the end of the block now. shcl has it as 2026102910482345, deferred to v4, and a note with this repro was added there.
-		- 20261119: Worked around in SilkTerm. Every save that keeps the lines goes through one writer. There, each value the save added takes the place of its commented default line, and the move is kept only when the file still reads the same. The rating's own line writer fills in the commented line the same way, rather than adding a line under it. The rating now writes only `check_next_run` to the config, since `profile` and `rated_hardware` moved to the state file.
-		- 20261119: 3 tests pinned the old placement, and only their expected layout changed. dcf83's "only the commented default" case was the value added under the comment, and is now the value in its place. dcf85's expected file kept `# check_next_run: false  ## Default` above the new line, and now has the value in its place. dcfan now also lets the commented default go. ddcf0 checks the restate after a write that moves a line, and the rating no longer moves one, so its file's commented line is made a hand-typed one first. What it checks is the same.
-	- Decisions:
-		- 20261119: JC: work around it in SilkTerm if that can be done. If it's too much trouble, the next release is another beta rather than rc.1.
-		- 20261119: Only a commented line the program wrote is filled in: the template's own line, or one that ends in `## Default`. A line commented out by hand may hold the person's note, so a value set beside it still goes in as a new line.
-		- 20261119: The move is done on the text shcl writes, and kept only when a parse of the result reads every setting the same. Where it doesn't, the save is shcl's as before.
-	- Swept: `saved_text` is the one writer for every save that keeps the lines: Settings saves and hotkeys, the theme colors moved to `kept`, the shell list adoption, and the conversion's profile step. The rating writes its line through `place_rating_line`, fixed too. The state file and the canonical-form writes have no commented lines to fill. `revert_keys` already edits a line in place, and puts the template line back where the value was.
-	- Branch: nov20-2026100219054510
-	- Commit: c93f3519
-	- Test case: dfhh2 `a_set_value_fills_its_commented_default_where_it_is`, dfhh3 `a_set_value_leaves_a_comment_typed_by_hand`, dfhh4 `a_rating_write_moves_no_line_the_launch_named`, and dcf83 `rating_lines_replace_insert_and_collapse`. dfhh2, dfhh4 and dcf83 fail with the fix taken out and pass with it.
-	- Verified: the backlog quick run passes in all 5 areas, with 1524 unit tests.
-	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
-	- Closed: 20261119-185310
-	- Closed reason: Done
-
-- shcl: `migrate_unstamped` can't say a migration didn't finish
-	- ID: 2026100315553545
-	- Type: Task
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261003-155535
-	- Opened by: CC
-	- Related IDs: 2026100312470546
-	- Target version: rc.1
-	- Steps to reproduce:
-		- `shcl::migrate_unstamped("notes: ```\nnever closed\n", true)`, at b10c2009 or dev e9e4a6c.
-	- Incorrect behavior: it returns `current: false`, `ambiguous: 0`, and `lost: 0`, the same as a migration that finished. A program that then writes its own footer, which is what `migrate_unstamped` is for, puts the Format line inside the raw block, so the file never reads as current. Only the stamped `migrate` shows it, by leaving the Format line off.
-	- Expected behavior: `Migration` says when the migration couldn't finish, so the caller can tell without running the stamped call as well.
-	- Reproduced: 20261003 on b23, through SilkTerm. A 2.x file with a raw block that never closed was converted in place and no copy of the old file was kept, because the result never read as a newer format.
-	- Progress log:
-		- It's a missing capability, and a silent wrong answer for a caller that writes its own footer. SilkTerm also calls the stamped `migrate`, in `upgrade` in config.rs, and writes such a file new (2026100312470546).
-		- The library also doesn't have a whole-file conversion that keeps a copy of the old file. Only the CLI's `migrate --write` does that, as `config_old_v2.shcl`.
-		- It's stalled until a shcl beta has it.
-		- 20261007: It's still there, run against shcl dev d7903b73 rather than inferred. The step above still returns `current: false`, `ambiguous: 0`, `lost: 0`, and the stamped `migrate` still shows it only by leaving the Format line off. `Migration` doesn't have a new field. shcl's CLI `migrate` now refuses such a file with exit 7, by the same Format line check. There isn't a 3.0 beta yet, and crates.io still has 2.0.0.
-		- shcl dev now has `upgrade()` and `upgrade_file()` for the swap. They convert a whole file with a timestamped backup, close the open raw block, and stamp it. The CLI backup is now `config_backup_<time>_format-v2.shcl` rather than `config_old_v2.shcl`.
-		- 20261110: Still there on shcl 3.0.0-beta1 and shcl dev 4901ecac. Filed in shcl's backlog as 2026111014552300.
-	- Decisions:
-		- 20261119: JC: work around it in SilkTerm if that can be done. If it's too much trouble, the next release is another beta rather than rc.1.
-		- 20261119: Worked around in SilkTerm, which departs from the wording, since the ask is for shcl. `upgrade` in config.rs also asks the stamped `migrate`, and writes a file it doesn't stamp new from the template. That file now keeps its renamed and moved settings (2026111917525263). The shcl side stays in shcl's backlog as 2026111014552300.
-	- Test case: ddf6d `a_file_shcl_cannot_migrate_is_written_new`, dfhf7 `every_era_takes_its_own_route`, dfhf6 and dfhga.
-	- Verified: those 4 pass in the backlog quick run.
-	- Commit: f36ae382
-	- Acceptance signoff: Self-closed: worked around in SilkTerm, per the decision.
-	- Closed: 20261119-183538
-	- Closed reason: Done
-
-- The tab tip and the rating banner copy every line on each frame they show
-	- ID: 2026111708444862
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261117-084448
-	- Opened by: CC
-	- Parent ID: 2026111623500001
-	- Target version: rc.1
-	- Requirements:
-		- While the tab tip or the rating banner is up, each frame copies all its lines out of the kept copy, since the frame keeps them across calls that change the window's state.
-		- Lend the lines to the frame instead.
-		- Detail: `detail_backlog.md`, under 2026111623500001, third bullet.
-	- Progress log:
-		- 20261117: Done: the tab tip, a menu tip, and the banner hand the frame where their box and lines go, and the frame borrows the words from where they're kept. The banner's words are fixed text, so it never copies them.
-		- 20261117: It was measured in ddkre's window as allocations per frame on the window thread. With a tab tip up it went from 190 to 192 down to 184 to 185, and 145 at rest in every run. With a menu tip up it went from 179 down to 168, with 2026111623500004 in.
-		- 20261117: What's left over rest, about 40 with a tab tip and 23 with a menu tip, is mostly the second render pass the tip layer adds. That wasn't split out further.
-	- Decisions:
-		- 20261117: The banner keeps its line lefts in a fixed array of 4. Every banner text has 2 or 3 lines, and dfe5w fails on one with more.
-		- 20261117: ddkre now puts a tab tip and a menu tip up, and checks each frame's count over the frame at rest, so the driver's floor cancels out. The limits are 43 and 28. The window prints a note as each tip comes up, so a hover that missed fails rather than passing on nothing.
-	- Verified: 20261117. ddkre passes on the new build and fails both tip limits on the old one (47 and 34 over rest). The quick run passed fmt, clippy, tests, scripts, and docs.
-	- Swept: every caller of `tab_tip_layout`, `menu_tip_layout`, and `bench_layout`, all in `render_with`. Nothing past them in the frame takes `&mut self`.
-	- Branch: nov17-2026111708444862
-	- Commit: 0aa7ed15
-	- Test case: `an_overlay_lends_its_words` (dfe5s), the frame's lines are the kept strings and placing them allocates nothing. `every_banner_fits_its_kept_lefts` (dfe5w). ddkre's tab tip limit, which the old build fails.
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its window check fails before and passes after.
-	- Closed: 20261117-093908
-	- Closed reason: Done
-
-- Tips and the menu bar measure their text again on each frame or hit test
-	- ID: 2026111623500004
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- A tip on screen is wrapped and then measured a second time on every frame.
-		- Every click or hover test on the menu bar measures all its titles again.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: Done: a menu tip and a Settings tip are wrapped and measured once while they stay up, and again only when the words, the width, or the font change.
-		- 20261117: Done: the menu bar's titles and copy labels are measured once per text context, which a font, size, or scale change replaces. Before, each hit test and frame looked all 9 up again in the width memo.
-		- 20261117: In ddkre's window, a frame with a menu tip up went from 179 allocations to 168, with 2026111708444862 in. A kept tip allocates nothing over 240 frames, where wrapping it each frame took 2640. Over 240 menu bar lookups the titles are measured once, where they were measured 241 times.
-	- Decisions:
-		- 20261117: The kept tip is stored in the window's state for a menu tip, and beside the dialog's shaped text for a Settings tip, which is taken out for the frame so shaping can use the rest.
-	- Verified: 20261117. Each new test fails with its cache turned off (2640 allocations, 241 measures, 5 wraps over 6 frames) and passes with it. The quick run passed in all 5 areas.
-	- Swept: every `tip::wrap` caller outside tests, which are the menu tip and the Settings tip. The About link's tip is one line and was measured once already. Every caller of `menubar_layout` and `copybox_layout`.
-	- Branch: nov17-2026111708444862
-	- Commit: 0aa7ed15
-	- Test case: `a_kept_tip_is_wrapped_once_while_it_stays_up` (dfe5r), `a_drawn_tip_is_wrapped_once_while_it_stays_up` (dfe5v), `the_menu_bar_measures_its_text_once` (dfe5t). ddkre's menu tip limit, which the old build fails.
-	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests failed before and pass after.
-	- Closed: 20261117-093908
-	- Closed reason: Done
-
-- A Settings change copies the whole settings model
-	- ID: 2026111623500005
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- Each change, including each step of a slider drag, clones the model before setting one value.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: With every setting stored, 96 values, the copy cost 135 allocations, and a change cost 617, against 480 for the fill after it.
-		- 20261117: The Settings rules now read only the fields they need rather than the whole model, so a change and a reset set the model in place. A theme pick's font does the same. A change now costs 482 allocations, the fill and 2 more.
-	- Decisions:
-		- 20261117: The theme save's what-if for colors under a switch still works on a copy, since it must leave the stored values alone and runs only on a save.
-	- Branch: nov17-2026111623500005
-	- Commit: fb77c7f4
-	- Test case: dfe70 `a_change_does_not_copy_the_model`. A change or a reset with every setting stored costs less than a quarter of the stored count beyond a fill.
-	- Verified: 20261117. dfe70 fails with the copy put back (617 against a fill's 480) and passes with the fix. The quick run passes in all 5 areas, with 1486 unit tests. Miri wasn't run, since the quick run doesn't have a Miri area and the new test is skipped under Miri.
-	- Swept: every `model.clone()` in the tree. `set`, `reset` and the theme font path are fixed. The theme save's what-if is kept, per Decisions. The remaining one is in a config test. Every `Env::new` caller still builds through the same fields.
-	- Acceptance signoff: Self-closed: the cost was pinned by a test that fails on the old code, and the rules read the same values as before.
-	- Closed: 20261117-101357
-	- Closed reason: Done
-
-- Launch reads and parses config.shcl about 12 times
-	- ID: 2026111623500006
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- Each launch step reads the file again, and the last one parses the same text 3 more times.
-		- Read and parse it once.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: It was counted on a launch without a display, which stops after the settings read. A launch with a current file opened `config.shcl` 10 times and ran 22 shcl parses, 20 of them on the file's text. Now it opens it once and runs 11 parses, 9 on the file's text. A first launch without a file went from 11 opens to 2.
-	- Decisions:
-		- 20261117: The file is read once before the launch steps. Each step works on the text the one before it left, and a write that fails, or that the test guard skips, reads the file again.
-		- 20261117: The last step parses once, and that document feeds the complaints, the values and the settings model. A write's restated messages parse once too.
-		- 20261117: This departs from "parse it once". Each step still checks the text it gets for an older format, since a step can change the text. The check skips its second parse for a file without any errors, which shcl's upgrade leaves as it is anyway. The legacy check parses only when a flat old name is there. The state move parses its second copy only for a file that has state in it.
-		- 20261117: The `walk_settings` path change in the detail was tried and measured at about 2% of a walk, which is about 48 microseconds. It wasn't kept.
-	- Swept: every `std::fs::read` of the settings path inside `load`, all of them now through the one read. `restated_launch_messages` shared the double parse and takes the single one. Saves and the dialog read the file on their own and aren't part of a launch.
-	- Verified: 20261117. dfe7m and dfe7n pass, and both fail with a step that reads the disk again or a write the next step doesn't see. The quick gate passed: format, clippy, 1488 unit tests, script lints, and docs.
-	- Branch: nov17-2026111623500006
-	- Commit: 99bdc11a
-	- Test case: `the_launch_steps_read_the_settings_file_once` (dfe7m), `each_launch_step_reads_what_the_one_before_it_wrote` (dfe7n)
-	- Acceptance signoff: Self-closed: internal change, measured before and after, and its tests fail with the single read broken.
-	- Closed: 20261117-104300
-	- Closed reason: Done
-
-- Smaller allocations made on every frame in the render and dialog paths
-	- ID: 2026111623500007
-	- Type: Enhancement
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target version: rc.1
-	- Requirements:
-		- About 10 places make a new list or string each frame where a kept buffer or a borrow would do. None is large alone.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Progress log:
-		- 20261117: Done: the window's text area lists, main and halo, are kept between frames, and the menu and tip areas go to the renderer without a list. The dialog does the same for its 3 area lists.
-		- 20261117: Done: a rebuild puts the row fingerprints into the list it swapped out last time.
-		- 20261117: Done: the dialog finds kept shaped text by a borrowed key, so a frame at rest doesn't build a key. Its rect and text lists are kept between frames too.
-		- 20261117: It was measured in ddkre's window as allocations per frame on the window thread, over 3 runs each. A drag went from 307, 302, 302 to 296, 298, 294. At rest and with a tip up it's the same as before, since those frames skip the area build. A default Settings frame at rest, on the test thread, went from 201 to 129 for 69 text items, with the old key build put back for the before figure.
-	- Decisions:
-		- 20261117: The template's expanded copies are left alone, since tab labels are now built only when something they show changes. So is the color emoji fallback's family list, which is built once per character and kept.
-		- 20261117: `snapshot_rows` stays for the tests and the replay, as a wrapper over the new `snapshot_rows_into`. The dialog's `compose` and `scene` do the same over `compose_into` and `scene_into`.
-	- Verified: 20261117. Each new test fails with its part undone (a new list in place of the kept one; a key built for each lookup, 360 allocations over 60 frames; the dialog's lists not kept, 132 against 132) and passes with it. ddgh2 passes. The quick run passed in all 5 areas.
-	- Swept: every caller of the 4 `prepare` functions in `text.rs`, in `app.rs` and `dialog.rs`. Every list of `TextArea` in the source. Every place that sets `last_rows`. `pane/replay.rs` is test-only and keeps its own list.
-	- Test case: `reused_areas_keep_their_buffer` (dfe85), `kept_text_is_found_without_building_a_key` (dfe86), `a_frame_fills_the_last_frames_lists` (dfe87). ddkre's drag figures above.
-	- Branch: nov17-2026111623500007
-	- Commit: 5cc9ed6d
-	- Acceptance signoff: Self-closed: the change does what the item asked, its tests failed before and pass after, and the drag measured lower.
-	- Closed: 20261117-105807
-	- Closed reason: Done
-
-- Windows GUI test pixel checks read one pixel per call
-	- ID: 2026111623500008
-	- Type: Task
-	- Status: Closed
-	- Priority: Low
-	- Opened: 20261116-235000
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.1
-	- Requirements:
-		- The ink and diff checks call `GetPixel` 35k to 60k times per image, which takes seconds per check.
-		- Read the bitmap's bytes once instead. It needs a Windows box to test.
-		- Detail: `detail_backlog.md`, under this ID.
-	- Actual fix: `fInk` and `fDiff` lock the bitmap as 32-bit ARGB and count in a small C# class, a row at a time. The thresholds, sampling and rounding are the same as before.
-	- Decisions:
-		- 20261117: The C# takes the locked memory and its stride rather than a `Bitmap`, so it doesn't need a System.Drawing reference under either PowerShell, and its counting can be tested on Linux.
-		- 20261117: `fDiff` of a bitmap against itself returns 0 without locking, since a bitmap can't be locked twice. A step under 1 counts as 1, where the old loop never ended.
-	- Verified: 20261117 on b29w. The old and new functions gave the same answer in all 270 cases: 15 images in 32-bit, premultiplied, 24-bit, 16-bit, 8-bit indexed, BMP-loaded, cropped and bottom-up forms, sizes from 1x1 to 1280x720, steps 1 to 7, and edge cases. On a 1280x720 image, ink took 266 ms of CPU before and under 2 ms after, and diff 1.3 to 2.2 s before and 2.3 ms after, at 1 to 4% load. The `smoke` and `settingsdlg` scenarios passed with the change, and `idlewake`'s ink and diff readings looked as before.
-		- `idlewake`'s opaque arm failed "typing reached the shell" in that run. That check types and looks for a file, and doesn't read pixels.
-		- The new test dfe8t failed with the old `_lib.ps1`, with the ink line moved to 40, and with the second bitmap's stride ignored. It passes with the fix.
-	- Swept: every caller of `fInk` and `fDiff` under `cicd/tests/wingui` (`_gpuload`, `idlemin`, `idlewake`, `livecfg`, `perfladder`, `settingsdlg`, `smoke`, `softrender`, `wpremote`). `GetPixel` isn't used anywhere else in the repo.
-	- Test case: `cicd/tests/wingui/pixels-test.bash` (dfe8t), which checks the C# counts against one pixel at a time, rows top first and bottom first. The Windows comparison was a one-off rig, kept outside the repo.
-	- Branch: nov17-2026111623500008
-	- Commit: 2b981c4c
-	- Acceptance signoff: Self-closed: old and new gave the same answers on b29w, and the new test fails on the old code.
-	- Closed: 20261117-112921
-	- Closed reason: Done
-
-- Shift+drag of a pane whose shell exits during the drag leaves a blank pane and an orphan
-	- ID: 2026111713374909
+- On a non-Latin layout, a letter key that types a sign with Shift can trigger the wrong hotkey
+	- ID: 2026122201171231
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261117-133749
+	- Opened: 20261222-011712
 	- Opened by: CC
+	- Related IDs: 2026111713374913, 2026122200430782
 	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A tab has panes A and B. Shift+press on A starts a drag, and A's shell exits. Dropping on B swaps a pane that no longer exists into the layout. B still draws at its old place but is never resized again, can't be split, and closing it leaves a blank area for good. On macOS, Command+] during a Shift+drag switches tabs, and the drop then swaps across 2 tabs.
-	- Expected behavior: A drag whose pane closed, or whose tab changed, is dropped.
-	- Reproduced: No. The layout damage was traced, and the effects on screen were read from the code.
-	- Possible cause: `close_dead_pane` clears the menu but not `dragging_pane`. `swap_leaves` assumes both ids are leaves of this tab's tree.
-	- Origin: c6eaa043, 20260628. It's the same class as Code review 20260914 F50. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The other pane-id drag states look the pane up on release and are safe. `resizing` keeps a tree path, which can move a different divider, but that's only cosmetic.
-	- Related IDs: Code review 20260914 F50
-	- Notes:
-		- Code review 20261117 item 10.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Target version: rc.2
+	- Incorrect behavior: On a Lao layout, Shift and the T key type +, so Ctrl+Shift+T makes the font bigger and doesn't open a tab. On an Arabic layout, Shift and the F key type [, so with Previous tab set to Ctrl+Shift+[, Ctrl+Shift+F changes tab and doesn't open Find.
+	- Expected behavior: The key at the T place is Ctrl+Shift+T, whatever it types with Shift.
+	- Reproduced: 20261222, on X11 with a debug build. On la no tab opens, and on ara Find doesn't. That Lao makes the font bigger comes from the hotkey match, over every layout X11 has.
+	- Actual cause: `chord_key` in `input.rs` tries the press as typed before it goes by the key's place. That's meant for a hotkey the config file has with a Cyrillic letter, but it takes a sign too.
+	- Note: On a Mac the default hotkeys have the brackets, so Shift+Command+D on an Arabic PC layout would change tab and not split, and Shift+Command+[ and ] would be swapped on Persian. That's from reading winit and the same hotkey match, not from a run on a Mac.
+	- Note: Trying it as typed only when the character isn't ASCII would keep the Cyrillic hotkeys working.
+	- Origin: 0adc9aae, 20261222, for the order. The hotkeys failed the same way before it. F24 in the findings ledger. Confirmed.
+	- Decisions:
+		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- With a non-Latin keyboard layout, Ctrl+letter sends nothing, so Ctrl+C doesn't stop a program
-	- ID: 2026111713374913
+- On Hebrew and Greek layouts, Ctrl with a key that types an ASCII sign sends nothing, such as Ctrl+W on Hebrew
+	- ID: 2026122200430782
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261117-133749
+	- Opened: 20261222-004307
 	- Opened by: CC
+	- Related IDs: 2026111713374913
 	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: With a Russian layout, Ctrl+C gives the letter с, and nothing is sent to the shell. It's the same for Ctrl+D, Ctrl+Z, readline's Ctrl+A, E and R, and the Ctrl+Shift+C, V and T hotkeys. Greek, Hebrew, and Arabic layouts act the same.
-	- Expected behavior: Ctrl with a non-ASCII letter falls back to the key's Latin position, as VTE, Windows Terminal, and kitty do.
-	- Reproduced: No. It was traced on the macOS path, and the X11 and Windows paths were read from winit.
-	- Possible cause: Nothing reads `physical_key`. `encode_key` matches only ASCII letters.
-	- Origin: c6eaa043, 20260628. The 20260914 round turned down only Ctrl with a digit or `?`. Plausible.
-	- Sweep: `keys.rs` `Bindings::hotkey`, `input::hotkey_in`, the dialog and tab rename edit keys and the menu accelerators all key on `logical_key`.
-	- Notes:
-		- Code review 20261117 item 14.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Target version: rc.2
+	- Incorrect behavior: The W and Q keys type ' and / on a Hebrew layout, and Q types ; on a Greek one. With Ctrl held they don't send anything, so Ctrl+W doesn't erase a word.
+	- Expected behavior: They send Ctrl+W and Ctrl+Q, as the same keys do on a US layout.
+	- Reproduced: 20261222, on X11 with the il and gr layouts.
+	- Possible cause: One key event can't tell a sign on a Hebrew layout from the same sign on Dvorak, which has to follow the layout. It needs to know the layout is non-Latin, which winit doesn't say.
+	- Note: kitty, WezTerm, and VTE leave an ASCII key alone too, from reading their source.
+	- Decisions:
+		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- macOS: with XQuartz installed, every launch takes the Remote profile
-	- ID: 2026111713374916
+- A list or menu open in Settings stays up when Settings loses focus
+	- ID: 2026122200204590
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261117-133749
+	- Opened: 20261222-002045
 	- Opened by: CC
-	- Target OS: macOS
-	- Target version: rc.1
-	- Incorrect behavior: XQuartz sets DISPLAY to a launchd socket path for every app. The remote check reads everything before the first `:` as a host, so every session gets the Remote profile, with no wallpaper and the plain look, and nothing says why.
-	- Expected behavior: DISPLAY is ignored on macOS, and a path-form DISPLAY reads as local everywhere.
-	- Reproduced: No, but it was traced. XQuartz's DISPLAY form is documented, but it wasn't tried here.
-	- Possible cause: `forwarded_display` runs on every non-Windows platform and treats a socket path as a host.
-	- Origin: 91ce68f0, 20260904, broadened by Code review 20260914 item F41. Confirmed by trace.
-	- Sweep: `profile.rs` ~189 is the only DISPLAY reader.
-	- Related IDs: Code review 20260914 F41, test dc6ff
-	- Notes:
-		- Code review 20261117 item 17.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Windows: a shell whose path has an apostrophe is left out of the shell list
-	- ID: 2026111713374917
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.1
-	- Incorrect behavior: With a profile folder like `C:\Users\O'Brien`, pwsh from scoop, a per-user Python, nu, and others are found, then dropped. The command is stored unquoted, the splitter reads `'` as an opening quote to the end of the line, and the result doesn't name any program.
-	- Expected behavior: Every found shell is listed and runs, whatever its path contains.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `quoted()` wraps only on a space, while `shell_split` also gives meaning to quotes and backslashes. An unclosed quote isn't an error.
-	- Origin: 37bd34a0, 20260818. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `shells::command_line` uses the same space-only rule. `wsl.exe -d` names and the tab tip are safe.
-	- Notes:
-		- Code review 20261117 item 18.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- A sideways scroll is sent to mouse programs as a wheel-down, and pages the tab strip one way only
-	- ID: 2026112016030012
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261120-160300
-	- Opened by: CC
+	- Related IDs: 2026112016030023
 	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: A touchpad's sideways part, or a tilt wheel, arrives as its own event with no up or down. It's sent to tmux, vim and other mouse programs as a notch down, so a scroll up that drifts sideways mixes in downs. Over the tab strip, either direction pages the same way.
-	- Expected behavior: A sideways step isn't sent as up or down. The tab strip pages by its direction, or ignores it.
-	- Reproduced: No. Traced, with winit 0.30.13's event shapes.
-	- Possible cause: The wheel code treats any step that isn't up as down, with at least 1 notch.
-	- Origin: 7d69b5ae, 20260703. Not seen by an earlier round. Confirmed by trace.
-	- Notes:
-		- Code review 20261120 item 12.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Target version: rc.2
+	- Incorrect behavior: Open a drop-down list in Settings and switch to another window. The list stays open over Settings, and the keys pressed after coming back go to it. The right-click menu of a text box isn't closed either.
+	- Expected behavior: They close when Settings loses focus, as the terminal's menus do.
+	- Reproduced: 20261222 on b23 under xfwm4, with the Function list on the Silk tab. The right-click menu was only read from the code.
+	- Possible cause: `DialogWin::set_focus` puts away the flyover help, but not an open list or menu. Compiz drops and restores focus for a moment as a dialog comes forward, so a list opened in that moment would close too.
+	- Origin: Found while fixing 2026112016030023. F21 in the findings ledger. Confirmed.
+	- Prereq IDs: 2026122200322842, 2026122202102939
+	- Decisions:
+		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- Small wheel and touchpad steps aren't added up, so mouse programs get too many reports and less gets none
-	- ID: 2026112016030013
+- Double-clicking a path in backticks takes the closing backtick
+	- ID: 2026122123371454
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261120-160300
+	- Opened: 20261221-233714
 	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print the path `/etc/hosts` with a backtick on each side, and double-click "hosts".
+	- Incorrect behavior: The closing backtick is selected with the path.
+	- Expected behavior: Only the path is selected, as with quotes.
+	- Reproduced: 20261221 on b23, by a probe of `span_at`. It was the same before 2026122118102802.
+	- Possible cause: `trim_tail` in `shapes.rs` drops a closing quote or bracket, and doesn't know the backtick.
+	- Origin: Finding F17, seen while fixing 2026122123260640.
+	- Prereq IDs: 2026122123464004
+	- 20261221: It's in the same functions as the unmerged work on wip/dec21-1-2026122118102802, so it goes after that.
+
+- A path with Chinese or Japanese letters alone in brackets keeps its sentence period
+	- ID: 2026122123315236
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261221-233152
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print a relative path whose folder name is in Chinese, with a period after it, all in brackets, such as `(src/<name>.)`. Double-click "src".
+	- Incorrect behavior: The path is selected with the period.
+	- Expected behavior: The period is left out, as it is outside the brackets.
+	- Reproduced: 20261221 on b23, by a unit-test probe of `pair_inside`.
+	- Possible cause: The second cell of a wide character reads as a space, so `pair_inside` in `pane.rs` takes the path for a phrase.
+	- Origin: Finding F15.
+	- Actual cause: The second cell of a wide character has a space in it, and the pair rule read it as one.
+	- Actual fix: That cell is marked as the second half of a character, and left out when the text is judged. The selection now takes both halves of a wide character at its end.
+	- Swept: The path rule and the word rule already skip that cell. The bracket rule only looks for brackets.
+	- Test case: dgyt7
+	- Verified: 20261221 on b23. dgyt7 failed before the fix and passes after.
+	- Branch: dec21-1-2026122118102802
+	- Commit: 28443ec4
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+
+- Double-clicking a folder followed by an ellipsis selects its parent folder
+	- ID: 2026122123312649
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261221-233126
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print `see /home/u/... for` and double-click "home".
+	- Incorrect behavior: `/home/u/..` is selected, which is a different folder. Before 2026122118102802 it was `/home/u/`.
+	- Expected behavior: `/home/u/` is selected. `/home/u/..` still keeps its last segment.
+	- Reproduced: 20261221 on b23, by a probe of `span_at` before and after b7b193b1.
+	- Possible cause: `trim_tail` in `shapes.rs` drops one dot of the 3, then takes the 2 left for the parent folder.
+	- Caused by: 2026122118102802
+	- Origin: Finding F14.
+	- Actual cause: `trim_tail` took the dots off one at a time, so the last 2 of 3 read as the parent folder.
+	- Actual fix: The dots at the end are counted together. Exactly 2 after a separator are the parent folder, and any other number is dropped.
+	- Swept: The trimming for links drops every dot. The word rule leaves `foo/...` alone on purpose.
+	- Decisions:
+		- 20261221: `/home/u/...` could also be `/home/u/..` and a sentence's period. It's taken as an ellipsis.
+	- Test case: dgyt6, dgysr
+	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after.
+	- Branch: dec21-1-2026122118102802
+	- Commit: 28443ec4
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+
+- Cell backgrounds stay up to 2 pixels off their text after a scroll down stops
+	- ID: 2026122122473716
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261221-224737
+	- Opened by:
 	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: Each wheel event sends at least one whole notch to a mouse program. A hi-res wheel sends about 8 per detent, and a trackpad swipe sends dozens. In less or man, which get arrow keys for the wheel, each small step rounds to 0 and nothing scrolls. The backlog's mouse reporting item says one event per line.
-	- Expected behavior: Steps add up per window. Whole lines go out and the rest is kept, as the scrollback path already does.
-	- Reproduced: No. Traced through the wheel handler.
-	- Possible cause: The report and arrow key routes round each event on its own.
-	- Origin: 7d69b5ae, 20260703, and c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The wheel report, the arrow key route and the tab strip.
-	- Notes:
-		- Code review 20261120 item 13.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Target version: rc.2
+	- Incorrect behavior: When a scroll down comes to rest, colored backgrounds are left a little below their text, until the pane next changes. It was 2 pixels on an 18 pixel line.
+	- Expected behavior: Text and backgrounds rest at the same place.
+	- Reproduced: 20261221, in the software-rendered window on Wayland and X11, with rows of different background colors. A scroll up rests right. The build before 2026112016030012 gave the same readings. At a full frame rate the last step is smaller, so it's likely under a pixel there.
+	- Possible cause: The frame that ends the ease isn't rebuilt unless the view crossed a line in it. Going down it doesn't, so the backgrounds are the ones from the frame before, while the text moves to its new place.
+	- Origin: Older than this round.
+	- Note: Finding F11.
 
-- install.bash fails where BusyBox wget is the only downloader
-	- ID: 2026121610101784
+- On X11, a wheel click sent by a program counts as 2 notches
+	- ID: 2026122122473694
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261216-101017
-	- Opened by: CC
+	- Opened: 20261221-224736
+	- Opened by:
+	- Related IDs: 2026112016030012
 	- Target OS: Linux
-	- Version and build: installer 1.3.4
-	- Target version: rc.1
-	- Steps to reproduce: As root on Alpine, or anything else with BusyBox and no curl, run `bash install.bash --yes`.
-	- Incorrect behavior: It stops with "couldn't read the release list", says to check the network, and prints BusyBox's usage text.
-	- Expected behavior: It installs with BusyBox wget, or says plainly that it needs curl or GNU wget.
-	- Reproduced: 20261216, as root in the `bash:3.2` image, which is Alpine with BusyBox and no curl. tuksnap's copy fails the same way, and it installed fine once curl was added.
-	- Possible cause: The wget calls pass `--content-on-error`, `--https-only`, and `--show-progress`, which only GNU wget has.
-	- Estimated effort: Low
-	- Sweep: Every project whose installer was copied from this one. tuksnap has it as 2026121610071000.
+	- Target version: rc.2
+	- Incorrect behavior: A wheel click that a program sends as a button press, as `xdotool click 4` does, scrolls 6 lines rather than 3. A mouse program gets 2 reports for it, and the tab strip moves 2 tabs.
+	- Expected behavior: One click is one notch.
+	- Reproduced: 20261221, on Xvfb, with buttons 4 to 7. It's exactly double on every route, before and after 2026112016030012.
+	- Possible cause: winit's `xinput2_button_input` sends the wheel event for the button's press and again for its release. A real wheel comes in as motion on X11, and its button events are skipped, so it isn't affected. A remote desktop that sends wheel clicks this way would be, which wasn't checked.
+	- Note: The fix goes in our winit branch.
+	- Note: Finding F10.
 
-- Paste into a Settings field drops line breaks and quietly cuts the text at the length cap
-	- ID: 2026111713374928
+- A strip row next to a wide character is a column too wide once an overlay is wiped off it
+	- ID: 2026122119434596
 	- Type: Bug
 	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
+	- Severity: Avg
+	- Opened: 20261221-194345
 	- Opened by: CC
-	- Target OS: All
+	- Parent ID: 2026122118102800
 	- Target version: rc.1
-	- Incorrect behavior: "bash\n--login" pastes as "bash--login". A 300-byte wallpaper path is cut at 256 bytes and applied live without any message. The same happens at 512 bytes for a shell command and 64 for a name. The tab rename box turns line breaks into spaces.
-	- Expected behavior: Line breaks and tabs paste as spaces, as in the tab rename box, and a paste that doesn't fit is refused whole.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: Each pasted char goes through the per-key filter, and chars past the cap are dropped one by one.
-	- Origin: 5e596158, 20260717, caps from 36d99d5f, 20260819. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The prompt name, shell name, and command caps.
-	- Notes:
-		- Code review 20261117 item 29.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Incorrect behavior: When a message sits right after a wide character, such as Chinese or Japanese text, the row that slides out from under it shows the text past the message one column to the right. A message with 2 rows that read alike isn't wiped off its row either, so it shows once more for part of a slide.
+	- Expected behavior: The row slides out with its text where it was, and without the message.
+	- Reproduced: 20261221, by a probe of `take_rows`. A 36-column row came back 37 wide. The 2 alike rows showed up in random gestures.
+	- Possible cause: `overlay_cols` can start a stretch on the second cell of a wide character, and the wipe turns that cell into a blank of its own. It also skips ink that the row scrolling in has too, which is all of it when 2 rows of a message match.
+	- Origin: 56501828, 20261221. Finding F2. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
 
-- Paste decides on bracketed paste from the mode seen at the last frame
-	- ID: 2026111713374930
+- A message first drawn while a slide lags by nearly the whole region isn't held
+	- ID: 2026122119434618
 	- Type: Bug
 	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
+	- Severity: Avg
+	- Opened: 20261221-194346
 	- Opened by: CC
-	- Target OS: All
+	- Parent ID: 2026122118102800
 	- Target version: rc.1
-	- Incorrect behavior: A prompt that has just turned on bracketed paste gets a multi-line paste unbracketed if no frame has been built since, so each line runs as it arrives. This lasts about a frame, or longer during an output flood. The other way, a program that just turned it off gets literal `ESC[200~`.
-	- Expected behavior: Paste reads the mode when it pastes, as focus reports already do.
-	- Reproduced: No. It was only read from the code.
-	- Possible cause: `Pane::paste` reads `self.mode`, which only `build` refreshes.
-	- Origin: 8e5ea4e0, 20260701. Its twin `report_focus` was fixed in 3d7e0902, 20261013. Not seen by an earlier round. Plausible.
-	- Sweep: App cursor keys and mouse reports use the same cache, where being late is harmless.
-	- Notes:
-		- Code review 20261117 item 31.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Incorrect behavior: After a fast run of notches, with the slide about a full region behind, a message drawn in a write of its own isn't held still. It's off its row or missing until the next scroll or the end of the slide.
+	- Expected behavior: The message is drawn once, on its own row.
+	- Reproduced: 20261221, in random gestures over a 26-row region. With a message of 1 or 2 rows it took a lag of 24 rows or more, in about 1 gesture in 100.
+	- Possible cause: `hold_still` leaves out the rows the slide is still bringing in, which is every row at that lag.
+	- Origin: 56501828, 20261221. Finding F3. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
 
-- Windows: install.ps1 can leave the install without a binary when the last move fails
-	- ID: 2026111713374943
+- A message drawn in a repaint that isn't read as a scroll moves with a slide that's still running
+	- ID: 2026122120062256
 	- Type: Bug
 	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
+	- Severity: Avg
+	- Opened: 20261221-200622
 	- Opened by: CC
-	- Target OS: Windows
+	- Parent ID: 2026122118102800
 	- Target version: rc.1
-	- Incorrect behavior: An old copy that isn't running is deleted first. If the move of the new one then fails, for example while antivirus has it locked, the staged file is removed too. The Start menu shortcut and PATH point at a missing exe until the next run.
-	- Expected behavior: The old file is renamed aside first and put back if the move fails.
-	- Reproduced: No. It was only read from the code.
-	- Possible cause: The old file is destroyed before the new one is in place, without a rollback.
-	- Origin: 07613789, 20260924. Not seen by an earlier round. Plausible.
-	- Sweep: install.bash uses an atomic `mv -f`. n8runterm.ps1 copies to a temp name and moves it.
-	- Related IDs: The closed "can't upgrade over a running copy" item
-	- Notes:
-		- Code review 20261117 item 44.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Scripts outside cicd/ remove temp folders without the safe removal guard
-	- ID: 2026111713374949
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: The pre-push and pre-commit hooks, termbench, sizebench, and the wine build script remove their folders with a bare `rm -rf`, and their folders don't follow the temp layout. ci-mac.bash never removes its log folder. There isn't any live danger, since `rm -rf` doesn't follow links.
-	- Expected behavior: Every script uses the guard and the temp layout.
-	- Reproduced: No, but a search confirmed it.
-	- Possible cause: The sweep in 2026102807494121 was limited to `cicd/`, and dehwp reads only bash files there.
-	- Origin: a8fe9f7f, 20261006, and the bench and wine scripts as first written. The rule is from the 20261024 CICD directives. Confirmed by search.
-	- Sweep: `utility/git-hooks/pre-push` ~155, `utility/git-hooks/pre-commit` ~34, `utility/include/termbench-run.bash` ~70, `utility/include/sizebench-run.bash` ~61, `utility/run-windows-build-via-wine.bash` ~177, `cicd/ci-mac.bash` ~32.
-	- Related IDs: 2026102807494121
-	- Notes:
-		- Code review 20261117 item 50.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- An open menu stays up when the window loses focus, and typing after coming back picks rows
-	- ID: 2026112016030023
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Incorrect behavior: Open the right-click menu, switch away and back, and the menu is still there. Typing `pwd` pastes, `vim` splits the pane, and the first click back closes the menu or picks a row.
-	- Expected behavior: A menu closes when the window loses focus, as a tab rename already does, and as GTK, Qt and Windows menus do.
-	- Reproduced: No. Traced through the focus handler.
-	- Origin: 85d77f64, 20260830. Not seen by an earlier round. Confirmed by trace.
-	- Notes:
-		- Code review 20261120 item 23.
-		- Detail: `detail_backlog.md`, under this ID.
+	- Incorrect behavior: When a program repaints its whole screen and much of the text changes as it moves, the repaint isn't read as a scroll. If an earlier slide is still running, a message first drawn in that repaint rides along with it, a row or more off its place, until the next notch or the end of the slide.
+	- Expected behavior: The message is drawn on its own row.
+	- Reproduced: 20261221, in random gestures over text with a scrollbar and live counters. The message was off its row in about 1 gesture in 10, and in about 1 in 60 with only the scrollbar. Never over plain text. The build before this fix's retry does the same.
+	- Possible cause: `scroll_shift_signed` needs most of the changed rows to have moved whole, and rows with a counter or the scrollbar's thumb on them don't count. With no shift found, nothing that holds rows still gets to see the message.
+	- Note: Not the same as 2026122119434618, which needs a slide that's behind by nearly the whole region.
+	- Origin: Not from 56501828. The detector is older. Finding F4. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
 
 - The rotate test's fork check fails on the host, at about one fork per file
 	- ID: 2026121612352933
@@ -2873,6 +909,22 @@ Round target: rc.1
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- On X11, a hotkey over an open menu opens another X connection, and the window waits on it
+	- ID: 2026122202102939
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261222-021029
+	- Opened by: CC
+	- Related IDs: 2026122200322842, 2026111623500003
+	- Target OS: Linux
+	- Target version: rc.2
+	- Requirements: Ask where the focus is over the connection the window already keeps for its monitor questions (`X11Link` in monitor.rs), rather than a new one each time.
+	- Incorrect behavior: Each time the focus is reported lost with a menu or tab rename open, a new connection is made to the X server, and the window doesn't draw or take input until it's answered. If the server is slow to take new connections, the window freezes that long.
+	- Reproduced: 20261222, with the menu open and new connections held back for 3 s. The window froze for 3.0 s, and 0.06 s without the menu. With 100 ms each way to the server, the longest freeze went from 0.7 s to 1.4 s.
+	- Estimated effort: Low
+	- Origin: a7689504. F27 in the findings ledger. Confirmed.
+
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
 	- Type: Feature
@@ -2965,6 +1017,23 @@ Round target: rc.1
 		- The installers refuse BSD now, since there's no published build.
 		- Still to decide: a plain binary or a `.pkg`.
 
+- With Caps Lock on, Alt and a letter sends the small letter on a non-Latin layout, and the capital on US
+	- ID: 2026122206514187
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261222-065141
+	- Opened by: CC
+	- Related IDs: 2026111713374913
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: On a Russian layout with Caps Lock on, Alt and the F key sends Escape and f. On a US layout it sends Escape and F.
+	- Expected behavior: The same on both layouts.
+	- Reproduced: No, only read in the code.
+	- Possible cause: The Latin letter is picked by the key's place and whether Shift is held. Nothing there knows about Caps Lock.
+	- Note: The letter the layout typed shows Caps Lock on Russian, Greek, and Hebrew, but not on Arabic, which has no capitals. Shift with Caps Lock has to give a small letter, as on US.
+	- Origin: 2026111713374913, finding F25. Plausible.
+
 - A test script that starts its own Xvfb or sway leaves it running after a kill -9
 	- ID: 2026121008110663
 	- Type: Bug
@@ -2979,30 +1048,6 @@ Round target: rc.1
 	- Expected behavior: The server goes away when the script that started it dies, however it dies.
 	- Reproduced: No. Found by reading, while fixing 2026120918044456.
 	- Possible cause: Only gui-headless.bash has a watcher that stops the server once its owner exits. The other scripts could start through it, or share its watcher.
-
-- A launch's messages name a line one above where the file has it, after a refused save
-	- ID: 2026112612350000
-	- Type: Bug
-	- Status: Closed
-	- Severity: Low
-	- Opened: 20261126-123500
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: With the `savenotice` file, the launch prints "1 line(s) couldn't be read line 327", and "nothing reads `shell.nn` line 326". The file has those lines at 328 and 327.
-	- Reproduced: 20261126, on b23 with the beta4 Linux build.
-	- Possible cause: The launch reads the file through `loaded_text`, which drops the old `shell.default` in memory. The refused save left it in the file, so every line below it is numbered one too low.
-	- Expected behavior: The messages name each line where the file has it.
-	- Actual cause: As the possible cause says. Every message a launch prints about the file numbers lines of the text it read, and that's the file through the rewrites it couldn't write, which can add, drop or move lines. A later write's restated messages did the same.
-	- Actual fix: The launch matches the lines of the text it read to the file's lines, and every message names the file's line. A line the rewrite changed in place, such as a renamed key, names the line it came from. A line the file doesn't have names none.
-	- Swept: every launch message that names a line: the unreadable lines, unquoted colors, keys set twice, keys nothing reads, the hotkey messages, the values that can't be used, and shcl's own errors. The messages a later write restates go the same way. The refused save notice already reads the file as it is. The not-UTF-8 message names lines of the old file, which the kept copy has, so it's right as it is. Other uses of the rewritten text report no lines.
-	- Test case: dgegp `a_launch_names_the_line_where_the_file_has_it_after_a_refused_save`. It failed on the unfixed code, naming `shell.nn` at the line above it, and passes now.
-	- Verified: dgegp, and the quick run's fmt, clippy, tests and docs areas.
-	- Branch: dec10b-2026112612350000
-	- Commit: 7f2c5c14
-	- Acceptance signoff: Self-closed: the test fails without the fix and passes with it, and nothing is left to judge.
-	- Closed: 20261210-093200
-	- Closed reason: Done
 
 - A pre-nesting file's look settings stop applying after it converts
 	- ID: 2026111917532694
@@ -4009,6 +2054,18 @@ Round target: rc.1
 		- Code review 20261209 item 15.
 		- Detail: `detail_backlog.md`, under this ID.
 
+- Share the setup code that the GUI tests each have a copy of
+	- ID: 2026122206514318
+	- Type: Task
+	- Status: Queued
+	- Priority: Low
+	- Opened: 20261222-065143
+	- Opened by: CC
+	- Target version: rc.2
+	- Note: 29 test scripts have their own copy of the function that stops the program, and 21 work out the private display by themselves. The find, layout, and panedrag tests added 3 more of each.
+	- Note: Finding the program and starting the display could go in one file beside _testdir.bash. A fix to one copy has to be made in all of them today.
+	- Origin: finding F49.
+
 - An open Settings field redraws the dialog about 30 times a second for as long as it's open
 	- ID: 2026111713374953
 	- Type: Enhancement
@@ -4448,6 +2505,39 @@ Round target: rc.1
 	- Acceptance signoff:
 	- Closed: 20260930-092805
 
+- Windows out of sight keep their GPU memory, and take it back whenever their shell prints
+	- ID: 2026120815261697
+	- Type: Bug
+	- Status: Closed
+	- Severity: Critical
+	- Opened: 20261208-152616
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: All
+	- Test environment: b23 (X11, xfwm4), vm925w (Windows 11, VirtuaWin), headless sway 1.10.1
+	- Target version: rc.1
+	- Incorrect behavior: Several running instances, unfocused behind other windows and not on the current virtual desktop for over 2 minutes, don't give up resources. Some pop in and out of high GPU memory use and back to low.
+	- Expected behavior: If the window isn't visible, however that can be determined, including minimized, desktop visibility, and-or desktop locked, take its memory back using the lower of the two timers. X11 can't tell if a window is merely fully obscured. If necessary, be smarter about tmux, if that's part of the problem.
+	- Requirements:
+		- Windows and macOS also have multiple virtual desktops. On Windows I even use a third-party one, that behaves more like XFCE's multi desktop manager. Also needs to work with other desktop managers, including gnome, Compiz, wayland desktops, etc.
+	- Reproduced: 20261208 on b23 under X11 and xfwm4, with 11 dogfood instances all on other desktops. The 4 still holding about 93 MiB each were each reading about 1.5 KB/s of output from a busy program in tmux. The 7 quiet ones had let go.
+	- Actual cause: winit reports occlusion on X11 only from VisibilityNotify, which X never sends for a window that is unmapped, as xfwm4 does to windows on other desktops. So a window on another desktop counted as shown. It waited "Minutes otherwise", and any output started the wait over, or took a released device straight back. tmux isn't part of it. On Windows a window hidden or parked by a desktop manager, or behind a locked screen, also counted as shown, and winit drops Wayland's suspended state.
+	- Decisions:
+		- 20261208: A hidden window waits the shorter of the 2 waits, so a short "Minutes otherwise" also cuts a hidden window's wait.
+		- 20261208: On X11 only override-redirect windows count as covering, since a managed window may be see-through under a compositor. That catches screen lockers, which draw one per monitor.
+		- 20261208: A focused window is checked too, since a lock or a desktop manager can put away a window that is never told it lost focus. On Windows 2 hooks stay on while focused, for desktop switches and for our own windows shown or hidden. On X11 the check runs on its own thread, and wakes the window only when the answer changes.
+		- 20261208: On X11 a released window shown again takes its device back for one frame, since X drops an unmapped window's pixels, and its own redraw request comes while it still counts as hidden.
+		- 20261208: Wayland goes through a winit fork branch, occluded-suspended-0.30.13. A compositor without xdg-shell 6, such as sway 1.10, never sends suspended, so a window there still waits "Minutes otherwise". "Minutes when hidden" is no longer grayed on Wayland.
+		- 20261208: tmux isn't part of it, so nothing changed there.
+	- Actual fix: Each platform now says when a window can't be seen, and a hidden window waits the shorter of the 2 times. On X11 a window counts as hidden when it's unmapped, minimized, on another desktop, off the screen as on a Compiz viewport, or under a screen locker. On Windows it's hidden or parked off every monitor by a desktop manager, the session is locked or disconnected, or another desktop object has the screen, along with the cloaked and covered checks from before. On Wayland it's the compositor's suspended state. macOS already reported it through winit.
+	- Verified: 20261208. On b23's private display under xfwm4, printing windows on another desktop, minimized, and focused under an override-redirect window each let go at 60 s. So did one with the shorter wait, a window on screen kept its device, and one brought back took it back. A dogfood build from 11-30 failed 4 of those checks. deskswitch and idleother pass. On vm925w, windows hidden as VirtuaWin does and parked off every monitor while focused each let go at 60 s while printing, and came back. Covered windows and Windows' own virtual desktops pass as before. A locked session was seen within half a second on a focused window, which let go at 61 s and came back after the unlock. The unit suite and clippy on Linux and Windows pass, and the arm64 Linux, arm64 Windows, and macOS builds check.
+	- Branch: hidden-gpu
+	- Commit: 021287c5
+	- Test case: dgc25 `cicd/tests/idlehidden/run.bash`, new, in the full run. dgc2s and dgc2t, new unit tests. dgc3d `cicd/tests/wingui/idleaway.ps1`, new, by hand on vm925w, since it takes about 3 minutes. dcr6f now checks the shorter wait. dfsmp and dfskh read the new log words. The lock was checked by hand.
+	- Acceptance signoff: Self-closed: every platform that changed passed a check except Wayland, which is left on 2026120816385516. macOS changed nothing, and still owes a look on b26.
+	- Closed: 20261208-163855
+	- Closed reason: Done
+
 - The "Minutes otherwise" release of resources still isn't working
 	- ID: 2026111009560100
 	- Type: Bug
@@ -4555,6 +2645,519 @@ Round target: rc.1
 	- Branch: machang
 	- Test case: `a_hidden_window_that_cannot_draw_is_shown_anyway` (ddc9r), seen failing without the fix. The memory side doesn't have a unit test, since it needs a GPU.
 	- Closed: 20261001-155746
+	- Closed reason: Done
+
+- The Find window test's hotkey checks fail in the container
+	- ID: 2026122208583950
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261222-085839
+	- Opened by: CC
+	- Related IDs: 2026122200322842
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: On X11, open a menu, pick a row with the arrow keys, and press a volume key. The highlight goes to the row under the pointer, though the pointer didn't move, and Enter then runs that one.
+	- Expected behavior: The row picked by the arrow keys stays picked until the pointer moves.
+	- Reproduced: 20261222 in the container and on b23, under xfwm4.
+	- Actual cause:
+		- When the focus comes back, X11 also reports the pointer where it already was. SilkTerm took that as the pointer moving onto a menu row, and lit it.
+		- In the container's font, the test's right-click menu opens with Read-only under the pointer. The hotkey lit that row and the test's Enter turned Read-only on, so nothing typed after it reached the shell. The same steps passed on the host.
+	- Actual fix: A report of the pointer where it already was no longer changes the row of an open menu, which menu bar menu is open, or the item lit in a Settings list.
+	- Progress log:
+		- 20261222: The quick pipeline run failed dgyne in the container, at b013b685. A menu stays up as it should while a hotkey has the keyboard, but then Escape and typing don't reach the shell, and a menu doesn't close when the focus moves. The same test passes on the host.
+	- Caused by: 2026122200322842
+	- Origin: menu rows have followed any pointer report since they were added. F56 in the findings ledger. Confirmed.
+	- Verified: 20261222. In the container and on b23, dgyne passes on the new build, and its new check fails on the old one. None of its older checks were changed. dgzby and dgzbz fail with the rule taken out.
+	- Verified: 20261222, in the container. Every regression test after dgyne passes, the ones only a full run has included, apart from the Windows scenarios and the scroll harness, which weren't run. The quick gate passes too. ddzwc failed one check in one of its runs, filed as 2026122209131201.
+	- Swept: every place that takes a pointer move. The right-click menu, its submenus, the menu bar, and the Settings lists had the fault and share one rule now, as do the tips. Find and the notices light only what's under the pointer, so a repeated report changes nothing.
+	- Decisions:
+		- 20261222: Fixed in the program rather than by moving the test's pointer, since anyone using the arrow keys can meet it.
+		- 20261222: A move counts once it reaches another whole pixel. The report that comes with the focus drops the fraction a real move has, so an exact compare would miss it.
+	- Test case: dgyne `cicd/tests/find/run.bash` ("a hotkey left the row the arrow keys picked"), dgzby `a_pointer_told_where_it_already_was_went_nowhere`, and dgzbz `a_resting_pointer_leaves_an_open_list_alone`.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261222-091809
+	- Closed reason: Done
+
+- The advisory check fails, since owned_ttf_parser 0.25.1 was yanked
+	- ID: 2026122208355316
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261222-083553
+	- Opened by: CC
+	- Related IDs: 2026101715240000
+	- Target version: rc.1
+	- Reproduced: 20261222. The advisory scan, de5jx, and defme fail on the old lock.
+	- Actual cause:
+		- owned_ttf_parser 0.25.0 and 0.25.1 were yanked. 0.25.2 and later make a field private that ab_glyph 0.2.32 reads, so that ab_glyph doesn't build with them.
+	- Progress log:
+		- 20261222: Finding F53. cargo deny, advscope (de5jx) and yankfresh (defme) fail on it, so any full run and release run stops there. cargo update -p owned_ttf_parser offers 0.25.3 in a dry run.
+	- Decisions:
+		- 20261222: ab_glyph moves to 0.2.33 along with owned_ttf_parser 0.25.3, since no release that isn't yanked builds with 0.2.32. Only those 2 lock entries change.
+	- Actual fix: ab_glyph 0.2.32 -> 0.2.33 and owned_ttf_parser 0.25.1 -> 0.25.3 in Cargo.lock.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Verified: 20261222. The advisory, license, ban, and source checks, de5jx, defme, `--backlog-run-quick` with all 5 areas, and a release build pass.
+	- Test case: de5jx and defme, which failed on the old lock.
+	- Acceptance signoff: Self-closed: mechanical dependency bump, and the failing checks pass.
+	- Closed: 20261222-084606
+	- Closed reason: Done
+
+- Shift and the mouse wheel doesn't scroll on macOS
+	- ID: 2026122122254711
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-222547
+	- Opened by: CC
+	- Related IDs: 2026112016030012, 2026122118102801
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: macOS turns a plain mouse's wheel sideways while Shift is held. SilkTerm ignores a sideways scroll over the text, so Shift and the wheel do nothing.
+	- Expected behavior: Shift and the wheel scroll the scrollback, also in a program that takes the mouse, as on Linux and Windows.
+	- Reproduced: 20261222, on b26 with macOS 15.8.3. In the build from before the fix, a sideways notch with Shift did nothing, over the scrollback or in a program that takes the mouse.
+	- Possible cause: The wheel code reads only the up and down part over the text. With Shift held on macOS, a notched wheel's sideways part has to count as up and down.
+	- Origin: 7d69b5ae, 20260703. It was the same before 2026112016030012, when the scroll came to 0 lines.
+	- Note: Finding F9.
+	- Actual cause:
+		- winit hands over the system's sideways wheel step as it is, and the wheel code drops a step with no up or down over the text.
+	- Actual fix: `unturn_wheel` in input.rs turns a sideways wheel step back to up and down when Shift is held on macOS, before anything else reads it.
+	- Decisions:
+		- 20261221: Only a notched wheel is turned back. A sideways touchpad swipe with Shift held stays sideways, on the guess that the system doesn't turn those. That wasn't checked. A tilt wheel with Shift held looks the same as a turned wheel, so it scrolls up and down too. If that's wrong it's one condition in input.rs.
+	- Swept: The one wheel handler over the text covers the scrollback, mouse reports, and arrow keys, and the tab strip already took either direction. The dialogs keep the sideways scroll with Shift, as Mac windows do.
+	- Test case: dgys8 `shift_and_the_wheel_go_up_and_down_on_macos`. It fails without the fix and passes with it.
+	- Needs hand testing: On b26, turn a real mouse's wheel with Shift held. Up scrolls back, and down returns. Then swipe up and down on the touchpad with Shift held, which should scroll too. If it doesn't, the system turns swipes as well, and `unturn_wheel` has to cover them.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Verified: 20261221, on Linux only. In a window taking the macOS path, Shift with a sideways notch sent the arrow keys on the alt screen, but didn't send anything to a mouse program. A sideways swipe with Shift didn't send anything. The Linux build ignored the sideways notch.
+	- Verified: 20261222, on b26, at 8b52304d. With Shift held, a sideways notch up went back 3 lines and one down returned. It did the same with a program taking the mouse, which got no report. Without Shift, the same notches did nothing. The events were sent by a program, not a real wheel.
+	- Acceptance signoff: Self-closed: the check on b26 passed, and failed on the build from before. A real wheel is left as a hand test.
+	- Closed: 20261222-063800
+	- Closed reason: Done
+
+- Touchpad scroll is way too sensitive on macOS
+	- ID: 2026122118102801
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: Touchpad scroll is way too sensitive on macOS.
+	- Notes:
+		- Pre-next-cut.
+	- Note: Reading to work from: a touchpad swipe on macOS moves about as far as it does in other Mac terminals, both in scrollback and in programs that take the mouse or arrow keys. The second route sends at least 1 step per event (2026112016030013), so fix that first, then check the scrollback rate.
+	- Prereq IDs: 2026112016030013
+	- Reproduced: In the tests, with made-up swipes. On a 34 px line, 60 steps of 2 px are 3.5 lines of finger travel. With 48 ms between steps the text went 6 lines, and with 400 ms, 46. By the old rule, a program that takes the mouse got 60 wheel reports for that swipe, and now gets 3. On b26 the build from before gave 60 reports for 120 points of travel, which is under 9 lines. In the scrollback, 40 points in slow steps went 11 lines.
+	- Actual cause:
+		- There were 2 causes. Each event sent a mouse program at least 1 report, however few pixels it was, which 2026112016030013 fixed. In the scrollback, the view caught up with a slow swipe between 2 events, and each time it went on to the next whole line.
+		- A quick swipe in the scrollback already went as far as the fingers. There's no multiplier on pixels, and Wheel lines doesn't apply to them. The wheel's ease only made the text trail the fingers.
+	- Actual fix: The view waits 150 ms after the last wheel event before it goes on to a whole line, and the next travel the same way first uses up what that added. On macOS a touchpad moves the text directly, with no ease.
+	- Decisions:
+		- 20261221: The ease is off only for a touchpad on macOS, where the system adds the momentum. On Wayland nothing else smooths a swipe, so it keeps the ease. If that's wrong it's one condition in app.rs.
+		- 20261221: There's no speed setting for it. By their source, Alacritty and Ghostty also add pixels up by the line, and send a mouse program one report per line. By default Alacritty scrolls 3 times that in its scrollback, and Ghostty doubles the points, which is 1 to 1 on a Retina screen.
+		- 20261221: One slow notch of a plain mouse on macOS scrolls Wheel lines in the scrollback, as the setting says. It was 1 line.
+	- Swept: every caller of `Scroll::wheel`: the wheel, a page by the scrollbar track, and a selection dragged past the edge, which now asks the wheel whether there's room left. The same fix covers a slow swipe or a hi-res wheel on Linux and Windows. With smooth scrolling off, steps under half a line were lost, and now add up.
+	- Related IDs: 2026122122254711
+	- Branch: dec21
+	- Test case: dgyqn `a_touchpad_swipe_goes_as_far_as_the_fingers` and dgyqp `parts_of_a_notch_add_up_to_the_notch`, both failing before the fix. dgyqq `tracked_text_stays_under_the_fingers` and dgyqr `the_wheel_says_when_it_has_nowhere_to_go`, each failing with its part of the fix taken out.
+	- Needs hand testing: On b26, swipe slowly, then flick, in SilkTerm and in Terminal.app side by side, in the scrollback and in `vim` with the mouse on. Both should move about as far, and the text should stay under the fingers.
+	- Commit: a65d09f1
+	- Verified: 20261221, on Linux only. On Wayland, 2-pixel steps 300 ms apart moved the text 2 lines for 2.2 lines of travel, where the build before went 12. Frame by frame, a steady swipe and whole notches move exactly as they did before. In 6,000 random gestures the text never ended more than a line from the fingers for each turn, and always came to rest on a line.
+	- 20261221: At least 1 step per event is a likely part of this, so 2026112016030013 goes first.
+	- Verified: 20261222, on b26 with macOS 15.8.3, at 8b52304d. A line is 13.5 points at the default font size. In the scrollback, 60 steps of 2 points went 9 lines, both 50 ms and 8 ms apart, and 20 steps 300 ms apart went 3. A mouse program got 8 reports, and 20 sideways steps added none. `less` moved 8 lines, and a plain notch 3. The events were sent by a program, not a real touchpad.
+	- Note: In the scrollback, the 50 ms and 8 ms swipes go about as far on the build from before. Only the slower one shows that part of the fix.
+	- Acceptance signoff: Self-closed: the check on b26 passed, and failed on the build from before. How it feels beside Terminal.app is left as a hand test.
+	- Closed: 20261222-063800
+	- Closed reason: Done
+
+- X11: a window left on screen counts as hidden when its desktop number isn't the current one, so it stops drawing
+	- ID: 2026120908410001
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: The hidden check compares the window's desktop number with the current one before it looks at whether the window is mapped and on the screen. Window managers with a workspace per monitor, such as i3, awesome, bspwm, herbstluftwm, qtile, and xmonad with EwmhDesktops, set the current desktop to the focused monitor's workspace and keep every shown workspace mapped. A SilkTerm on the other monitor then counts as hidden once focus leaves it. Its frames are skipped, so output stops drawing, and after "Minutes when hidden" it lets go of the GPU.
+	- Expected behavior: A window that is mapped and has some of it on the screen keeps drawing. `covered.rs` says a window wrongly taken as covered must never stop drawing, and 2026120815261697 asks for other desktop managers to work.
+	- Reproduced: 20261209, on a private X display with no window manager and SILK_IDLEDBG=1. With the window mapped and on screen, setting the current desktop to 0 and the window's to 1 logged "on another desktop". Setting it back logged "seen again". How those window managers set the 2 properties is from their docs.
+	- Possible cause: The desktop test wins over map state and position. It was added for desktops such as KWin's, which keep other desktops' windows mapped.
+	- Origin: c5210e8c, 20261208. New with the hidden window work. Not seen by an earlier round. Confirmed on the release build.
+	- Sweep: The other tests in `unseen`: minimized, off the screen, and under an override-redirect window. dgc2s asserts the current behavior.
+	- Swept: minimized is `_NET_WM_STATE_HIDDEN`, which no window manager sets for a workspace on another monitor. Off the screen goes by the window's place, not its desktop. The override-redirect test is 2026120908410003's.
+	- Actual cause: The desktop number was taken as proof the window was out of sight, on every window manager. Only one whose desktops span every monitor and that keeps other desktops' windows mapped, as KWin does for thumbnails, needs it. The rest unmap them, which the map test already catches.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing.
+		- 20261209: The desktop number still hides a mapped window on screen under KWin, found by the name its window manager check window gives. Dropping the test outright would have left KWin's other desktops on "Minutes otherwise". Any other window manager that keeps them mapped falls back to that wait, which is the safe way. KWin's side is read from its source, not seen, and is left on 2026120915501138.
+	- Actual fix: A window that's mapped and partly on the screen counts as seen whatever its desktop number, unless the window manager is KWin.
+	- Verified: 20261209. In idlehidden under xfwm4, a window left on screen with its `_NET_WM_DESKTOP` set to 1 while the current desktop stayed 0 kept its device past 80 s. The build from the round branch's head let it go at 60 s. The other arms pass on both. dgdey fails with the old rule put back and passes with the fix. The unit suite and the quick gate pass.
+	- Note: 20261209, dgc2s's "mapped on another desktop", "on every desktop" and "no desktops known" asserts now set `keeps_mapped: true`, the KWin case, since without it the desktop number no longer hides anything. What each checks is unchanged.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdey `an_x11_window_on_another_monitors_workspace_is_seen`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run.
+	- Acceptance signoff: Self-closed: reproduced by the new arm, which fails before the fix and passes after. KWin is left on its own task.
+	- Notes:
+		- Code review 20261209 item 1.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
+	- Closed reason: Done
+
+- X11: an invisible or see-through override-redirect window counts as covering the windows under it
+	- ID: 2026120908410003
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Related IDs: 2026120815261697
+	- Incorrect behavior: Any mapped override-redirect window counts as covering. An InputOnly window draws nothing, yet one over SilkTerm makes it stop drawing. Tools that share a keyboard and mouse between computers are thought to map one over the whole screen while the pointer is on the other computer. A window with a 32-bit visual under a compositor, or one cut to a shape, can be seen through too.
+	- Expected behavior: `covered.rs` says a window that might be seen through never counts. The Windows check already leaves out click-through, layered, and shaped windows.
+	- Reproduced: 20261209, on a private X display with SILK_IDLEDBG=1. A full-screen override-redirect InputOnly window logged "under a full-screen window, as a screen locker's", then "seen again" once it was unmapped. The 32-bit and shaped cases weren't run.
+	- Possible cause: `overlays_above` checks only override-redirect and map state. It doesn't read the window class, depth, or shape.
+	- Origin: c5210e8c, 20261208. Not seen by an earlier round. Confirmed on the release build for InputOnly, Plausible for the rest.
+	- Sweep: Windows' `opaque()`, which has the matching filters.
+	- Swept: Windows' `opaque()` already leaves out layered, click-through, shaped and no-redirection windows, the X11 matches for opacity, InputOnly and shape. Its blur-behind gap is 2026120908410004. `overlays_above` is the only place X11 counts a covering window.
+	- Actual cause: `overlays_above` counted every mapped override-redirect window, without reading its class, depth, opacity or shape.
+	- Decisions:
+		- 20261209: rc.1, since a shown window stops drawing, as with item 1.
+		- 20261209: `_NET_WM_WINDOW_OPACITY` below full counts as see-through too, as a layered window does on Windows, since compositors such as picom honor it on override-redirect windows.
+		- 20261209: A locker drawn with a 32-bit visual no longer counts as covering, so its windows wait "Minutes otherwise". A window wrongly taken as covered is the worse fault.
+		- 20261209: An overlay that counts is watched for property and shape changes, so one that fades or takes a shape after it's mapped stops counting at once rather than at the next restack.
+	- Actual fix: An override-redirect window counts as covering only when it's InputOutput, isn't 32-bit, isn't shaped, and isn't below full opacity.
+	- Verified: 20261209. In idlehidden under xfwm4, a window under an InputOnly, a 32-bit, a shaped and a half-opaque override-redirect window, each over all of it, kept its device past 80 s. The build from the round branch's head let it go at 60 s. On a private display, a full-screen override-redirect window that faded to half, or took a shape, 3 s after its map was seen through at once. Before the watch was flushed, that took until the window went away. dgdez fails with the filter taken out and passes with it.
+	- Branch: dec9-2026120908410001
+	- Commit: 1e3ebbd8
+	- Test case: dgdez `an_x11_overlay_that_might_be_seen_through_never_covers`, new. dgc25 `cicd/tests/idlehidden/run.bash`, a new arm, in the full run. The fade and shape after a map aren't in it, since its overlays restack every half second, which hides the difference. `x11_overlay_fade_rig.bash` in the private tools folder checks them by hand.
+	- Acceptance signoff: Self-closed: each kind reproduced by the new arm, which fails before the fix and passes after.
+	- Notes:
+		- Code review 20261209 item 3.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Closed: 20261209-155032
+	- Closed reason: Done
+
+- Windows: a window with Transparency on that is partly behind other windows never frees resources
+	- ID: 2026112512414281
+	- Type: Bug
+	- Status: Closed
+		- The behavior passed its check on vm925w. Only the new wording is left to judge: the "Minutes otherwise" help, and the Windows warning on Transparency.
+	- Severity: High
+	- Opened: 20261125-124142
+	- Opened by: CC
+	- Parent ID: 2026112509070667
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: With Transparency on, a window still partly in view is never let go, however long it sits unfocused and quiet. It waits until it's minimized.
+	- Reproduced: 20261125, on vm925w. A window covered but for a strip on its left, unfocused, with the pointer over the other window, logged "kept: on screen, and would go blank" and held its device for 81 s with "Minutes otherwise" at 1.
+	- Possible cause: Built that way since 2026100319134501. With Transparency on the window draws through a composition visual and has no surface of its own, so letting the device go leaves it black. The help for "Minutes otherwise" says so.
+	- Against: the releasing resources design doc, "On Windows with Transparency on, a window in view never lets go".
+	- 20261125: answered, Transparency was on. Go with B: free everything but the device and its swapchain, so the last frame stays up.
+	- Actual cause: A window that would go black without its device kept all of it while in view. Nothing let go of the rest.
+	- Actual fix: In view, such a window lets go of everything but the device and its swapchain after "Minutes otherwise": the glyph atlases, the wallpaper, the scrim, the other renderers, and the CPU caches kept for them. The last frame stays up. A sign of life or a resize brings the rest back on the kept device. Once the window is out of sight, the device and swapchain go too, after "Minutes when hidden". The "Minutes otherwise" help, the Windows warning on Transparency, and the releasing resources design doc say so.
+	- Decisions:
+		- 20261125: A window that kept its swapchain ignores the desktop's repaint requests, since its last frame is still up. Otherwise each move of a window over it would bring everything back.
+		- 20261125: Any resize to a real size brings the rest back, a restore included, since the kept swapchain still has the old size.
+		- 20261125: The hidden wait for what was kept counts from the last sign of life, as for any hidden window. A window idle for long and then covered lets the device go at once, and takes it back when shown, as a minimized one already did.
+		- 20261125: Being shown again is a sign of life only for a window with nothing left on screen. A window that still holds its device or swapchain no longer restarts its wait when shown.
+	- Verified: 20261125 on vm925w, idlebehind with Transparency off and on. With it on, partly in view, the window let go of all but its device and swapchain 60 s after it was covered, in about 2 ms. The strip in view was the same picture 6 s later. A click brought the rest back on the kept device in about 42 ms. Transparency off was as before. With the whole device let go in view instead, the same check failed: the strip went black. The idle unit tests, clippy on the Linux and Windows targets, and the quick run's 5 areas pass.
+	- Swept: every release and rebuild goes through `State::idle_release` and `State::rebuild_gpu`. The release in about_to_wait and its wake both read `State::next_release`. A lost device, the software rendering switch, and a repaint's release all let go of everything, a kept swapchain included. The 2 places that took the device back for a window that would go blank, a repaint and being shown, read `goes_blank`. The heal after a console return only runs while the device is held.
+	- Test case: dfsvf `a_window_that_would_go_blank_keeps_its_swapchain_in_view`, which fails with the old hold put back. `cicd/tests/wingui/idlebehind.ps1` (dfskh), seethru arm, now checks the partial release, the picture in the strip, and the rebuild on the kept device, by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlebehind`.
+		- 20261125: ddga8 `a_window_that_would_go_blank_is_never_let_go_in_view` is commented out, since the answer reverses what it checked. dfsvf replaces it.
+		- 20261125: df4cn `each_hold_on_the_device_names_itself`: a window that would go blank, unfocused in view, was held as "on screen, and would go blank" and now isn't held.
+	- Branch: nov25b-2026112512414281
+	- Commit: 56d07667
+	- Acceptance signoff: Self-closed: the behavior passed dfskh on vm925w, and the 2 help strings read plainly and match it
+	- Closed: 20261125-170447
+	- Closed reason: Done
+
+- Windows: "Minutes otherwise" doesn't sleep resources when SilkTerm is behind other windows
+	- ID: 2026112509070667
+	- Type: Bug
+	- Status: Closed
+		- The rest is in its 2 children: 2026112512414281 (Transparency on, partly covered) waits on UAT for its wording, and 2026112512414302 (fully covered) is Done.
+	- Severity: High
+	- Opened: 20261125-090706
+	- Opened by: JC
+	- Related IDs: 2026111009560100, 2026110609500001, 2026103010083401
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: "Minutes otherwise" doesn't sleep resources when silkterm is behind other windows.
+	- Reproduced: 20261125, on vm925w, with "Minutes otherwise" at 1 and "Minutes when hidden" at 30, read from the file. The window was covered but for a strip on its left by another program's window, which had the focus and the pointer.
+		- Transparency off: it let go 60 s after it was covered, and a click brought it back.
+		- Transparency on: it never let go. The log said "kept: on screen, and would go blank" for the whole 81 s.
+		- winit's Windows backend drops a pointer move to the same place, so a resting pointer doesn't restart the wait there.
+	- Actual cause: With Transparency on, a Windows window that is on screen, even mostly covered, keeps its device by design, since it would go black without it. Windows sends no occlusion events, so a fully covered window counts as on screen too.
+	- Decisions:
+		- 20261125: The design doc's hold for a window in view with Transparency on is a recorded decision, so it isn't changed without an answer. The question is on child 2026112512414281.
+		- 20261125: Treating a fully covered window as hidden is what the "Minutes when hidden" help already says, so it's a bug of its own, child 2026112512414302. It wasn't built in this pass. A window wrongly taken as covered would stop drawing while someone reads it, so it needs a careful build and a run on a real desktop.
+	- Test case: its children's: 2026112512414281: dfsvf `a_window_that_would_go_blank_keeps_its_swapchain_in_view`, which fails with the old hold put back. `cicd/tests/wingui/idlebehind.ps1` (dfskh), seethru arm, now checks the partial release, the picture in the strip, and the rebuild on the kept device, by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlebehind`.; 2026112512414302: dfsm7 `a_window_counts_as_covered_only_with_none_of_it_left` and dfsm8 `a_window_cut_into_too_many_pieces_counts_as_shown`. `cicd/tests/wingui/idlecover.ps1` (dfsmp), new, and `idlebehind.ps1` (dfskh), now also checking a window partly in view is never taken as covered, both by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlecover idlebehind`. About 3 and a half minutes each, so not in the pipeline.
+	- Branch: nov25-2026112509070667
+	- Closed: 20261125-170448
+	- Closed reason: Done
+
+- Does not release resources in tmux and/or muffer
+	- ID: 2026112006320249
+	- Type: Bug
+	- Status: Closed
+	- Stand-in: none (20261120). What's left is what muffer itself writes while idle, and test windows never run muffer. A silent alt-screen app in tmux writes no more than the quiet shell idletmux already covers.
+	- Needs hand testing: No. Checked on b23 with muffer idle in tmux on 20261121.
+	- Severity: High
+	- Opened: 20261120-063202
+	- Opened by: JC
+	- Assigned to: CC
+	- Target version: rc.1
+	- Incorrect behavior: Does not release resources in tmux and/or muffer. (In this case muffer in tmux.)
+	- Notes:
+		- Pre-next-cut.
+		- 20261120: The item's words are the idle release's own, so the work went there. Leaks of memory, file descriptors, threads or child processes when muffer exits or a pane closes weren't measured. muffer itself wasn't run, since test windows never run it.
+	- Reproduced: 20261120.
+		- tmux 3.7 with no config and a quiet shell wrote 87 bytes once a minute: its status line, with the clock's new minute. It wrote nothing else in 130 s, and nothing at all with the status line off.
+		- In SilkTerm under Xvfb, an unfocused window with "Minutes otherwise" at 1 and tmux in front, its clock redrawn every 5 s, logged "wait restarted: output" at each tick. It still held its device at 100 s.
+	- Actual cause: tmux redraws the clock in its status line once a minute with nobody there. Any output in the front tab of a window on screen counted as a sign of life and started the wait over. So a window showing tmux never let go, whatever ran inside it.
+	- Actual fix: Output that only redrew one row the cursor isn't on, and left the cursor where it was, isn't a sign of life. It's drawn while the device is held. A released window keeps its last frame up until a sign of life. The releasing-resources design doc says so.
+	- Decisions:
+		- 20261120: A status line is told apart by what the output changed on screen, from the engine's change tracking, rather than by knowing it's tmux. So a tmux started by hand is covered, and so are GNU screen, a clock in vim, and `watch`.
+		- 20261120: A released window doesn't take its device back for a status line, so its clock stays as it was until a sign of life. The other choice was one frame per tick, as a repaint gets. See the Check entry in questions.md.
+		- 20261120: Output that changes nothing on screen, such as a new title alone, still counts, as before. New lines, a scroll, a progress bar on the cursor's row, and 2 rows or more all still count.
+		- 20261120: A released window stays asleep for a status line tick, as built. Confirmed by JC.
+		- 20261120: The item is about the idle release, not a leak. Confirmed by JC.
+	- Swept: output reaches the idle clock in one place, the wakeup in app.rs, then `note_output`. Nothing read the engine's change tracking before, so reading and clearing it at each wakeup takes it from nobody.
+	- Verified: 20261120. idletmux fails on the build before the fix, where the clock window never let go in 100 s. It passes after: the window let go at 61 s, a tick after that left it let go, and the window whose shell prints inside tmux kept its device. The quick gate passes in all 5 areas.
+	- Test case: `only_a_status_line_redraw_away_from_the_cursor_is_a_status_line` (dfj7p), and `cicd/tests/idletmux/run.bash` (dfj7n), new, in the full run.
+	- Branch: nov20-2026112006320249
+	- Commit: a7e25bfe
+	- Acceptance signoff: JC, 20261121: tested on b23 and marked Done.
+	- Closed: 20261121-093036
+	- Closed reason: Done
+
+- Splitting a pane, or opening a tab from it, runs a script that was opened by double-click again
+	- ID: 2026112016030001
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A window opened with `--open`, such as a script double-clicked on Windows, keeps the script as its pane's command. A split or a new tab from that pane copies the command, so the script runs a second time, without a question. Whatever it changes, it changes again.
+	- Expected behavior: A split or new tab from such a pane starts the default shell in the same folder. A pane started with `--shell` still passes its shell on.
+	- Reproduced: No. Traced from `--open` through the first pane to the split and new tab paths.
+	- Possible cause: `--open` puts the file's run line in the launch shell, and splits and new tabs copy the pane's command.
+	- Origin: c6eaa043, 20260628, for splits copying the command. It became a rerun with `--open` in 9301f8e6, 20260930. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `PaneManager::split`, `inherit_spawn` for a new tab, and any other spawn that reads `pane.command`.
+	- Related IDs: 2026111713374940, a different fault with relative `--open` paths
+	- Notes:
+		- Code review 20261120 item 1.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: confirmed. `--open` sets the launch shell to the file's run line, and `PaneManager::split` and `inherit_spawn` copied the pane's command as it was.
+	- Progress log:
+		- 20261120: fixed. A pane `--open` made is marked, and keeps the file as its command for its label. A split, a new tab, or a command-line pane made from it gets the default shell, in the same folder. A `--shell` pane still hands its shell on. usage.md says so in the `--open` row.
+	- Swept: `PaneManager::split`, `inherit_spawn` (new tab and new tab in tmux), and the command-line layout's split cascade, which now skips a tab's or window's `--open` file too. The other readers of the command, `launched` and `tab_facts`, only name the tab. A new window takes only the folder.
+	- Decisions:
+		- 20261120: the mark sits beside the command rather than replacing it, so the tab still names what the pane ran.
+	- Test case: dfjtj `a_split_or_new_tab_does_not_run_an_opened_file_again`.
+	- Verified: 20261120. dfjtj passes, and fails with the mark ignored in `passed_on` and with `--open` not setting it. The quick gate's format, lint, test and docs areas pass. Not run on Windows, since the change has no platform code.
+	- Branch: nov20b-2026112016030001
+	- Commit: 35175998
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its test passes.
+	- Closed: 20261120-165827
+	- Closed reason: Done
+
+- While scrolled back, new output moves the view, so the text being read slides away
+	- ID: 2026112016030002
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: With the view scrolled back and output still coming, each new line moves the view down a line. The text being read keeps sliding, so the scrollback can't be read while a program prints. glossary.md says the scrollback is kept for reading back. alacritty, kitty, VTE and Windows Terminal keep the view on its text.
+	- Expected behavior: A view that isn't following the bottom stays on the same text while output arrives, until that text is dropped from the scrollback.
+	- Reproduced: No. Traced through the engine's grid scroll and the frame build.
+	- Possible cause: The engine raises its display offset to keep the text still. Each frame then sets it back to the smooth scroll position, which counts from the bottom and isn't moved for output while scrolled back.
+	- Origin: c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
+	- Decisions:
+		- 20261120: JC: a view that isn't following the bottom stays on its text while output arrives, as filed. It stays a High defect.
+		- 20261120: the minimap's count of lines the view hasn't shown stays as it was. Moving it with the view would hide from the map all output that arrives while scrolled back. The map's catch-up is 2026112016030008.
+	- Notes:
+		- Code review 20261120 item 2.
+		- 2026112016030008 has the same root. Nothing counts the lines pushed while scrolled back with a full scrollback.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: confirmed. The engine raises its display offset by the lines that go up, and each frame set it back to the view's place, counted from the bottom, which output didn't move while scrolled back.
+	- Actual fix: while the view isn't following the bottom, each frame moves it up by the lines that went into the scrollback, until it reaches the top. With the scrollback full, the engine's own count of those lines is used, since the depth stays flat there. An ease in flight keeps its course.
+	- Swept: the frame build's grid snap is the only place the grid offset is set from the view. The alt screen has no scrollback, so it can't be scrolled back.
+	- Test case: dfjtz `a_parked_view_stays_on_its_text_while_output_arrives`, dfjv0 `keep_place_shifts_a_parked_view_with_the_text`.
+	- Verified: 20261120. dfjtz passes, with the scrollback full and not. It fails with the fix taken out, and fails at a full scrollback with only the depth's growth counted. dfjv0 passes. The quick gate's format, lint and test areas pass.
+	- Acceptance signoff: Self-closed: the behavior JC chose, red before and green after.
+	- Closed: 20261120-171200
+	- Closed reason: Done
+	- Branch: nov20b-2026112016030002
+	- Commit: 0a5f5823
+
+- An OSC sequence that never ends grows the parser's buffer until memory runs out
+	- ID: 2026111713374900
+	- Type: Bug
+	- Status: Closed
+		- 20261119: The cap is in, and child 2026111714235965 gives the memory back through the vte fork.
+	- Severity: High
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: `printf '\e]2;'; yes` in a pane appends every byte to the parser's OSC buffer with no limit. The memory stays allocated after the sequence ends, until the pane closes. A 500 MB OSC 52 is also buffered whole before the 1 MiB clipboard cap drops it.
+	- Expected behavior: An OSC longer than the largest one the program accepts is cut off, and a large buffer is given back when the sequence ends.
+	- Reproduced: No. It was traced in vte 0.15.0, where the buffer is capped only in the `no_std` build.
+	- Possible cause: vte's `osc_raw` is a plain `Vec` under the `std` feature, which alacritty_terminal turns on.
+	- Origin: The vte dependency, since the first commit, c6eaa043, 20260628. It's the same class as Code review 20260914 item 65, which capped the other parser buffers. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: Every other parser buffer is bounded: CSI params, intermediates, the sync buffer, the title and title stack, and combining marks.
+	- Related IDs: Code review 20260914 item 65
+	- Notes:
+		- Code review 20261117 item 1.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Under its `std` feature, vte 0.15.0 stores every byte of an OSC without a cap, and doesn't free the memory after the sequence ends. The parser is private to alacritty_terminal's event loop.
+	- Actual fix: The PTY tap blanks an OSC's payload past 2 MiB on its way to the parser, so the parser's buffer never grows past that. The sequence still ends where it did and is read cut short, as vte's own `no_std` build does. A 2 MiB cap fits the largest clipboard write that's kept, and matches vte's own sync buffer. Giving the memory back needs vte itself, and is child 2026111714235965.
+	- Decisions: The cap is in the tap rather than in a vte fork, since a fork needs a new repo on the git host first. The tap follows vte's states only as far as entering and leaving an OSC, which every state does the same way, and a fuzz test holds it to vte. Past the cap a byte becomes a NUL, which vte drops inside an OSC. Ending the sequence early with CAN was ruled out, since the rest of the payload would then print as text.
+	- Test case: dfeeg `an_endless_osc_stops_growing_the_parser_buffer` and dfeeh `capped_stream_parses_the_same`.
+	- Swept: vte 0.15.0 caps CSI params at 32, intermediates at 2, OSC params at 16 and the sync buffer at 2 MiB. The tap's own OSC 7 scanner stops collecting at 4 KiB. Title and combining marks are capped in the alacritty fork. No other parser buffer grows with input.
+	- Upstream draft: the vte patch and issue text are in the private upstream drafts, under this ID. It wasn't filed, since vte closed the same report as #151 in 2026-05. The patch is kept for a vte fork branch.
+	- Branch: nov17-2026111713374900
+	- Commit: c298d1a8
+	- Progress log: 20261117: Verified: dfeeg and dfeeh pass. Both fail with the cap made a no-op. dfeeh also fails with the cap left in an OSC after its ESC, and with Escape left early on a C0 control. The quick gate passes. The drafted vte patch passes vte's own tests, and its new test fails without the cap.
+	- Acceptance signoff: Self-closed: the cap is in and tested, and the memory is given back through child 2026111714235965.
+	- Closed: 20261119-071644
+	- Closed reason: Done
+
+- macOS: a character typed with Option is sent to the shell with ESC in front of it
+	- ID: 2026111713374903
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: On b26, at a shell prompt under `cat -v`, Option+f on a US layout shows "ƒ" with no `^[` in front. With a German layout, if one is set up there, Option+5 and Option+8 type `[` and `{`, and the next keys type as usual. Option+Backspace still erases a word.
+	- Severity: High
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: On a German layout, Option+5 is `[` and Option+8 is `{`. Typing `[` sends `ESC [`, which starts an escape sequence and eats the next keys. `{` sends `ESC {`. On a US layout, Option+f sends ESC plus ƒ. Most non-US Mac layouts type `@ [ ] { } | \ ~` with Option.
+	- Expected behavior: Option types the character it composes, as in Terminal.app, iTerm2, and alacritty. Option as Meta is a setting.
+	- Reproduced: No. It was traced through winit 0.30.13's macOS key events, but not run on a Mac.
+	- Possible cause: `encode_key` adds the ESC prefix for Alt on every platform. On a Mac, Option composes characters.
+	- Origin: c6eaa043, 20260628. Code review 20260914 found input.rs clean. Item 2026100219240881 fixed the text boxes only. Plausible.
+	- Sweep: Option+arrows send `CSI 1;3D`, which Mac shells don't bind by default. `hotkey_in` and `opens_menu_title` are already off on a Mac.
+	- Related IDs: 2026100219240881
+	- Notes:
+		- Code review 20261117 item 4.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: winit on a Mac reports the character Option composes as the key's text, with Alt held. `encode_key` put ESC in front of any text typed with Alt, so `[` went to the shell as `ESC [`.
+	- Actual fix: On a Mac, a character typed with Option goes to the shell as the text alone. Ctrl+Option and the named keys, such as Option+Backspace and Option+arrows, keep their ESC and CSI forms. Linux and Windows are unchanged.
+	- Decisions:
+		- 20261117: Every Option+character on a Mac drops the ESC, rather than only when the text differs from the plain key. winit's plain key ignores Shift too, so that test would get Option+Shift wrong. Once winit's Option as Alt is on, the text it hands over is already the plain key, and the setting can turn the ESC back on.
+		- 20261117: Option+arrows stay `CSI 1;3D`, as in iTerm2 and alacritty. Terminal.app sends `ESC b` and `ESC f` instead, which a person can bind in the shell.
+		- 20261117: The Option as Meta setting is its own child, 2026111715155480. Until it's done, a Mac doesn't have a way to send Meta with Option+letter.
+	- Swept: The other arms of `encode_key`, the one `encode` caller in `app.rs`, every other reader of the Alt key (mouse report bits, the text boxes, hotkey matching), and `hotkey_in` and `opens_menu_title`, which already skip a Mac. None of them put ESC in front of typed text.
+	- Test case: `option_types_its_character_on_a_mac` (dfegj). It fails with the fix undone, on `[` sent as `ESC [`, and passes with it.
+	- Verified:
+		- The input unit tests on Linux, with the platform passed in.
+		- 20261117: The hosted `mac.yml` run 44214655794 on nov17 at c19866aa passed its tests on macOS arm64, `option_types_its_character_on_a_mac` among them.
+		- 20261118: On b26 at 664f75be, release build, US layout: Option+f typed "ƒ" alone, Option+5 typed "∞" alone, Option+Backspace sent ESC DEL, and the next key typed as usual.
+	- Progress log:
+		- 20261117: The key check on b26 didn't run, since the console was locked. The round's release build there passed.
+	- Branch: nov17-2026111713374903
+	- Commit: 8b8d7703
+	- Acceptance signoff: Self-closed: passed on b26 with a US layout and in the hosted Mac tests. There's no German layout set up there, but the unit test checks `[` from Option+5.
+	- Closed: 20261118-093203
+	- Closed reason: Done
+
+- A settings file with one stray flat key loses its `kept` block when it's converted
+	- ID: 2026111713374901
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A current config.shcl with a `kept:` block, such as theme color changes, gets one line at the left margin, like `rows: 40`. At launch the file is rebuilt from the template, and every `kept.changes.*` and `kept.set_aside.*` line is dropped. The launch says only that the config was converted and the old file kept. Nothing says settings were lost. Deleting the file while the program runs does the same through the regrow path.
+	- Expected behavior: A rebuild keeps every block the program owns, and a conversion that drops lines says so.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `rebuilt_config_text` copies template paths, `themes.*`, monitor sizes and `shells.*`, and drops everything else. `kept.*` was never added to that list.
+	- Origin: The drop branch is from 8553a335, 20261003. The `kept` block is from b043ccbf, 20261009. It's a regression of the class in Code review 20260914 item 1, whose fix added `shells.*` only. Confirmed by trace.
+	- Sweep: Callers of `rebuilt_config_text`: `converted_config_text`, `regrown_doc`, `upgrade`, `unreadable`, `dropped` and `imported_beta1_config`. Only the first 2 and `dropped` can meet a `kept` block.
+	- Related IDs: Code review 20260914 item 1, test dcnw4
+	- Actual cause: The rebuild copied template paths, themes, monitor sizes and the shell list, and dropped every other path. The typo check had its own list of the same subtrees, with `kept.*` in it, and the 2 lists drifted apart. The legacy conversion also threw away the count of what it left behind.
+	- Decisions:
+		- 20261117: The rebuild and the typo check now share one list, `copied_as_is`, so a subtree the check accepts is one a rebuild keeps. The `kept` lines are copied as dotted lines at the end, as themes are. The block's comment line isn't copied.
+		- 20261117: A legacy conversion that leaves a setting behind reports it through the same terminal line and notice as a format conversion that writes a new file, with no new wording. A clean conversion still prints the old line.
+		- 20261117: The regrow path after a delete doesn't report its count. What it leaves is typos and settings written twice, which the launch already named.
+	- Actual fix: `kept.*` goes through the rebuild like `themes.*`. `convert_legacy_config` reports what it left behind.
+	- Swept: Every caller of `rebuilt_config_text` goes through the one branch, so `converted_config_text`, `regrown_doc`, `upgrade`, `unreadable` and `dropped` all keep the block. `imported_beta1_config` ignores the count by an earlier decision. The 3 older tests that convert a flat file with leftovers now hold the config lock, since the conversion now sets the shared notice.
+	- Branch: nov17-2026111713374901
+	- Commit: 2505c845
+	- Test case: dfef3 `a_rebuilt_file_keeps_the_kept_block`, through the conversion, the launch step with its notice, and a save after a delete. It fails with the old rebuild branch, and fails on the notice with the report taken out.
+	- Verified: The backlog quick run passes in all 5 areas, with 1495 unit tests.
+	- Acceptance signoff: Self-closed: the intent was clear and its test passes.
+	- Closed: 20261117-144029
+	- Closed reason: Done
+	- Notes:
+		- Code review 20261117 item 2.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A lost GPU device on Vulkan, DX12, or Metal freezes the window for good
+	- ID: 2026111713374902
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A Windows driver reset, an NVIDIA Xid, or a resume without saved video memory loses the device. Every later frame fails, and the app backs off to its 2 s cap and retries on the same dead device forever. The window shows its last frame or black while the shell keeps running.
+	- Expected behavior: A lost device is seen, and the window rebuilds its GPU state the way an idle release and wake does.
+	- Reproduced: No. It was traced through wgpu-core 29.0.3, which drops device-lost errors and leaves them to a callback that's never set.
+	- Possible cause: Nothing calls `set_device_lost_callback`. `begin_frame` maps the failure to `NoFrame::Other`. The VRAM sentinel and the console watcher watch only the GL path.
+	- Origin: c6eaa043, 20260628, with the match arms from 4f2fa502, 20261001. Not seen by an earlier round. Plausible.
+	- Sweep: The dialog's own Gfx has the same refused-frame loop, and the warm dialog device can be lost too.
+	- Swept: every device comes from `request_device` in gfx.rs, which now watches it: the terminal's on the native and GL paths, the warm dialog device, and a dialog's cold one (`grep -n request_device source/src`). The terminal, an open dialog, and the warm device each act on it. The notice window is a `DialogWin`, so it has the dialog's handling.
+	- Notes:
+		- Code review 20261117 item 3.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: wgpu reports a lost device only through the device's lost callback, which was never set. Every later frame was refused and retried on the same dead device. A surface that reported Lost was only reconfigured, which wgpu says doesn't mend it.
+	- Actual fix:
+		- Each device gets a lost callback that marks it. The terminal lets a lost device go the way the idle release does and builds a new one at once, or at the reveal when hidden. A surface reported Lost does the same.
+		- An open dialog builds a new device on its own window, letting the old surface go first, since Wayland takes one per window. The warm dialog device is let go when lost and built again.
+		- No frame starts on a device known to be lost, and a frame that ran into the loss counts as refused, so the retry finds it.
+		- `SILK_LOSE_DEVICE=<file>` loses every device made before the file was last touched, at its next frame, for tests.
+	- Decisions:
+		- On the X11 GL path with a dialog up, the terminal waits for the dialogs to close before building again, since there a dialog's context can't outlive the terminal's. Its frames are refused on the 2 s backoff until then.
+		- There's no rebuild after a count of refused frames, which the detail notes listed as a backstop. The loss is now seen directly, and a count would also rebuild under a busy GPU that only times out.
+		- A surface reported Lost rebuilds the whole device rather than only the surface. It's rare, and it reuses the tested release path.
+		- 20261117: Closed without the window run on b26, whose console was locked. The Metal half of it, the lost callback firing, ran in the hosted Mac tests on Metal. The rebuild that follows is the same code that passed on Vulkan and DX12.
+		- 20261117: On vm925w the opaque arm runs on Vulkan, which the app picks there, and only the transparent arm runs on DX12. Both were checked as the app runs them, rather than forcing DX12 for the opaque arm.
+	- Progress log:
+		- 20261117: Reproduced with `SILK_LOSE_DEVICE` before the app's handling was in: frames were refused every 2 s for good with nothing else said. With Settings up, the dialog ended the program, filed as 2026111715110622.
+		- 20261117: A dialog's first new surface on Wayland was a protocol error ("Tearing control object already exists"), since the old surface was still there. The old surface now goes first.
+	- Verified:
+		- 20261117: `a_lost_device_is_seen` and `a_lost_warm_device_is_let_go` fail with the lost callback taken out and pass with it.
+		- 20261117: `cicd/tests/devlost/run.bash` fails 5 of 11 checks with the terminal's handling taken out and passes 11 of 11 with it, on software Vulkan under headless sway.
+		- 20261117: On b23's RTX 3060 Ti through Vulkan under headless sway, the terminal built a new device about 0.15 s after each loss and kept drawing output, and Settings drew on a new device after a key.
+		- 20261117: The quick gate passed (fmt, clippy, tests, scripts, docs), and Windows-target clippy too.
+		- 20261117: On vm925w's RTX 2060 at c19866aa, with Transparency off (Vulkan) and on (DX12): the terminal said it built a new device after each loss, its frames stopped being refused, and output kept changing the picture with no input. With Settings up and Tab pressed, the terminal and Settings each built a new device, Settings drew, nothing panicked, and the program kept running. All 28 checks passed.
+		- 20261117: The hosted `mac.yml` run 44214655794 on nov17 at c19866aa passed build, clippy and tests on macOS arm64, on Metal. `a_lost_device_is_seen` and `a_lost_warm_device_is_let_go` ran there and passed, and neither was among its 2 skips.
+		- 20261117: The window run on b26 was skipped, since its console was locked.
+		- 20261118: On b26's Intel Iris Plus 655 through Metal at 664f75be: the terminal built a new device after a loss and its frames were drawn again. With Settings up, Settings built a new device, and the terminal built one as soon as it was shown again. macOS counted the terminal as hidden under Settings, and a hidden window doesn't draw, so the terminal found the loss late. Nothing panicked. 11 of 12 checks passed, the twelfth being that timing.
+	- Branch: nov17-2026111713374902
+	- Commit: e3085ef1
+	- Test case: `a_lost_device_is_seen` (dfefp), `a_lost_warm_device_is_let_go` (dfefq), and `cicd/tests/devlost/run.bash` (dfeg0), in the pipeline after dlgwl.
+	- Acceptance signoff: Self-closed: passed on vm925w (DX12 and Vulkan) and in the hosted Mac tests on Metal.
+	- Closed: 20261117-173102
 	- Closed reason: Done
 
 - The monitor sleep and SilkTerm position bug is still there
@@ -5466,6 +4069,58 @@ Round target: rc.1
 	- Test case: engine harness (dd5nn), the dogfood copy and its start-of-run check. It was seen to fail with the fail paths taken out.
 	- Acceptance signoff: Self-closed: the engine harness tests each fail path, and the script lints and the scripts quick run pass. `cicd-win.ps1` was linted and parsed here, but wasn't run on a Windows box.
 	- Closed: 20261105-144000
+	- Closed reason: Done
+
+- Automatic text color: dimmer regular text on dark backgrounds
+	- ID: 2026122118173000
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: High
+	- Opened: 20261221-181730
+	- Opened by: JC
+	- Target version: rc.1
+	- Requirements:
+		- If the background, after adjustments, is very uniformly dark, use a dimmer regular text color.
+		- The dimmest regular text color on a black background, in auto-mode, should be somewhere between the "standard" light gray text of most dark-mode terminals, and the brightest currently used.
+		- On a black background, use a slightly dimmer version of the pastel green of the non-auto default.
+		- For light backgrounds, don't ease up as much - dark text on a light-ish background is already somewhat hard to see, so keep it on the dark side - don't lighten it as much as you dimmed dark-mode text.
+		- Is the current regular text a bold font? If so, use regular weight not bold.
+	- Notes:
+		- Pre-next-cut.
+		- Old and new text color in the SilkTerm theme, on an even background of each gray. L is Oklab lightness. The first color is for a picture with no hue, and the second for a blue one.
+
+			| Theme mode | Background     | Old                      | New
+			| :--------- | :------------- | :----------------------- | :-----------------------
+			| Dark       | Black, #000000 | #b0e4d1, #f1d0ac, L 0.88 | #76dcba, #76dcba, L 0.82
+			| Dark       | Dark, #1e1e1e  | #b0e4d1, #f1d0ac, L 0.88 | #9dd7c2, #d6c8a4, L 0.83
+			| Dark       | Mid, #808080   | #f8fffe, #fffef3, L 0.99 | Unchanged
+			| Light      | Mid, #808080   | #010213, #0c0100, L 0.10 | Unchanged
+			| Light      | Light, #f5f5f5 | #080d23, #1b0a00, L 0.17 | #0c1228, #200f00, L 0.19
+
+		- For scale, #aaaaaa is L 0.74, #c0c0c0 is 0.81, #cccccc is 0.85, and the theme's own #88eecc is 0.88.
+	- Assigned to: CC
+	- Decisions:
+		- 20261221: This replaces the wallpaper design's rule that a dark picture never dims the text below the theme's own. The design doc says the new rule and names this item.
+		- 20261221: "Standard light gray" is read as #aaaaaa to #c0c0c0, so the dimmest text is a bit brighter than #c0c0c0. It's a little dimmer than the #cccccc some newer terminals use. Staying above that too would have left a change too small to see. If it's wrong, it's one number to change.
+		- 20261221: "Uniformly dark" is read at the background's bright end, after visibility is applied. The easing is full at about #161616, and gone by about #3d3d3d, so one bright patch turns it off.
+		- 20261221: The theme's own green, at its full color strength, comes back only on a background that's about black. Any lighter than that and the text still takes its hue from the picture.
+		- 20261221: Dark text on a light background eases by 0.02, against 0.055 for light text on black.
+		- 20261221: A theme whose text is already dimmer than #c0c0c0 isn't dimmed.
+		- 20261221: With the wallpaper off, or no picture loaded, the theme's own color is still used as it is, even with the switch on. Dimming there would change the theme itself.
+		- 20261221: The cursor block gets dimmer along with the text on a dark background, since the text on it has to clear the contrast floor. Against black it goes from about 2.6:1 to 2.0:1.
+		- 20261221: Regular text isn't bold. It asks for weight 400, and Fira Code, Monaspace Argon, JetBrains Mono, Cascadia Mono, Ubuntu Mono, and DejaVu Sans Mono all drew with their regular face. The extra darkening is for dark text on a light background only. So nothing changed there.
+	- Note: 20261221, 3 asserts have new values, since this item changes what they pin. dcwvp and dcww1 allowed the text to be 0.01 under the theme's lightness, and now allow the easing's 0.055 as well. dcww2 expected the theme's lightness, and now expects 0.055 less. dcwvp was also renamed, from `a_dark_image_never_dims_the_text_below_the_themes_own`.
+	- Verified: The backlog quick run, all 5 areas. Each part of the change was taken out in turn, and its test failed each time.
+	- Verified: 20261222, in a window, over even black, dark, and light pictures and the built-in one, in both modes. The drawn text matched the table: #76dcba on black and #0c1228 on #f5f5f5. A light picture in the dark theme and the built-in picture in both drew the same pixels as before.
+	- Note: 20261222, the picture is faded before the table applies. At the default visibility an even #1e1e1e picture draws as #0c0c0c, so its text is #78dbbb, close to the black row. The built-in picture is too bright in places for any easing.
+	- Note: 20261222, the cursor on black measured 1.99:1, from 2.54:1. It's fainter but still easy to find. 2026122200073453 looked at getting it back, and closed with it as it is.
+	- Swept: `derive` in autotheme.rs is the only place text color is worked out from a picture. The wallpaper design doc, the glossary, the flyover help, and the config template were checked for the old rule.
+	- Needs hand testing: Whether the new text looks right over a dark wallpaper and a light one.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Test case: `on_black_the_text_is_the_themes_color_a_little_dimmer` (dgytq), `a_bright_patch_in_a_dark_picture_stops_the_easing` (dgytr), `dark_text_on_paper_eases_much_less_than_light_text_on_black` (dgyts), `the_easing_never_costs_the_floor_or_jumps` (dgytt), `no_theme_eases_past_its_limit_or_loses_its_cursor_text` (dgyv6), and `a_speck_of_light_leaves_the_easing_on_and_a_patch_ends_it` (dgyv7).
+	- Acceptance signoff: Self-closed: the tests pin what was asked for, and only the look is left to judge.
+	- Closed: 20261221-235902
 	- Closed reason: Done
 
 - Integrate shcl v3.0.0-beta.1
@@ -7012,6 +5667,942 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: the numbers are in the design doc and nothing is left to judge.
 	- Closed: 20261004-194634
 	- Closed reason: Done
+
+- The safe removal guard takes HOST_TEMP when its name ends in a line break
+	- ID: 2026122203494082
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-034940
+	- Opened by: CC
+	- Related IDs: 2026111713374949
+	- Target version: rc.1
+	- Progress log:
+		- 20261222: Finding F39. fSafeRm_Real in cicd/utility/include/saferm.bash reads a link and the working folder through a command substitution, which drops a line break at the end of a name before the check for one. The guard then protects the wrong folder. The 7 failing checks are in dehwp.
+		- 20261222: Rated Avg, since a temp folder named that way is very rare. The check called it P1 only because its job note said the guard must never be looser at all.
+	- Caused by: 2026111713374949
+	- Actual cause:
+		- As suspected. `$( )` drops every line break at the end of what it reads, so the check after it never saw one.
+	- Actual fix: `fSafeRm_Real` in `saferm.bash` keeps the ending of a link and of the working folder, and gives up on a line break in either. Then every path is refused.
+	- Decisions:
+		- 20261222: A HOST_TEMP reached through such a name is refused whole, rather than followed. It costs a run folder there, which is very rare.
+	- Swept: `rundir.bash` doesn't have this fault. `install.bash` made its folder in the wrong place, and now stops. `fSweep_Remove` in `sweep.bash`, and `fTestDir_End` and `fTestDir_Rm` in `_testdir.bash`, could take the folder beside theirs, and now use the same resolver.
+	- Verified: 20261222. dehwp fails 10 checks with the old code and passes with the new. Over about 172,000 made-up cases the guard took nothing the one on dec21-1 refuses, and it refuses in bash 3.2 too. The quick gate and the cleanup, hooks, ci-mac, and container tests pass.
+	- Verified: 20261222. Each of the 4 files, put back alone, fails its own checks in dehwp. Over about 155,000 new made-up cases the guard took nothing the one on dec21-1 refuses. install.bash's folder and the resolver also work in bash 3.2. The end of a test run had no check, so dehwp has one now, and it fails with the old `_testdir.bash`.
+	- Test case: dehwp `cicd/tests/saferm/run.bash`.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
+	- Closed: 20261222-040750
+	- Closed reason: Done
+
+- The hooks may make their temp folder inside the clone on Windows when HOST_TEMP is a drive path
+	- ID: 2026122203465989
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-034659
+	- Opened by: CC
+	- Related IDs: 2026111713374949
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: With HOST_TEMP as a path such as `C:\Users\me\tmp`, the guard reads it as a relative path, since it doesn't start with a slash. Under Git Bash the pre-commit and pre-push hooks would then make their folder in the clone.
+	- Expected behavior: The folder goes in HOST_TEMP, as `realpath` and `cd` in Git Bash read it.
+	- Reproduced: 20261222, in Git Bash on b29w. With the guard from before the fix, a folder named `C:` was made in the current folder.
+	- Possible cause: `fSafeRm_Real` in `saferm.bash` takes only a leading slash as absolute.
+	- Origin: 9cef5556, 20261222. Plausible. Finding F40.
+	- Actual cause:
+		- As suspected. The guard put the current folder in front of a Windows path.
+		- In Git Bash `mkdir -m 700` also makes the folder, then says it can't set the permissions and fails. So no run folder could be made there at all, and each try left up to 999 empty ones in HOST_TEMP.
+	- Actual fix: Under Git Bash and Cygwin, `fSafeRm_Real` turns a drive path, or one with a backslash, into its own form with `cygpath` first. When that fails, or the path is a network share, no run folder is made and every removal is refused. `rundir.bash` makes the run folder under a umask instead of with `-m`.
+	- Decisions:
+		- 20261222: A network share as HOST_TEMP is refused, since the resolver can't follow one. A commit there stops with a message rather than leaving a folder in the clone. On Linux and macOS such a path is still a plain relative name.
+	- Swept: every caller of `fSafeRm_Real`: `rundir.bash`, `sweep.bash`, and `_testdir.bash`. The hooks, the bench rigs, `cicd.bash`, and `ci-mac.bash` get their folder through `rundir.bash`. `install.bash` reads only TMPDIR. The Python and PowerShell guards were only read.
+	- Verified: 20261222. dehwp fails 15 checks with the old guard, a folder left in the clone among them, and passes with the new one. The hooks test and the quick gate pass. All of it used a stand-in for cygpath, on Linux.
+	- Verified: 20261222. On Linux, over about 142,000 made-up cases, the guard never gave a different result from the one on dec21-1. With HOST_TEMP as a drive path, over about 230,000 more, it took nothing that one refuses for the same folder. In the 94,000 of those where the stricter results were sorted, each was for a HOST_TEMP that starts with `//` or a name with a line break in it. dehwp passes, and fails the same 15 checks with the old guard. Drive paths resolve in bash 3.2 too. Still with a stand-in for cygpath.
+	- Test case: dehwp `cicd/tests/saferm/run.bash`.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Verified: 20261222, in Git Bash on b29w. With HOST_TEMP as `C:\...`, `C:/...`, with a backslash at the end, and as `/c/...`, the run folder was made in HOST_TEMP and removed, and nothing was left in the clone. The guard refused HOST_TEMP and the project's folder in it under both their `/tmp` and `/c` names. The pre-commit hook formatted a staged file and left nothing behind. dehwp has a stand-in for that mkdir, and 6 of its checks fail without the second fix.
+	- Acceptance signoff: Self-closed: the check in Git Bash on b29w passed.
+	- Closed: 20261222-063800
+	- Closed reason: Done
+
+- The test folder test fails on the host, since the toolkit doctests need a temp folder
+	- ID: 2026122203293635
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-032936
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: ddazx fails its check that the Rust suite passes with the temp dir read-only. Every Rust test passes, and then rustdoc can't make its own folder there for the `toolkit` doctests.
+	- Expected behavior: The check passes, with the doctests left out of it or given a folder.
+	- Reproduced: 20261222, with `cargo test` in a read-only temp dir.
+	- Origin: The toolkit crate, 131c0181. Reproduced. Finding F38.
+	- Actual cause:
+		- As suspected. rustdoc makes a folder in the temp dir for a library crate even when it has no doctests, and toolkit has none. The same command fails on dev, so it's older than this round.
+	- Actual fix: ddazx runs that check with `cargo test --tests`, which leaves only the doctests out.
+	- Decisions:
+		- 20261222: Left out rather than given a folder, since rustdoc takes only the temp dir, which has to be read-only here. The plain test step still runs doctests. toolkit's own manifest stays as it is, since it's a shared copy.
+	- Swept: the other `cargo test` runs in ddazx name a test, and cargo then skips the doctests. knobs has its doctests off.
+	- Verified: 20261222. The check passes in ddazx. With the temp dir read-only, `cargo test -p toolkit` fails on this branch, and with `--tests` it passes. Both forms list the same Rust tests. ddazx still fails its 2 rotate checks on this host, which is 2026121612352933.
+	- Verified: 20261222. ddazx run again: the check passes, and only the same 2 rotate checks fail. `cargo test` lists the same 1,674 tests with and without `--tests`.
+	- Test case: ddazx `cicd/tests/testdir/run.bash`.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: mechanical, and its check failed before it.
+	- Closed: 20261222-050208
+	- Closed reason: Done
+
+- Commits fail where another account made the silkterm temp folder first
+	- ID: 2026122203041627
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-030416
+	- Opened by: CC
+	- Related IDs: 2026111713374949
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: With HOST_TEMP unset, the pre-commit and pre-push hooks make their folder in `/tmp/silkterm`. When another account on the box made that folder, every commit with a Rust file in it and every gated push stops with "couldn't make a run folder".
+	- Expected behavior: The hooks work for each account. They made a folder right in `/tmp` before.
+	- Reproduced: 20261222, pre-commit with a silkterm folder it can't write to. Not tried with a second account.
+	- Possible cause: The folder is made with the first account's permissions. cicd.bash makes its run folder in the same place.
+	- Origin: eb3e7ca4, 20261222. Reproduced. Finding F34.
+	- Actual cause:
+		- As suspected. Every account shared one folder, which only the first could write in. `cicd.bash`, which the pre-push hook runs, had the same fault.
+	- Actual fix: `fRunDir_Base` in `rundir.bash` takes `silkterm` in the temp folder only when it's this account's own. Otherwise it makes `silkterm-<uid>` beside it, and the guard protects that one too. The hooks, `cicd.bash` with its stale sweep, the bench rigs, and `ci-mac.bash` all go through it.
+	- Decisions:
+		- 20261222: A folder per account rather than one that everyone can write in, since the pre-push hook runs code from its folder, and whoever owns the folder above could swap it.
+		- 20261222: `silkterm` stays the name when it's this account's, so nothing changes on a box with one account.
+	- Swept: every script that makes a run folder. A test run by itself, and `arm-smoke.bash` on its box, still use the shared name. That's 2026122203293588.
+	- Verified: 20261222. With 2 real accounts in a container, each got its own folder and removed it, and a link planted at the name wasn't used. The new checks in dehwp, dcrj6, and ddrp2 pass, and fail with the old scripts.
+	- Verified: 20261222. The new checks in dehwp, dcrj6, and ddrp2 fail with the old scripts and pass with the new ones. With 2 accounts and root, each got its own folder in 5 forms of the temp folder, and with 60 runs at once. A folder or link another account planted at the name wasn't used.
+	- Test case: dehwp `cicd/tests/saferm/run.bash`, dcrj6 `cicd/tests/hooks/run.bash`, ddrp2 `cicd/tests/container/run.bash`.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
+	- Closed: 20261222-034713
+	- Closed reason: Done
+
+- install.bash leaves its temp folders behind when TMPDIR starts with // or has .. in a name
+	- ID: 2026122203041599
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-030415
+	- Opened by: CC
+	- Related IDs: 2026111713374949
+	- Target OS: Linux, macOS
+	- Version and build: installer 1.3.5
+	- Target version: rc.1
+	- Incorrect behavior: With TMPDIR as `//tmp`, or a folder such as `/tmp/a..b`, the installer's guard refuses its own folders at the end. The download stays, and so does the folder with the API token when one was given.
+	- Expected behavior: Both folders go, as they did up to 1.3.4.
+	- Reproduced: 20261222, with the installer's own temp folder functions run on both forms. Each left 2 folders.
+	- Possible cause: `cd -P` and `pwd -P` keep a leading `//`, and the guard refuses any `..` in a path, inside a name too.
+	- Origin: eb3e7ca4, 20261222. Reproduced. Finding F33.
+	- Actual cause:
+		- As suspected. The first `/` of a leading `//` stayed in the folder's name, and any `..` in a name was read as a step up.
+	- Actual fix: `fMakeTmp` drops the extra slash, and the installer's guard refuses `..` only as a whole part of a path.
+	- Decisions:
+		- 20261222: The version stays 1.3.5, which isn't out yet.
+	- Swept: `saferm.bash`, `saferm.ps1`, `saferm.py`, and install.ps1's guard refuse any `..` in a name too. That's older than this, and is 2026122203293612.
+	- Verified: 20261222. The new checks in dehwp pass, and 5 of them fail with the old installer. With TMPDIR as `//` or with `..` in a name, both folders go. A `..` part is still refused.
+	- Verified: 20261222. In dehwp, 5 checks fail on the old installer and pass on the new one. With 15 other forms of TMPDIR, relative ones and `/` included, both folders went. Paths with a `..` part, through a link, or outside the parent were refused.
+	- Test case: dehwp `cicd/tests/saferm/run.bash`, its install.bash checks.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: a clear fix, and its test failed before it.
+	- Closed: 20261222-034713
+	- Closed reason: Done
+
+- The install test's killed-run check fails now and then, and leaves an Xvfb running
+	- ID: 2026122202470873
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-024708
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: dcbdz fails "a killed run had a server", "and the server goes with it" on a busy box. The Xvfb it started stays up, with its folder in /tmp.
+	- Expected behavior: The check passes under load, and nothing outlives the test.
+	- Reproduced: 20261222, 2 of 3 runs at a load of about 20.
+	- Possible cause: The test kills the run once the server answers. `gui-headless.bash start` starts its watcher after that, so a kill in between leaves nobody to end the server. The test could wait for the start to finish first. Unverified.
+	- Origin: 6482645c, 20261209. Reproduced. Finding F31.
+	- Actual cause:
+		- The bug was in `gui-headless.bash`, not only in the test. A stop removes its pid and owner files after its server has exited. A run that started on the same number in that gap lost its own files to it, so its watcher took the session for somebody else's and quit.
+		- In the test, the killed run starts on the number the run before it gave back, right as that run's watcher is cleaning up.
+		- A start killed while it waited for its server also left the server running, since the watcher came after that wait. This is the possible cause above, for a killed start rather than a killed run.
+	- Actual fix:
+		- A start and a stop on the same number take turns. The lock is a file in the rig's folder that names the process that has it, and it counts only while that process is alive. A program left behind by a killed start can't keep it.
+		- The rig gives up on a display that doesn't answer a question within 10 seconds, so a start always ends.
+		- The watcher starts before the wait for the server.
+	- Decisions:
+		- 20261222: A second start on a number now waits for a stop or start in progress there, for a few seconds at most, rather than failing or sharing. Without `flock` the rig works as before.
+		- 20261222: The lock names a process rather than being an open file that each child has to close. A child added later can't break it. The rig already told a live process from a dead one this way.
+		- 20261222: A start or stop waits 60 seconds at most for the one before it, then fails with a message naming its pid. `CICD_HEADLESS_LOCK_WAIT` changes that. The watcher keeps trying, since nobody else would end its server.
+		- 20261222: A process that exited but wasn't reaped counts as gone, for the lock and for the rig's other records.
+	- Swept: `gui-headless.bash` is the only script with a watcher and shared record files. None of its children has the lock open now. No other script under cicd uses `flock`.
+	- Test case: dcbdz `cicd/tests/install/run.bash`, "a killed run had a server" and the "goes with it" check after it. The run before it now cleans up slowly, and the kill waits for that to finish, so the overlap happens every time. Also the checks from "a start is waiting on its server" to "and leaves no server".
+	- Verified: 20261222. Those display checks failed 6 of 6 times with the old script and passed 6 of 6 with the new one, idle and loaded. The whole test passed 3 times alone and 3 times with its cores loaded. A start killed partway left its server with the old script, and not with the new one.
+	- Verified: 20261222, for the second try. The display checks passed 7 of 7 times. The first try's script failed 2 of them, then hung. One lock was taken 480 times by 8 processes with no overlap. A start killed while asking the window manager didn't hold up the next stop. The quick gate passed in all 5 areas. The installer cases in dcbdz weren't run.
+	- Note: "a killed run had a server" itself never failed here, in either version. The check after it is the one that did.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: the test fails before and passes after.
+	- Closed: 20261222-060753
+	- Closed reason: Done
+	- 20261222: The first try failed its check. A start that is killed while the server isn't answering leaves xdpyinfo running with the lock file open, so later starts and stops on that number wait (finding F46).
+	- 20261222: The second try fixes F46. It's ready to be checked again.
+	- 20261222: The second try passed its check. The display checks passed 6 of 6 times, 4 of them at a load of about 40, and the original script failed "and the server goes with it". With 6 runs starting at once on one number, only one got it each time, and a start --wm killed at 12 different moments never blocked the next one or left a server. layout, startsize, livecfg and delcfg passed on their own numbers, 2 or more at once. A startsize run killed partway left no server. The scripts area of the quick gate passed.
+	- 20261222: That check also turned up 2026122206074121 and 2026122206074155. Both happen with the original script too.
+
+- On X11, a volume key or another program's hotkey closes an open menu
+	- ID: 2026122200322842
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-003228
+	- Opened by: CC
+	- Related IDs: 2026112016030023, 2026122200204590
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: Open the right-click menu and press a volume key, or any key another program has as a desktop hotkey. The menu closes, though no window took the focus.
+	- Expected behavior: The menu stays open unless another window gets the focus.
+	- Reproduced: 20261222 on b23 under xfwm4, with another program holding the volume key as a hotkey. The menu stays open on the build before 2026112016030023.
+	- Possible cause: X11 reports the focus as lost while a hotkey's keyboard grab lasts, and winit passes it on as a real focus change without looking at its mode. By the code, a tab rename ends the same way, and did before.
+	- Origin: e4a319e5, 20261222. F22 in the findings ledger. Confirmed.
+	- Actual cause:
+		- The possible cause was right. A keyboard grab doesn't move the input focus, so the X server still names our window.
+	- Actual fix: When X11 says the focus was lost with a menu or a tab rename open, the X server is asked which window has it. They stay open while it's still ours.
+	- Verified: 20261222, under xfwm4. dgyne's checks for a hotkey over an open menu and over a tab rename fail on the old build and pass on the new one. The check for a focus that moves during the grab fails with the repeated look taken out.
+	- Verified: 20261222, with the server stopped for 3 s, killed, or grabbed while the menu was up, and on a display over TCP. The menu stays open, and the program ends as before when the server goes. Asking takes about 2 ms of CPU a second while a key is held. What a slow new connection does is in 2026122202102939.
+	- Swept: The right-click menu, the menu bar's menus, and the tab rename share one check. Settings, Find, and the notices only put away a tip. Settings' own lists are 2026122200204590, which can use the same check.
+	- Branch: dec21
+	- Test case: dgyne `cicd/tests/find/run.bash` ("a hotkey left the menu open", "a hotkey left a tab rename open", and "a menu closes when the focus moves while the keyboard is held").
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261222-015227
+	- Closed reason: Done
+	- Decisions:
+		- 20261222: While the grab lasts the server is asked again every 0.1 s, since a focus that moves during it, as with Alt+Tab, doesn't send anything more. It stops once the focus is back or the menu closes.
+		- 20261222: Only menus and the tab rename ask. The rest of what a lost focus does, such as dimming the copy boxes, still happens for the length of the grab, as before.
+	- Commit: a65d09f1
+
+- Adding or removing a shell rewrites the whole shell list in the settings file, so its comments are lost
+	- ID: 2026120908410002
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030005
+	- Incorrect behavior: When the shell list gains or loses an entry, the save takes every entry out of the file and writes it again. The comments above and inside each entry go with it, and so do keys typed by hand. The launch scan adds a newly installed shell by itself, so installing a shell is enough.
+	- Expected behavior: Only the entry added or removed changes. design.md says a save keeps the user's comments. The Swept row on 2026112016030005 says the list is rewritten whole only for a reorder.
+	- Reproduced: No. Traced with a file of 2 shells, each with a comment, and a third found by the launch scan.
+	- Possible cause: `write_shells` compares the keys in order, so a list of a different length counts as a reorder.
+	- Origin: 9ab0ea11 or earlier. A gap in the sweep of 2026112016030005, which named the shell list as handled. Confirmed by trace.
+	- Sweep: Themes, fixed in 685388af. Monitor sizes, keys, and the kept block don't rewrite whole.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: A new entry the list puts above an existing one still rewrites the whole list, since shcl adds a new block at the end. That only happens when this window moved something too.
+	- Notes:
+		- Code review 20261209 item 2.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `write_shells` compared the file's keys with the list's in order, so any change of length read as a reorder, and every entry was taken out and written again.
+	- Actual fix: The list is written again whole only when the entries that stay change order, or a new one would go above an old one. Otherwise a dropped entry's block is removed, a new one is added at the end, and the rest are edited where they are.
+	- Swept: Themes edit in place since 685388af. Monitor sizes set each number in place. The `kept` block is the program's own. The other `write_shells` callers, the launch's regrown file, the 2.x rebuild and the `shell.default` adoption, go through the same check.
+	- Verified: dgdfv failed with the old reorder check and passes with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfv `a_new_shell_leaves_the_other_entries_comments_alone`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161315
+	- Closed reason: Done
+
+- PowerShell lint fails on `cicd/tests/wingui/idleaway.ps1`
+	- ID: 2026120816532870
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261208-165328
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick scripts --no-container` on dev at a5b4f983.
+	- Incorrect behavior: The script lint step fails. `ps-lint.ps1` says `fWaitLog takes 3 arguments by position; name them` at lines 64, 68, 71, 80, and 82.
+	- Expected behavior: The scripts area passes.
+	- Reproduced: 20261208 on b23. The file came in with the hidden-gpu merge.
+	- Actual fix: The 5 calls name their arguments.
+	- Commit: 0506fea6
+	- Acceptance signoff: Self-closed: the scripts area and the quick run pass.
+	- Closed: 20261208-191800
+	- Closed reason: Done
+
+- Docs check fails on 2 plain comments in `covered.rs`
+	- ID: 2026120817235401
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261208-172354
+	- Opened by: CC
+	- Related IDs: 2026120815261697
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `cicd/cicd.bash --backlog-run-quick docs` on dev at 18ea8728.
+	- Incorrect behavior: dd5nv fails. It says `comment on a pub item is not ///` at `source/src/app/covered.rs` lines 214 and 409.
+	- Expected behavior: The docs area passes.
+	- Reproduced: 20261208 on b23. The comments came in with 254c7afd, the hidden-gpu merge.
+	- Actual fix: Both are doc comments now.
+	- Commit: a62c5157
+	- Acceptance signoff: Self-closed: the docs area and the quick run pass.
+	- Closed: 20261208-191800
+	- Closed reason: Done
+
+- Windows: a window fully covered by other windows isn't treated as hidden
+	- ID: 2026112512414302
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261125-124143
+	- Opened by: CC
+	- Parent ID: 2026112509070667
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: The help for "Minutes when hidden" says it covers a minimized or covered window. On Windows only a minimized one counts. winit sends no occlusion events there, so a window fully covered by other windows waits "Minutes otherwise", and with Transparency on it never lets go.
+	- Requirements:
+		- A window fully covered by other visible windows, or cloaked on another virtual desktop, counts as hidden. It builds no frames and waits "Minutes when hidden".
+		- A window that comes back into view draws again at once, and takes its device back if it would be black without it.
+		- No polling while the window is focused, and no steady wakeups while it's idle.
+	- Reproduced: No. Read from the code and winit's Windows backend, which sends no `Occluded` event.
+	- Note: SetWinEventHook on z-order, location, show, hide, cloak and minimize events, as Chromium's occlusion tracker does, is the likely route. Only a window known to be opaque may count as covering: a layered, no-redirection, cloaked or minimized one doesn't. A fully covered arm in `cicd/tests/wingui/idlebehind.ps1` (dfskh) would test it.
+	- Actual cause: Windows doesn't tell a window it's covered, and nothing worked it out, so only a minimized window counted as hidden.
+	- Actual fix: While the window is unfocused, it works out whether other windows cover all of it, the way Chromium does. Hooks on the desktop's window events (the window in front, moves and resizes by hand, minimize and restore, show, hide and close, z-order, maximize and restore, and virtual desktop moves) say when to look again. The look walks down the windows above this one and takes away each one sure to hide what's under it. Moves are followed only from the programs whose windows cover it. A window on another virtual desktop counts as hidden. A covered window freezes and takes the hidden wait, the same as a minimized one, and comes back through the same catch-up.
+	- Decisions:
+		- 20261125: A window never counts as covering when it's layered, click-through, drawn without a redirection bitmap, a tool window, a popup, shaped by a window region, cloaked, minimized, or another of SilkTerm's own. Some popups and borderless windows that do hide it won't count, which only leaves things as they were.
+		- 20261125: A focused window always counts as shown, and nothing is hooked while it has focus, which is the "no polling while focused" requirement.
+		- 20261125: Moves of other windows are hooked only for the programs that cover it, since hooked for every program they come with every pointer move. Each hooked event wakes the loop once, as read from winit's wait, which wakes for accessibility messages. That wasn't measured.
+		- 20261125: The covered area is the client area. A part off screen still counts as showing, so a window half off screen with the rest covered stays shown.
+	- Verified: 20261125 on vm925w, with Transparency off and on. All covered by another program's window, it logged "covered by other windows", took the hidden wait, and let its device go at 61 s. Moved off by that program without the focus changing, it was taken as shown within a second, and with Transparency on it took its device back without a click. Moved to another virtual desktop and back, it was taken as hidden and then as shown. With a strip in view, neither setting was ever taken as covered, and both behaved as before. The unit suite, clippy on the Linux and Windows targets, and the quick run's 5 areas pass.
+	- Swept: the one hidden check, `State::window_hidden`, which both render entry points and the idle release read. The idle release, the freeze and the reveal read only that.
+	- Test case: dfsm7 `a_window_counts_as_covered_only_with_none_of_it_left` and dfsm8 `a_window_cut_into_too_many_pieces_counts_as_shown`. `cicd/tests/wingui/idlecover.ps1` (dfsmp), new, and `idlebehind.ps1` (dfskh), now also checking a window partly in view is never taken as covered, both by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w idlecover idlebehind`. About 3 and a half minutes each, so not in the pipeline.
+	- Branch: nov25-2026112512414302
+	- Commit: 18a59ece
+	- Acceptance signoff: Self-closed: covering, coming back, and virtual desktops each passed a check on vm925w with both Transparency settings. Nothing is hooked while focused, by construction. The wakeups while covered weren't counted.
+	- Closed: 20261125-132455
+	- Closed reason: Done
+
+- An environment variable that isn't valid UTF-8 crashes SilkTerm at launch
+	- ID: 2026112016030003
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: Linux, macOS
+	- Target version: rc.1
+	- Incorrect behavior: One variable with bytes that aren't UTF-8 aborts every launch, `--version` included, with exit 134. `OLDPWD` after a `cd` into a folder with a Latin-1 name is enough.
+	- Expected behavior: SilkTerm starts, and the variable reaches the shell as it was.
+	- Reproduced: Yes, 20261120. `FOO=$'\xe9' silkterm --version` aborted with exit 134.
+	- Possible cause: The shell environment cleanup reads the environment with `std::env::vars()`, which panics on a value that isn't Unicode.
+	- Origin: 393b34ef, 20260821. The fix for 2026111713374941 checked command-line arguments only. Confirmed.
+	- Sweep: Every read of the whole environment, or of one variable, that assumes Unicode.
+	- Related IDs: 2026111713374941
+	- Notes:
+		- Code review 20261120 item 3.
+		- It crashes, so it's on rc.1 by the rule used for Code review 20261117.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Decisions:
+		- 20261120: A variable whose name isn't Unicode is skipped by the cleanup, since no listed name can match it. A value that isn't Unicode is compared in lossy form, since only listed names are ever written back.
+	- Actual cause: `sanitize_shell_env` in term.rs read the whole environment with `std::env::vars()`, which panics on the first entry that isn't Unicode. It runs at the top of main, before the arguments are read.
+	- Actual fix: The cleanup reads `vars_os()` through a new `inherited_env`, which skips a non-Unicode name and keeps a non-Unicode value in lossy form. Nothing else in the environment is rewritten, so other variables reach the shell as raw bytes.
+	- Swept: `std::env::vars()` had one caller, in term.rs. There are none in forks/, knobs/ or cicd/. Single reads with `std::env::var` return an error rather than panic on a non-Unicode value, and none unwraps it outside build.rs, which reads cargo's own variables. Those reads treat such a value as unset, such as `SHELL` in shells.rs and in the alacritty fork, which then fall back.
+	- Verified: Before the fix, `FOO=$'\xe9' silkterm --version` panicked in `sanitize_shell_env` with exit 101 on the debug build. Now it prints the version with exit 0. On a private Xvfb, a pane started with `FOO=$'caf\xe9'` and `OLDPWD=$'/data/caf\xe9'` got `FOO` byte for byte and no `OLDPWD`, as designed. dfjva fails with `inherited_env` unwrapping as `vars()` does, and passes with the fix. The backlog quick run passes in all 5 areas, with 1529 unit tests, and clippy is clean for the Windows target. It wasn't run on macOS.
+	- Test case: dfjva `a_variable_that_is_not_unicode_does_not_stop_the_launch`.
+	- Branch: nov20b-2026112016030003
+	- Commit: 118dfd62
+	- Acceptance signoff: Self-closed: reproduced, and the test and a run of the binary fail before the fix and pass after.
+	- Closed: 20261120-172900
+	- Closed reason: Done
+
+- With a menu open, a Ctrl or Ctrl+Shift chord picks a menu row, so the copy chord can close the tab
+	- ID: 2026112016030004
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: An open menu takes any typed letter as its accelerator, whatever modifiers are held. Ctrl+Shift+C with the Tabs menu open closes the tab, and with the Panes menu open it closes the pane. Neither asks, so what was running there is gone. Ctrl+Shift+V in the right-click menu splits the pane.
+	- Expected behavior: A letter picks a row only on its own or with Shift. Other chords do nothing in the menu, or close it and run as hotkeys.
+	- Reproduced: No. Traced through the menu key handler.
+	- Possible cause: The menu's letter handling never looks at the modifiers, and winit leaves Ctrl out of the key it reports.
+	- Origin: c6eaa043, 20260628, and ec829224, 20260706. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: Any other place that matches an accelerator letter, such as Settings dropdowns.
+	- Notes:
+		- Code review 20261120 item 4.
+		- On rc.1 since it can end a running program, by the rule used for Code review 20261117.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: The open menu's key handler matched the typed letter against the rows and never read the held modifiers. winit reports Ctrl+Shift+C as a plain "C", so it picked the Tabs menu's Close tab row.
+	- Decisions:
+		- 20261120: A chord does nothing while a menu is open, the first of the 2 readings offered. The menu stays up. Closing it and running the hotkey could close a tab or send a control byte to the shell from a press aimed at the menu.
+		- 20261120: Alt alone still picks a row, beyond the wording's "on its own or with Shift". That keeps Alt+F then Alt+N working with Alt held, as on Windows, and it's the same rule that makes Alt plus a letter open a menu title. Alt+Shift picks nothing, since the pane chords use it, such as Alt+Shift+W.
+	- Actual fix: A letter picks its row on its own, with Shift, or with Alt alone. With Ctrl or Super held (Command on a Mac) it picks nothing. The UI style guide says so under the menu rules.
+	- Swept: The only place a letter is matched to a menu row is the open menu's key handler, which every in-window menu goes through: the bar dropdowns, their submenus, the right-click menu, and the tab rename's menu. The Settings dropdowns and its field menu have no letter keys, and its Alt button keys already need Alt. The macOS menu bar is drawn by macOS.
+	- Test case: `a_ctrl_or_command_chord_picks_no_menu_row` (dfjvn), which walks every menu and letter, and `a_letter_picks_a_menu_row_only_alone_or_with_shift_or_alt` (dfjvm). dfjvn fails with the modifier check taken out.
+	- Verified: The quick gate, all 5 areas, and clippy for Windows.
+	- Branch: nov20b-2026112016030004
+	- Commit: f624b3bb
+	- Acceptance signoff: Self-closed: the intent was clear, and the test failed before the fix and passes after.
+	- Closed: 20261120-173128
+	- Closed reason: Done
+
+- Saving or renaming a theme drops the comments in its block and moves it to the end of the list
+	- ID: 2026112016030005
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A theme's comments, inside its block and on the line above it, are lost when it's saved or renamed in Settings. The block is written again after the other user themes, so the order in the theme dropdown changes too. design.md says a user's comments and grouping survive a save, and theme.rs says a rename rewrites only the name.
+	- Expected behavior: A save changes only the lines that changed. A rename changes only `name`. Comments and order stay.
+	- Reproduced: Yes, 20261120, with the same remove and set steps through the shcl command line on a scratch file.
+	- Possible cause: The theme writer removes the whole block, then writes it again.
+	- Origin: e79a250e, 20260805. Not seen by an earlier round. Confirmed.
+	- Notes:
+		- Code review 20261120 item 5.
+		- On rc.1 since it loses text the user wrote, by the rule used for Code review 20261117.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: `write_user_themes` removed a changed theme's whole block and wrote it again, which took its comments with it and added it after the other themes.
+	- Decisions:
+		- 20261120: G30 rewrites a theme's whole subtree on purpose, so stale colors can't survive. A fix keeps that by removing the keys the theme no longer has, rather than the block.
+		- 20261120: A value that already reads the same is left as written, quotes and case included, since a save never rewrites a value. Any other line under the block goes, a key typed in by hand included, as it did when the block was rewritten.
+		- 20261120: A block shaped so a value can't be set where it is, such as an ANSI list written as a block, is still written again whole. That's checked by reading the theme back.
+	- Actual fix: A changed theme is edited in its block. Each value that doesn't read the same is set, and every other line under the block is taken out. The block's path is quoted the way the file lists it, so a slug such as `80s` is found.
+	- Swept: The shell list edits its entries in place, and rewrites the whole list only for a reorder, on purpose. Monitor sizes are set in place. The `kept` block is the program's own. Deleting a theme still removes its block.
+	- Verified: dfjvz and dfjw0 failed on the old writer and pass with the fix. Switching off the whole-block fallback, or the quoting, makes dfjw0 fail. The backlog quick run passes in all 5 areas, with 1534 unit tests.
+	- Branch: nov20b-2026112016030005
+	- Commit: 130ad220
+	- Test case: dfjvz `a_theme_save_changes_only_its_changed_lines`, and dfjw0 `a_theme_save_drops_what_the_theme_no_longer_has`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261120-174609
+	- Closed reason: Done
+
+- A settings file from before shcl 3 that is written new loses renamed and moved settings
+	- ID: 2026111917525263
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261119-175252
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- Write a config with no Format line that shcl can't migrate, such as one with a raw block that never closes, or one with a line that isn't UTF-8.
+		- Put `scroll.inview_tau_ms`, `colors.focus`, `shell.default`, a `window.tab_shows_*` box, or `window.remembered_columns` in it.
+		- Launch.
+	- Incorrect behavior: The file is written new from the template. Each of those settings is left out and counted as lost, and a theme color isn't moved into the theme's changes. Retired settings with nowhere to go are counted as lost too. A pre-nesting file loses `default_shell`, `remembered_columns`, and `remembered_rows` the same way.
+	- Expected behavior: The settings read as they do when the file converts in place. Renamed ones are renamed, and moved ones go to the shell list, the tab text, and the state file. Theme colors are kept as changes to the theme. Retired settings are dropped without being counted.
+	- Reproduced: 20261119, by dfhf6 in a test build. A file with every renamed and retired name counted 17 or 18 settings as lost, where 0 or 1 is right.
+	- Possible cause: `rebuilt_config_text` maps only current names, pre-nesting names, and `CONFIG_CONVERTS`. It never applies `CONFIG_RENAMES`, and it drops every `CONFIG_REMOVED` path before the later launch steps can move it.
+	- Decisions:
+		- 20261119: JC: rc.1. It loses settings, though the old file is kept and the launch says how many it couldn't copy.
+		- 20261119: A rename applies in the rebuild only while the file doesn't have the new name, as the launch's rename does. So `colors.focus` beside `colors.highlight` stays the newer focus color.
+		- 20261119: A retired setting that a later launch step moves is kept in the new file as a dotted line, before the footer, so that step moves it as it does after a conversion in place. Any other retired setting is dropped there.
+		- 20261119: A pre-nesting file's `colors.focus` now goes to `colors.highlight` too, since the rename came after the nesting. 2 tests that asserted `focus: "#abcdef"` after a pre-nesting conversion now assert `highlight: "#abcdef"`: `legacy_config_converts_with_values_kept` and `pipeline_convert_migrate_backfill_on_disk` (daq6c).
+	- Actual cause: The rebuild never applied the renames, and it dropped every retired setting before the later launch steps could move it, counting the nested ones as lost.
+	- Actual fix: `rebuilt_config_text` puts a renamed setting under its new name, keeps a retired one that is moved later for the step that moves it, and drops the rest without counting them. The state paths are one list, `MOVED_TO_STATE`, shared with `move_state_out`.
+	- Swept: Every caller of `rebuilt_config_text` goes through the one change: `upgrade`, `unreadable`, `dropped`, `converted_config` for pre-nesting files, `regrown_doc` and `imported_beta1_config`. `regrown_doc` reads text the renames already ran on. `imported_beta1_config` now leaves beta1's remembered size for the state move, where it was dropped before. `migrated_text` uses the same `retired` check.
+	- Verified: dfhf6 failed with its 3 gap entries for this item taken out, counting 17 and 18 lost, and passes with the fix. dfhga fails with the rename and the retired carry turned off, and passes with them. The backlog quick run passes in all 5 areas, with 1521 unit tests.
+	- Test case: dfhf6 `every_old_setting_upgrades_the_same_from_every_format`, with this item's 3 `KNOWN_GAPS` entries removed, and dfhga `a_file_written_new_renames_and_retires_as_a_launch_does`.
+	- Branch: nov20-2026111917525263
+	- Commit: f36ae382
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261119-183538
+	- Closed reason: Done
+
+- Pressing OK again after the "config is open elsewhere" refusal saves nothing
+	- ID: 2026111713374904
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: Another program has config.shcl open. A change made in Settings is refused on OK, and the dialog stays open to try again. The other program closes, OK is pressed again, and the dialog closes with nothing written. The value lasts only for the session. Value-row reverts are lost too.
+	- Expected behavior: A retry writes the same changes the first OK tried to write.
+	- Reproduced: 20261117 on b23, by a unit test that holds the file open from a child process, with the old retry put back. The retry wrote nothing.
+	- Possible cause: `apply_dialog_settings` calls `commit_baseline()` even when the write was refused, so the retry finds no change.
+	- Origin: 1d12aa3a, 20260629, then a283cb39, 20260713, which added the busy check. It's a regression of the closed old-format item "Config file rewriting is proving problematic". Not seen by an earlier review. Confirmed by trace.
+	- Sweep: `commit_baseline` doesn't have any other caller.
+	- Related IDs: Old-format item "Config file rewriting is proving problematic", closed 20260713
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: The live baseline still moves on every Apply, rather than only after a write as the possible cause suggests. A second baseline for the file is kept instead. The live one tells a pick made in the dialog from a remote switch made since. The save's shell list also comes from the live list, so going by `shells_to_save`, holding back only the live baseline would still lose a shell edit.
+	- Notes:
+		- Code review 20261117 item 5.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: The Apply after a refused write diffed against the values the first Apply had applied live, so it found no change. Going by the code, a shell list edit was lost the same way, since the save takes the list's baseline from the live list, which the first Apply had already changed.
+	- Actual fix: When a write doesn't go through, the dialog keeps the baseline the file still has, and the next Apply's save diffs against it. The dialog still moves its live baseline on every Apply. A dialog holding such a change counts as changed, so another window's save doesn't replace what it shows, and a shell scan or a window resize is folded into that baseline too.
+	- Swept: `commit_baseline` has its one caller in `apply_dialog_settings`. `persist` callers outside Settings (window size, zoom, ratings, shells at launch) save their own diffs each time and don't keep a baseline. Hotkey reverts were already kept until a write went through.
+	- Test case: `ok_again_after_a_busy_save_writes_the_same_changes` (dfegz). It failed with the retry diffing against the applied values, at the check that the edit was written, and passes now.
+	- Verified: The backlog quick run passes in all 5 areas, with 1500 unit tests. clippy is clean for Windows.
+	- Branch: nov17-2026111713374904
+	- Commit: 95f85d8b
+	- Acceptance signoff: Self-closed: the retry's test fails without the fix and passes with it.
+	- Closed: 20261117-153635
+	- Closed reason: Done
+
+- Settings: Left or Right at the end of a closed dropdown drops a theme's color changes
+	- ID: 2026111713374905
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Theme SilkTerm with one edited color shows "SilkTerm *". With the Theme box focused, Left at the first option snaps the colors back and drops the changes, and the next OK removes them from the file. Left on Function at "Distance field" turns Text scrim on. Left on Fit at "Stretch" turns Wallpaper on. The box shows no change in any of these.
+	- Expected behavior: A key that can't move the choice does nothing.
+	- Reproduced: 20261117, by test. dfehc and dfehd fail on the code before the fix.
+	- Possible cause: `key_horizontal` calls `set_radio` with the clamped index even when it equals the current one. `Model::set` drops theme changes and turns on the parent setting on any set.
+	- Actual cause: `key_horizontal` and `step_slider` set the value even when the press can't move it. Any set counts as a change, which drops a theme's changes, turns the row's switch on, and lifts the automatic mark.
+	- Origin: e79a250e, 20260805, with 3a052615, 20261009, which made a set drop changes. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `step_slider` at either end calls `set_f32` with the same value. Up at the top of Font size turns "Use system size" off, and Columns or Rows at the top turn Remember size off. Picking the same option again from an open popup is a recorded behavior and stays.
+	- Swept: the Radio and Dropdown arms of `key_horizontal`, and `step_slider`, which Left, Right, Up and Down all go through. The other `set_radio` and `set_f32` callers are picks by hand and stay as they are: a popup option, a click on a radio, a slider drag, a typed number, and the theme buttons. dfehc walks every slider, radio and dropdown at both ends.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: An open number box is still refreshed on a press at the end, so a typed number past the end gives way to the value, as before.
+		- 20261117: A click on the radio already picked still sets it, like the popup's same pick.
+	- Actual fix: A press at the end of a closed dropdown, a radio row or a slider does nothing. The value is set only when the step moves it.
+	- Notes:
+		- Code review 20261117 item 6.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Branch: nov17-2026111713374905
+	- Commit: b889657c
+	- Test case: dfehc (every slider, radio and dropdown at both ends, with its switch off, changes nothing), dfehd (the theme box at both ends keeps an edited color). dfehc fails at "Function, falloff" with the dropdown check taken out, and at "Opacity %" with the slider check taken out. dfehd fails with the dropdown check taken out. The automatic mark case isn't pinned, since the desktop's size would have to be at the top.
+	- Verified: 20261117, the quick gate (fmt, clippy, 1503 unit tests, scripts, docs).
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after.
+	- Closed: 20261117-155300
+	- Closed reason: Done
+
+- A setting written twice in the file can't be changed or reverted from Settings, and OK closes as if it saved
+	- ID: 2026111713374906
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A key written twice reads as its default, with a warning on stderr. Changing it in Settings fails inside the write and is reported only on stderr, and OK closes the dialog anyway. The next launch is back at the default. Revert edits only the last copy, so the setting then reads as the first copy's value.
+	- Expected behavior: Settings writes one copy and removes the others, as the rating line already does, or refuses the save with a notice.
+	- Reproduced: No. It was traced, and the shcl CLI shows that a set on a doubled path fails with "matches multiple instances".
+	- Possible cause: `edit_setting_lines` keeps only the last active line per path. `persist` ignores a `SetStatus::Multiple`. `place_rating_line` handles the same case correctly.
+	- Origin: 9f26b242, 20261003, 5a861038, 20261106, and b043ccbf, 20261009. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `disabled_text` shares `edit_setting_lines`. `persist_state` and `keep_tested` on the state file stop updating the window size when a key is doubled there.
+	- Actual cause: shcl refuses to set a path that matches more than one copy, and the program's setters only printed that refusal, so the save wrote the file unchanged and reported success. The line edit for a revert or a cleared box kept only the last active line per path, so the first copy stayed in force.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: The fix takes the first of the 2 expected outcomes. A write keeps the first copy with the new value and removes the later ones, as the rating line does. Refusing the save would leave the user to fix the file by hand for a value they just chose.
+		- 20261117: A comment above a removed copy moves above the kept one, rather than going with the line.
+		- 20261117: A revert or a cleared box acts on the first copy and removes the later ones, rather than commenting them out, so the file doesn't keep stale copies of the value.
+		- 20261117: Other refusals from a setter are still printed only, and the save still counts as written. The doubled copy is the only refusal the trace found that a user's file can cause.
+	- Actual fix: Every program write to the config or the state file goes through one helper, which on a doubled path removes the later copies and sets the value again. The line edit collects every active line per path, edits the first and drops the rest.
+	- Swept: Every setter call in `persist`, `persist_state`, `keep_tested`, and the shell, theme, key and monitor writes goes through the one helper. `reverted_text` and `disabled_text` share `edit_setting_lines`. The rating line already handled it. The other bare shcl setters in config.rs write a fresh document or the rating, which can't have a doubled line.
+	- Test case: dfehx `a_setting_written_twice_is_written_once` (line edits and a write, in one block and across a block written twice, with a note between the copies) and dfehy `a_save_over_a_setting_written_twice_sticks` (a Settings save, a revert, and the state file's window size and machine test pick). Both fail with the old setter and line edit, and dfehy's revert check fails with the old line edit alone. Both pass now.
+	- Verified: The backlog quick run passes in all 5 areas, with 1505 unit tests.
+	- Branch: nov17-2026111713374906
+	- Commit: d9036094
+	- Acceptance signoff: Self-closed: the intent was clear and its tests fail without the fix and pass with it.
+	- Closed: 20261117-160452
+	- Closed reason: Done
+	- Notes:
+		- Code review 20261117 item 7.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A failed pull in the pipeline leaves all uncommitted work in a git stash, with no word of where it went
+	- ID: 2026111713374907
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: cicd-win.ps1's publish and stage 0 of both pipelines stash the tree, including untracked files, then pull. When the pull fails, the run dies and the tree is left at HEAD. Every edit is only in `stash@{0}`, and nothing names it. A second failed run stacks another stash.
+	- Expected behavior: A failed pull pops the stash before stopping, a leftover stash stops the run before it starts, and a failed pop names the stash.
+	- Reproduced: 20261117, by dd5np on the old `cicd.bash`, where a failed pull left the edits only in the stash.
+	- Possible cause: These are copies of the publisher's stash, pull, and pop sequence from before Code review 20260914 item 74 fixed it there.
+	- Origin: f80e5654, 20260715, and 96da7106, 20260722. Code review 20260914 item 74 fixed the shared publisher only. Confirmed by trace.
+	- Sweep: n8git_backup-and-publish already has the fix. There isn't any other `stash push` under cicd/ or utility/.
+	- Related IDs: Code review 20260914 item 74
+	- Actual cause: Both pipelines ran the pull under fail-fast with nothing to catch it, so a failed pull ended the run between the stash and its pop. A failed pop ended it the same way, with git's own message only. Nothing checked for a stash an earlier run had left.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: A leftover `auto-stash` stops stage 0 in both pipelines, and also the Windows publish, since `-NoSync` skips stage 0. With `--no-sync`, `cicd.bash` relies on the publisher's own check, which comes after the build.
+		- 20261117: The leftover check stops a run with a clean tree or no upstream too. A build past it would leave the stashed work out of what gets published.
+		- 20261117: A failed pop names `stash@{0}` and says to keep it, without listing the untracked files left out, as the publisher does. That listing is 30 lines of git plumbing to copy into 2 more places.
+		- 20261117: The sync test now runs the stage under `cicd.bash`'s own shell options. In a command substitution it ran without fail-fast, so a failed git call went on, and the bug didn't show.
+	- Actual fix: Stage 0 in both pipelines and the Windows publish pop the stash before stopping on a failed pull, name the stash when a pop fails, and stop when an earlier run's `auto-stash` is still there. `cicd-win.ps1` does this in one place for both callers.
+	- Swept: `n8git_backup-and-publish` already had the fix. `grep -rn 'stash push'` finds no other site under `cicd/` or `utility/`, outside the copies under `forks/`.
+	- Test case: dd5np `cicd/tests/sync/run.bash` (a failed pull, a failed pull with a failed pop, a leftover stash, and a failed pop after a good pull) and dd5nw `cicd/tests/cicd-win/_lift.ps1` (the same through the lifted helpers, and that stage 0 and publish call them). dd5np's new checks fail on the old `cicd.bash`, with the work left only in the stash, and dd5nw can't lift the helpers from the old `cicd-win.ps1`. Both pass now.
+	- Verified: dd5np and dd5nw pass, and the backlog quick run passes in all 5 areas.
+	- Branch: nov17-2026111713374907
+	- Commit: 8a1c919e
+	- Acceptance signoff: Self-closed: the intent was clear and its tests fail without the fix and pass with it.
+	- Closed: 20261117-161712
+	- Closed reason: Done
+	- Notes:
+		- Code review 20261117 item 8.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A held tab close button closes a different tab when a background tab closes during the press
+	- ID: 2026111713374908
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: There are tabs A, B, and C. The close button on B is pressed and held. A's shell exits and A closes, so C moves into B's place. On release C closes, and its programs are ended without a question. The double-click and hover tip state point at the wrong tab too.
+	- Expected behavior: A tab closing under a held press cancels the press.
+	- Reproduced: No, but it was traced. The pointer is over the new tab's close box whenever tabs are at their natural width.
+	- Possible cause: `close_tab_at` cancels a rename but leaves `tab_close_arm`, `tab_dbl`, `tab_hover` and the tab tip, which are all kept by position. `forget_tab_pointer()` exists for this and is called on insert only.
+	- Origin: ff7c5829, 20260723. 75ebca3c, 20261005 fixed the insert side only. It's the same class as Code review 20260914 item F50, fixed for menus only. Confirmed by trace.
+	- Sweep: `Tabs::move_active` also moves tabs without clearing that state.
+	- Related IDs: 2026100513581812, Code review 20260914 F50
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: A close anywhere in the strip drops the hold, rather than only one left of the held tab. That's what the item asks, and a tab closing during a press is rare enough that the simpler rule costs nothing.
+	- Notes:
+		- Code review 20261117 item 9.
+		- Detail: `detail_backlog.md`, under this ID.
+		- The drop wasn't tried in a real window. It's the same call adding a tab already makes.
+	- Actual cause: Closing a tab and moving one with the hotkey both left the pointer's hold on the old position.
+	- Swept: every place in the window code that changes the tab order: adding a tab, closing one, and the move-tab hotkey. The kept labels compare what they show, so they follow their tab.
+	- Actual fix: Closing a tab and moving one now drop the held close button, the double-click and the hover tip, as adding a tab already did.
+	- Branch: nov17-2026111713374908
+	- Commit: 0f025ca1
+	- Test case: dfejm `tab_reorder_drops_pointer_state`. It fails with the drop taken out of the close, and again with it taken out of the move.
+	- Verified: 20261117, the quick gate (fmt, clippy, 1506 unit tests, scripts, docs).
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its test fails before the fix and passes after.
+	- Closed: 20261117-162600
+	- Closed reason: Done
+
+- A window resized past the GPU's largest texture size crashes
+	- ID: 2026111713374910
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A window manager, or a drag across monitors, makes the window wider or taller than the device's texture limit, 8192 on some older Intel and Mali parts and 16384 on most cards. The surface or the offscreen texture is refused, and wgpu's default error handler ends the process.
+	- Expected behavior: The window can't grow past the limit, or draws at the limit when it does.
+	- Reproduced: 20261117 on b23, in software on a private X display and on headless sway. A resize past 16384 ended the program at the offscreen texture on X11 and at the surface on Wayland, with or without a window manager.
+	- Possible cause: `fit_px` limits only the sizes the app asks for. The Resized path passes the window size straight to `Gfx::resize`. No error handler is set outside tests.
+	- Origin: c6eaa043, 20260628, last changed a44e556f, 20261004. The clamp for the app's own sizes is 7d8ccbef, 20261006. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `Scrim::resize` makes layers at the surface size. Dialogs are held by their own caps, and the wallpaper by its 4096 edge.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it crashes. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: The fix does both halves of the expected behavior. A max size hint keeps the window within the limit where the window manager heeds it, as xfwm4 does. The surface clamp handles the ones that don't, and sway's tiling, where the window is bigger than what is drawn.
+	- Notes:
+		- Code review 20261117 item 11.
+		- Detail: `detail_backlog.md`, under this ID.
+		- The Windows and macOS paths weren't run. On those a window larger than the screen is rare, and the same hint and clamp apply.
+	- Actual cause: Only the sizes the app asks for were held to the limit. A size the window manager gave went straight to the surface, the offscreen texture and the scrim layers, and wgpu ends the program on a refusal.
+	- Actual fix: The window asks the window manager to keep it within the limit, again after each device rebuild. The surface is held at the limit whatever the window's size, at creation and at each resize, and the scrim and the layout follow the surface, so the grid fits what is drawn. Past the limit the rest of the window isn't drawn.
+	- Swept: `Gfx::resize` and both surface setups, GL and native, handle every window, dialogs included. The scrim now takes the surface's size at launch and at each resize. Other textures at the window's size read the surface's size. Dialogs and the wallpaper keep their own caps.
+	- Test case: `cicd/tests/oversize/run.bash` (dfek4). It failed 6 of 7 checks on the old build and passes with the fix.
+	- Verified: The backlog quick run passes in all 5 areas. clippy is clean for Windows. The new test was run both ways.
+	- Branch: nov17-2026111713374910
+	- Commit: b1e1924c
+	- Acceptance signoff: Self-closed: reproduced, and the test fails without the fix and passes with it.
+	- Closed: 20261117-164510
+	- Closed reason: Done
+
+- Shift+drag of a pane whose shell exits during the drag leaves a blank pane and an orphan
+	- ID: 2026111713374909
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A tab has panes A and B. Shift+press on A starts a drag, and A's shell exits. Dropping on B swaps a pane that no longer exists into the layout. B still draws at its old place but is never resized again, can't be split, and closing it leaves a blank area for good. On macOS, Command+] during a Shift+drag switches tabs, and the drop then swaps across 2 tabs.
+	- Expected behavior: A drag whose pane closed, or whose tab changed, is dropped.
+	- Reproduced: 20261222 on b23 under xfwm4. After the drop, the pane left kept its old size through a window resize, both with the shell ended and with the tab changed by Ctrl+PageDown.
+	- Possible cause: `close_dead_pane` clears the menu but not `dragging_pane`. `swap_leaves` assumes both ids are leaves of this tab's tree.
+	- Origin: c6eaa043, 20260628. It's the same class as Code review 20260914 F50. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The other pane-id drag states look the pane up on release and are safe. `resizing` keeps a tree path, which can move a different divider, but that's only cosmetic.
+	- Related IDs: Code review 20260914 F50
+	- Notes:
+		- Code review 20261117 item 10.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The drop swapped the 2 ids in the shown tab's layout without checking that both were in it, and nothing ended the drag when its pane closed or its tab changed.
+	- Actual fix: A swap does nothing unless both panes are in the layout. A drag ends once its pane isn't in the shown tab, checked once a pass, and that puts the pointer back and clears the drop tint too.
+	- Decisions:
+		- 20261222: The check is made once a pass, rather than in `close_dead_pane` and at each tab change, so a new way to close a pane or change tabs can't miss it. The cost is one lookup a pass, and only during a drag.
+		- 20261222: A drag that leaves its tab and comes back is dropped too, since its tab changed. Being wrong costs one more drag.
+	- Swept: `swap_panes` has one caller, the drop. The other pane-id drags (`selecting`, `bar_dragging`, `map_dragging`, `link_arm`) look the pane up in the shown tab and do nothing when it isn't there. `resizing` was left alone, as the Sweep row says.
+	- Verified: 20261222, dgyvc fails on the old build and passes on the new one. dgyvf fails with the layout check taken out and passes with it.
+	- Verified: 20261222, the case where the shell ends also fails on the old build when run by itself. In the whole test an earlier failure hides it there.
+	- Branch: dec21
+	- Test case: dgyvc `cicd/tests/panedrag/run.bash` and dgyvf `a_swap_with_a_pane_not_in_the_tree_moves_nothing`. dd5q5 still pins the plain swap.
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: reproduced, and its tests fail before the fix and pass after.
+	- Closed: 20261222-003228
+	- Closed reason: Done
+
+- With a non-Latin keyboard layout, Ctrl+letter sends nothing, so Ctrl+C doesn't stop a program
+	- ID: 2026111713374913
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: With a Russian layout, Ctrl+C gives the letter с, and nothing is sent to the shell. It's the same for Ctrl+D, Ctrl+Z, readline's Ctrl+A, E and R, and the Ctrl+Shift+C, V and T hotkeys. Greek, Hebrew, and Arabic layouts act the same.
+	- Expected behavior: Ctrl with a non-ASCII letter falls back to the key's Latin position, as VTE, Windows Terminal, and kitty do.
+	- Reproduced: 20261222, on X11 with a debug build and the ru, gr, il and ara layouts. Ctrl+C, D, and W don't send anything to the shell on any of them. The macOS and Windows paths were only read from winit.
+	- Possible cause: Nothing reads `physical_key`. `encode_key` matches only ASCII letters.
+	- Origin: c6eaa043, 20260628. The 20260914 round turned down only Ctrl with a digit or `?`. Plausible.
+	- Sweep: `keys.rs` `Bindings::hotkey`, `input::hotkey_in`, the dialog and tab rename edit keys and the menu accelerators all key on `logical_key`.
+	- Notes:
+		- Code review 20261117 item 14.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Every reader of a key press looks at the character the layout types. The control codes, the hotkeys, the text box shortcuts, and the menu letters are all Latin, so a Cyrillic letter matched none of them.
+	- Actual fix: With Ctrl, Alt, or Super held, or a menu open, a key that types another script is read as the key at that place on a US keyboard. It's done once, where the press arrives. Plain typing, and every layout that types Latin letters, is unchanged.
+	- Decisions:
+		- 20261222: The place is read as US QWERTY, as kitty does. Someone who uses Dvorak and Russian gets QWERTY places under Russian, since winit doesn't give the other loaded layouts.
+		- 20261222: Latin letters such as u-umlaut don't fall back, unlike in kitty, where German Ctrl plus that key is Ctrl+[, an Escape. On BEPO a fallback would put a second Ctrl+T on the e-grave key.
+		- 20261222: Alt plus a letter falls back for the shell too, as in kitty and WezTerm. That goes past the wording here. Meta+f with a Cyrillic letter did nothing useful.
+		- 20261222: On Arabic, Ctrl+Shift+D sent Ctrl+] and now sends Ctrl+D. Ctrl+] is on its US key.
+		- 20261222: A hotkey the config file already has with a Cyrillic letter keeps working, since the press is tried as typed first.
+	- Note: A key that types an ASCII sign on such a layout, such as W on Hebrew, still doesn't send anything with Ctrl. That's 2026122200430782.
+	- Swept: All 4 key handlers, for the terminal window, Settings and About, the notices, and Find, get the key from the one place that was changed, `name_typed`. The hotkeys, `line_key`, the Settings text boxes and Alt letters, the Keys tab's capture, and the menu letters all read what it gives them. The macOS menu bar is the system's.
+	- Test case: dgywn `cicd/tests/layout/run.bash`, and the unit tests dgywd, dgywe, dgywf, dgywg, dgywh, dgywj, dgywk, dgywm, dgyx8, and dgyx9.
+	- Verified: 20261222, on X11 with a debug build. On ru, gr, il, and ara the C and D keys with Ctrl send `03 04`, and the C key alone types its own letter. On ru, Ctrl+Shift+F opens Find, and Alt+F then S opens Settings. German and Dvorak keep their own places.
+	- Verified: 20261222, with the fallback turned off, dgywn fails on all 4 of those layouts, and so do dgywd, dgywe, dgywg, dgywh, dgywk, and dgywm.
+	- Verified: clippy for Windows and macOS is clean. Neither one was run with such a layout.
+	- Verified: 20261222, on X11 with a debug build. With US and Russian both loaded, Ctrl+C works in each. On ru, Ctrl+C is the same with Caps Lock on. Find types Cyrillic and takes Ctrl+A, C, X, and V, a tab rename types Cyrillic and takes Ctrl+A and C, and a letter picks a row in an open menu. On gr, AltGr+E still types the euro sign.
+	- Verified: 20261222, dgyx8 fails with the fallback turned off, and dgyx9 with 2 keys swapped in the table. dgywn fails on its menu checks when an open menu no longer counts.
+	- Note: On Windows, Ctrl and the left Alt with a key that has an AltGr character, such as E on Greek, didn't send anything before, and now send ESC and the control code. The AltGr key itself still types the character. That's from reading winit, not from a run.
+	- Note: A letter key that types a sign with Shift, such as + on Lao, can still trigger another hotkey. That's 2026122201171231.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: reproduced, and its tests fail without the fix and pass with it.
+	- Closed: 20261222-010531
+	- Closed reason: Done
+
+- macOS: with XQuartz installed, every launch takes the Remote profile
+	- ID: 2026111713374916
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: XQuartz sets DISPLAY to a launchd socket path for every app. The remote check reads everything before the first `:` as a host, so every session gets the Remote profile, with no wallpaper and the plain look, and nothing says why.
+	- Expected behavior: DISPLAY is ignored on macOS, and a path-form DISPLAY reads as local everywhere.
+	- Reproduced: No, but it was traced. XQuartz's DISPLAY form is documented, but it wasn't tried here.
+	- Possible cause: `forwarded_display` runs on every non-Windows platform and treats a socket path as a host.
+	- Origin: 91ce68f0, 20260904, broadened by Code review 20260914 item F41. Confirmed by trace.
+	- Sweep: `profile.rs` ~189 is the only DISPLAY reader.
+	- Related IDs: Code review 20260914 F41, test dc6ff
+	- Notes:
+		- Code review 20261117 item 17.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- `forwarded_display` took a socket path before the colon for a host name, and it was asked on macOS, where windows never go through X.
+	- Actual fix: A DISPLAY that starts with a slash is local. On macOS DISPLAY isn't used at all.
+	- Decisions:
+		- 20261222: The VNC and xrdp variables are still read on macOS, since only DISPLAY was wrong there.
+	- Swept: `git grep DISPLAY` over source. `profile.rs` has the only reader.
+	- Branch: dec21-1-2026111713374916
+	- Test case: dgyz6 `a_socket_path_display_is_this_machine`. It failed before the fix. dc6ff still passes unchanged.
+	- Verified: 20261222. The test runs both the macOS rule and the other one on Linux. It wasn't tried on a Mac with XQuartz.
+	- Acceptance signoff: Self-closed: the test failed before the fix and passes after, and covers both platforms' rule.
+	- Closed: 20261222-021724
+	- Closed reason: Done
+
+- Windows: a shell whose path has an apostrophe is left out of the shell list
+	- ID: 2026111713374917
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: With a profile folder like `C:\Users\O'Brien`, pwsh from scoop, a per-user Python, nu, and others are found, then dropped. The command is stored unquoted, the splitter reads `'` as an opening quote to the end of the line, and the result doesn't name any program.
+	- Expected behavior: Every found shell is listed and runs, whatever its path contains.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `quoted()` wraps only on a space, while `shell_split` also gives meaning to quotes and backslashes. An unclosed quote isn't an error.
+	- Origin: 37bd34a0, 20260818. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `shells::command_line` uses the same space-only rule. `wsl.exe -d` names and the tab tip are safe.
+	- Notes:
+		- Code review 20261117 item 18.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The path was quoted only for a space, so the splitter took the apostrophe for an opening quote. Double quotes also lost a backslash from a network path with a space in it.
+	- Actual fix: `shell_quote` in cli.rs is the reverse of `shell_split`. The shell scan and `command_line` both use it.
+	- Decisions:
+		- 20261222: A path is put in single quotes when double ones would need a backslash, so `\\nas\my tools` stays readable in the list.
+		- 20261222: The login shell from `SHELL` and each line of `/etc/shells` is taken as one path and quoted too. A line there with words after the path isn't listed any more. It ran those words as arguments before.
+		- 20261222: A `$` or `%` in the path still drops the shell. That's in 2026122202173665.
+	- Swept: Every path the shell scan offers, and `command_line`. For a path inside PowerShell single quotes, every tracked .rs, .ps1, and .bash: 5 test scripts didn't double the apostrophe and do now. `open_argv` is a separate item.
+	- Branch: dec21-1-2026111713374916
+	- Test case: dgyz7 `a_command_line_splits_back_into_its_words` and dgyz8 `a_shell_under_an_awkward_folder_is_offered_and_runs`, both failing before the fix. dgyz9 `a_quoted_shell_command_survives_a_save`. dgyzg `a_shell_saved_in_another_spelling_stays_one_entry`, added after the fix. It fails with the old quoting put back.
+	- Verified: 20261222. The 3 tests pass on Linux. dgyz7 and dgyz9 use Windows paths. dgyz8 is unix only, and runs the same scan code. The PowerShell folder and cleanup tests failed from a folder with an apostrophe before, and pass there now. It wasn't tried on Windows.
+	- Verified: 20261222. A saved list with Windows and Unix paths, quoted the older way or by hand, keeps its entries, order, switches, and default shell through a scan. A launch with the login shell under a folder with an apostrophe lists it first, and a second launch leaves the list as it was. A shell typed without quotes there is 2026122202285307.
+	- Acceptance signoff: Self-closed: the tests failed before the fix and pass after.
+	- Closed: 20261222-021747
+	- Closed reason: Done
+
+- A sideways scroll is sent to mouse programs as a wheel-down, and pages the tab strip one way only
+	- ID: 2026112016030012
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A touchpad's sideways part, or a tilt wheel, arrives as its own event with no up or down. It's sent to tmux, vim and other mouse programs as a notch down, so a scroll up that drifts sideways mixes in downs. Over the tab strip, either direction pages the same way.
+	- Expected behavior: A sideways step isn't sent as up or down. The tab strip pages by its direction, or ignores it.
+	- Reproduced: No. Traced, with winit 0.30.13's event shapes.
+	- Possible cause: The wheel code treats any step that isn't up as down, with at least 1 notch.
+	- Origin: 7d69b5ae, 20260703. Not seen by an earlier round. Confirmed by trace.
+	- Notes:
+		- Code review 20261120 item 12.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The wheel code asked only whether a step was up. A step with no up or down counted as down, and as at least 1 notch. The empty events macOS sends as a swipe starts and ends counted too.
+	- Actual fix: `wheel_travel` in input.rs reads both directions of a wheel event. A sideways or empty one is no longer sent to the pane. The tab strip pages by whichever direction is larger.
+	- Decisions:
+		- 20261221: Left pages the strip toward the first tab, as up does. A sideways scroll isn't passed on to mouse programs as the sideways wheel buttons, since that would be a new feature.
+	- Swept: the wheel report, the arrow keys, the scrollback, and the tab strip in app.rs. The dialogs already read both directions.
+	- Branch: dec21
+	- Test case: dgyqh `a_sideways_scroll_is_not_a_step_down`, and dgyrm `cicd/tests/wheel/run.bash`, which sends sideways swipes and tilts to a real window. Both fail with the old rule and pass with the fix.
+	- Verified: 20261221, in a window on Wayland and X11. Sideways steps don't send anything to a mouse program or as arrow keys, and don't move the scrollback. Over the tab strip, left and right page opposite ways. The build before sent each sideways step as a down.
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after. The Mac check is in 2026122118102801.
+	- Closed: 20261221-224748
+	- Closed reason: Done
+
+- Small wheel and touchpad steps aren't added up, so mouse programs get too many reports and less gets none
+	- ID: 2026112016030013
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Each wheel event sends at least one whole notch to a mouse program. A hi-res wheel sends about 8 per detent, and a trackpad swipe sends dozens. In less or man, which get arrow keys for the wheel, each small step rounds to 0 and nothing scrolls. The backlog's mouse reporting item says one event per line.
+	- Expected behavior: Steps add up per window. Whole lines go out and the rest is kept, as the scrollback path already does.
+	- Reproduced: No. Traced through the wheel handler.
+	- Possible cause: The report and arrow key routes round each event on its own.
+	- Origin: 7d69b5ae, 20260703, and c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The wheel report, the arrow key route and the tab strip.
+	- Notes:
+		- Code review 20261120 item 13.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Prereq IDs: 2026112016030012
+	- Actual cause:
+		- The mouse report and the tab strip made each event at least 1 step. The arrow keys rounded each event, so one under half a line didn't send anything.
+	- Actual fix: `WheelSum` in input.rs adds the part steps up, one sum per window. Whole steps go out and the rest is kept. It starts over on a turn, over another pane, and when the wheel goes to something else.
+	- Decisions:
+		- 20261221: On macOS a plain mouse reports one slow notch as 0.1. It counts as a whole notch there, or a slow turn would take 10 notches to send one.
+		- 20261221: The strip moves one tab per step, so an event of 3 notches now moves it 3 tabs rather than 1.
+	- Swept: the wheel report, the arrow keys, and the tab strip all go through the sum. The scrollback keeps its own fraction, and starts the sum over. The dialogs scroll by the pixel and don't round.
+	- Branch: dec21
+	- Test case: dgyqj `small_wheel_steps_add_up_to_whole_ones` and dgyqk `part_steps_start_over_on_a_turn_or_a_move`, both failing with the old rounding put back. dgyqm `one_slow_notch_on_macos_is_a_whole_one`. dgyrm `cicd/tests/wheel/run.bash` checks the same in a real window, and 9 of its 14 checks fail on the build before the fix.
+	- Verified: 20261221, in a window. On Wayland, 120 pixels in 2-pixel steps on an 18-pixel line sent 6 reports, where the build before sent 60, and 6 arrow keys, where it sent none. On X11, single notches in turn over 2 panes, and across a change from arrow keys to the mouse and back, all arrived in the right place. Over 20,000 random runs of steps, no whole one was lost or repeated.
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests fail before the fix and pass after. The Mac check is in 2026122118102801.
+	- Closed: 20261221-224748
+	- Closed reason: Done
+	- 20261221: It uses the same wheel step function as 2026112016030012, so that one goes first.
+
+- install.bash fails where BusyBox wget is the only downloader
+	- ID: 2026121610101784
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261216-101017
+	- Opened by: CC
+	- Target OS: Linux
+	- Version and build: installer 1.3.4
+	- Target version: rc.1
+	- Steps to reproduce: As root on Alpine, or anything else with BusyBox and no curl, run `bash install.bash --yes`.
+	- Incorrect behavior: It stops with "couldn't read the release list", says to check the network, and prints BusyBox's usage text.
+	- Expected behavior: It installs with BusyBox wget, or says plainly that it needs curl or GNU wget.
+	- Reproduced: 20261216, as root in the `bash:3.2` image, which is Alpine with BusyBox and no curl. tuksnap's copy fails the same way, and it installed fine once curl was added.
+	- Possible cause: The wget calls pass `--content-on-error`, `--https-only`, and `--show-progress`, which only GNU wget has.
+	- Estimated effort: Low
+	- Sweep: Every project whose installer was copied from this one. tuksnap has it as 2026121610071000.
+	- Actual cause:
+		- The installer took any wget for GNU's. BusyBox's doesn't have those options, prints its usage text, and exits.
+	- Actual fix: `install.bash` asks the wget for `--https-only` before anything is fetched. One without it is refused, with a line to install curl or GNU wget. Installers 1.3.5.
+	- Decisions:
+		- 20261222: It's refused rather than supported. BusyBox's wget follows a redirect to plain http, takes a token only on the command line, and in some builds doesn't check certificates. The installer has always held downloads to https. If this is wrong, someone on a bare Alpine has to install curl first.
+		- 20261222: The check asks for the option rather than the name, so an old GNU wget without it is refused too, and any other wget that has it is taken.
+	- Swept: every wget call in install.bash. Nothing else in the repo that a user runs calls wget.
+	- Test case: dcbdz `cicd/tests/install/run.bash`, its "with only BusyBox wget" and "BusyBox's real wget" checks.
+	- Branch: dec21
+	- Verified: dcbdz's wget cases pass on bash 5 and in the `bash:3.2` image, with its own BusyBox wget. Of those, 4 failed on the old installer. GNU wget with no curl still installs, from a stand-in.
+	- Acceptance signoff: Self-closed: the item allows either result, and its test failed before the fix.
+	- Closed: 20261222-024655
+	- Closed reason: Done
+	- Commit: a65d09f1
+
+- After a paste is refused in Settings, the box is closed and the next key replaces its text
+	- ID: 2026122201365858
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-013658
+	- Opened by: CC
+	- Parent ID: 2026111713374928
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Once the notice for a paste that's too long is closed, the box still looks focused but isn't open. A second paste does nothing, and a typed character replaces the whole path.
+	- Expected behavior: The box is open again with the caret and selection where they were.
+	- Reproduced: 20261222, in the Background tab's File or folder box and in a unit test. Paste 300 characters, press Enter, then paste or type.
+	- Possible cause: `refuse_paste` closes the edit before it opens the notice, and `prompt_close` doesn't open it again.
+	- Origin: b618bb59. Confirmed. Findings row F26.
+	- Estimated effort: Low
+	- Actual cause:
+		- The possible cause was right.
+	- Actual fix: The notice keeps the open box aside, and puts it back when it closes, by OK, Enter, Space, or Escape.
+	- Verified: dgyy7 fails with the box not put back, and passes with the fix.
+	- Swept: The path, search, and shell boxes all go through `refuse_paste`. The theme name box says it in its own line and never closed. The other notice, about file types, comes from a button, so no box is open under it.
+	- Branch: dec21
+	- Test case: dgyy7 `a_refused_paste_leaves_the_box_open_where_it_was`
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261222-015227
+	- Closed reason: Done
+	- Commit: a65d09f1
 
 - Test folder cleanup can follow a link swapped in after its checks, and delete files outside the folder
 	- ID: 2026120908410009
@@ -8761,6 +8352,338 @@ Round target: rc.1
 	- Acceptance signoff: JC, 20261013.
 	- Closed: 20261013
 	- Closed reason: Moot
+
+- Automatic text color: the block cursor is fainter on a black background
+	- ID: 2026122200073453
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261222-000734
+	- Opened by: CC
+	- Parent ID: 2026122118173000
+	- Target version: rc.1
+	- Requirements: Keep the block cursor about as easy to see on a dark background as it was before the text was dimmed.
+	- Notes:
+		- Against black, the drawn cursor went from 2.54:1 to 1.99:1. The theme's own cursor is 2.28:1. It's still easy to find, only fainter.
+		- The cursor is placed the contrast floor below the text. Placing it from the text's lightness before the easing gives back 2.54:1. The text on it then has 5.0:1, down from 6.4:1, and an Oklab gap of 0.39 against the 0.45 floor.
+	- Against: The rule that text on the cursor clears the contrast floor, pinned by dcwvt and dgyv6. Both fail with that change.
+	- Origin: 74d00e9f, finding F20. Confirmed.
+	- Verified: 20261222, by calculation. With the text at its dimmed lightness and the block the floor below it, no cursor color of any hue gives more than about 2.13:1 on black, or 2.09:1 at the color strength used now.
+	- Test case: None, since nothing changed. dcwvt and dgyv6 pin the floor.
+	- Acceptance signoff: Self-closed: the contrast floor is a recorded rule, and it wins over a brighter cursor.
+	- Closed: 20261222-015227
+	- Closed reason: Won't fix
+	- Decisions:
+		- 20261222: The cursor stays at 1.99:1 on black. Only a brighter block gives the old contrast back, and that puts the text on it under the contrast floor.
+		- 20261222: The letter on the cursor doesn't get a color of its own. The themes design doc says it keeps its own color, and dcwvt and dgyv6 check the text color itself against the block. It would also stay brighter than its neighbors while the block fades or slides. If that's wrong, it's a small change to the drawing and those 2 tests.
+
+- X11: check a window on another desktop lets go under KWin
+	- ID: 2026120915501138
+	- Type: Task
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261209-155011
+	- Opened by: CC
+	- Related IDs: 2026120908410001, 2026120815261697
+	- Target OS: Linux
+	- Target version: rc.1
+	- Requirements: Under KWin on X11 with compositing on, a window on another virtual desktop logs "on another desktop" with SILK_IDLEDBG=1 and lets go after "Minutes when hidden". KWin keeps such windows mapped for thumbnails, so only the desktop number shows it, and SilkTerm trusts that number only when the window manager names itself KWin.
+	- Note: The KWin behavior is read from its source, not seen. No box here runs KWin on X11. A container with kwin_x11 on Xvfb may stand in.
+	- Test environment: kwin_x11 6.3.6 on Xvfb in a Debian 13 container, compositing on through OpenGL with software rendering, 2 desktops
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows, waits of 1 and 240 minutes. A window sent to the second desktop stayed mapped, logged "on another desktop", and let go 60 s later. Brought back, it logged "seen again" and took its device back. A window left on the current desktop kept its device past 80 s. Once the current desktop was switched away from it, it stayed mapped, logged "on another desktop", let go 61 s later, and took its device back once switched back. A minimized window let go at 60 s.
+		- Control: a build with the KWin name check made to never match failed 4 of those checks. Neither window on another desktop let go.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs kwin_x11 in an image of its own, about 1.1 GB, and takes about 3 minutes, as with 2026120816385516. The check is `kwinx11/run.bash` in the private tools folder.
+	- Note: 20261209, KWin 6.3 here unmapped a minimized window, so it logs "unmapped, as on another desktop" rather than "minimized". It lets go on time either way.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `kwinx11/run.bash`, 11 checks, by hand.
+	- Branch: dec10-2026120915501138
+	- Acceptance signoff: Self-closed: every case the item names passed under KWin with the stand-in it names, and the control failed. No code changed.
+	- Closed: 20261209-184200
+	- Closed reason: Done
+
+- Wayland: check a hidden window lets go on GNOME and KDE
+	- ID: 2026120816385516
+	- Type: Task
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-163855
+	- Opened by: CC
+	- Parent ID: 2026120815261697
+	- Target OS: Linux
+	- Target version: rc.1
+	- Requirements:
+		- On a compositor with xdg-shell 6, such as GNOME 45 or later or Plasma 6, a window minimized, on another workspace, or behind the lock screen logs "occluded, as the desktop says" with SILK_IDLEDBG=1, and lets go after "Minutes when hidden".
+	- Note: sway 1.10.1 on b23 offers xdg_wm_base 5, so it never sends suspended. A headless mutter in a container may stand in.
+	- Test environment: headless gnome-shell 49.10 (mutter 49.8) and kwin_wayland 6.7.6 with its virtual backend, in a Fedora 43 container, with software rendering
+	- Verified: 20261209, with the round branch's debug build, 3 printing windows per desktop, waits of 1 and 240 minutes. On both GNOME and KDE, a minimized window and one moved to the second workspace each logged "occluded, as the desktop says" within 3 to 6 s and let go 60 s after it. Brought back, each logged "no longer occluded" and took its device back. A window left on screen stayed unoccluded until the screen was locked, then logged it and let go 60 s later. On GNOME the check made the shell's own lock screen, since with no display manager the shell doesn't make one.
+	- Decisions:
+		- 20261209: Not added to the pipeline. It needs gnome-shell and KWin in an image of their own, about 630 MB, and takes about 3 minutes per desktop, which is past what a full run may add. The check is `wlsuspend/run.bash` in the private tools folder.
+	- Test case: none in the pipeline, per Decisions. The private tools folder's `wlsuspend/run.bash`, 11 checks per desktop, by hand.
+	- Branch: dec9-2026120816385516
+	- Acceptance signoff: Self-closed: every case the item names passed on both desktops, with the stand-in it names. No code changed.
+	- Closed: 20261209-170304
+	- Closed reason: Done
+
+- Release notes: downloads table at the top, under `## Downloads`
+	- ID: 2026120818220132
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-182201
+	- Opened by: JC
+	- Related IDs: 2026120816594834
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Going forward, put the download table at the top, under `## Downloads` in the release notes.
+	- Decisions:
+		- 20261209: The changelog section moves to the end, under a new `## Changes` heading. Without it the changelog's own `### Added` and `### Notes` read as parts of Downloads. Questions has a `Check:` entry for it.
+		- 20261209: The other downloads, checksums, build and README lines stay with the table, in that order, before the changes.
+	- Progress log:
+		- 20261209: The private release copies the public notes, so its release test now looks for the table first and the changes last too (silkterm-private ded5ab3).
+	- Verified: 20261209, the release notes test passes, and 8 of its checks fail against the old script. silkterm-private's release test passes with the new script. The backlog quick run passes.
+	- Swept: release.bash is the only public caller, and silkterm-private's release.bash the only other one. design.md's Delivery line now says the table comes first.
+	- Branch: dec9-2026120818220132
+	- Commit: 9c60b7d9
+	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline. silkterm-private's dgc5c checks the same order.
+	- Acceptance signoff: Self-closed: the test checks the order, and a by-hand check needs a real release.
+	- Closed: 20261209-171500
+	- Closed reason: Done
+
+- Release notes: downloads table at the bottom, with a row per OS and Linux flavor
+	- ID: 2026120816594834
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-165948
+	- Opened by: JC
+	- Assigned to: CC
+	- Related IDs: 2026100408214205
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Note going forward: Add a table at the bottom of the release notes:
+			- Rows: OS and flavor (e.g. Windows, macOS, Linux - Debian/Ubuntu flavor, Linux - Redhat/Fedora flavor, Linux - any, etc.)
+			- Columns: Architecture
+	- Decisions:
+		- 20261208: No macOS row, the same as the 20261004 item. The release has no macOS download.
+		- 20261208: The table has a "Downloads" heading, so it doesn't read as part of the changelog's last section.
+	- Progress log:
+		- 20261208: The table moved from the middle of the notes to the end. Rows are Windows, Linux - Debian/Ubuntu, Linux - Red Hat/Fedora, and Linux - any. Columns are x86_64 and ARM64.
+		- 20261208: A file can be given as a URL, which is linked as it is, and a caller can add rows to the table.
+	- Verified: 20261208, the release notes test passes, and 23 of its checks fail against the old script.
+	- Branch: relnotes
+	- Commit: e6353b7
+	- Test case: ddgbk, `cicd/tests/release-notes/run.bash`, in the pipeline.
+	- Acceptance signoff: Self-closed: the test checks the table, and a by-hand check needs a real release.
+	- Closed: 20261208-165948
+	- Closed reason: Done
+
+- CICD: build ARM64 only under `--long`, and when backlog work needs it
+	- ID: 2026120816441000
+	- Type: Task
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261208-164410
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: Linux, Windows
+	- Target version: rc.1
+	- Requirements:
+		- Going forward, only build ARM64 versions with `cicd.bash --long` and equivalents, and as needed for backlog work - but not bare `cicd.bash`. Make script and/or code changes necessary, and fake tests if necessary, but don't run through whole builds to validate so that this request doesn't take too long.
+	- Actual fix: `cicd.bash` builds and packages ARM64 only under `--long`, `--slow`, or the new `--arm`, which is for backlog work that needs it. `--no-arm` still drops them, under `--long` too, and the last of `--arm`, `--no-arm`, and `--quick` wins. `cicd-win.ps1` does the same with `-Long` and `-Arm`, and `-Wsl` hands `--arm` on. The plan says what adds them. `release.bash` refuses a release whose ARM64 binaries are missing, since a plain full run no longer builds them. build.md says so.
+	- Decisions:
+		- 20261208: `--merge-gate` and `--backlog-run-full` follow the default run, so they leave ARM64 out unless `--long` or `--arm` is given.
+	- Verified: 20261208. The flag tests for cicd.bash, cicd-win.ps1, the release check, packaging, and the container pass, and the new default was broken on purpose to see them fail. Each flag mix was planned with `--list`. No build was run, as asked.
+	- Branch: arm-opt-in
+	- Acceptance signoff: Self-closed: the flag and plan tests cover each mix, and no build path changed.
+	- Closed: 20261208-170500
+	- Closed reason: Done
+
+- Demo: the cursor should go to 50% width when the cursor size and animation change
+	- ID: 2026092812581720
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20260928-125817
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- When changing the cursor size and animation, change to 50% width.
+	- Progress log:
+		- 20261022: The cursor scene now goes from the full block to a 50% wide one, with the phase animation, in place of the 25% bar. `cursor.size.width` is a percent of the cell. `script.txt` says the same. The gif isn't re-recorded, per the decision below.
+		- Verified: the demo test drives the cursor scene and finds width 50 and the phase animation. It failed with the old 25, and passes now. The Python lint is clean on both files.
+		- Swept: `script.txt`, the recorder's config comment, scene comment and history, and the docs. Only the cursor scene sets the width on camera. The starting config still has the 100 block.
+		- 20261023: The demo recorder test (dcrxy) passed in the full run at 2da75a7.
+		- 20261126: The gif was recorded again for beta4. Its cursor scene goes from the block to a half-width bar, with the phase animation.
+	- Decisions:
+		- 20260928: Held for the release, with the other demo recorder change.
+	- Branch: rnd1022
+	- Test case: `cicd/tests/demo/run.py`, "the cursor scene narrows the cursor to half width".
+	- Acceptance signoff: Self-closed: the beta4 gif shows the cursor at half width.
+	- Closed: 20261126-104500
+	- Closed reason: Done
+
+- Settings, Keyboard tab: when a key mapping already exists, clear the other one that the new one conflicts with
+	- ID: 2026112316112356
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261123-161123
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- Settings/Keyboard tab: When a key mapping already exists, clear the other one that the new one conflicts with.
+	- Notes:
+		- Pre-next-cut.
+	- Progress log:
+		- 20261125: A chord pressed on the Keys tab now comes off any other hotkey that has it, by default as well as set. That hotkey is saved with what it has left, or "none" when nothing is left, and its row says where the chord went. Before this, a chord another hotkey had only by default was left for the launch to take, so the file kept the clash and every launch reported it.
+	- Decisions:
+		- 20261125: This replaces the 20261003 decision on 2026100307252506 that a chord another hotkey has by default is taken from it the way the file takes it.
+		- 20261125: Only the chord comes off. A hotkey with 2 chords by default, such as Close tab with Ctrl+Shift+W and Ctrl+F4, keeps the other one.
+		- 20261125: Reverting the row that took a chord doesn't give the chord back. The row that lost it keeps its new value until its own revert arrow is used. This was already so for a chord taken from a set value.
+		- 20261125: A clash already in the file is still shown on both rows when Settings opens, and the next press of that chord settles it.
+	- Swept: `set_hotkey` is the only place the dialog changes a hotkey. Its other callers in tests set chords nothing else has. The uiux style guide's Keys tab line was updated. design.md and the split panes design don't describe a clash.
+	- Verified: The quick gate passed in all 5 areas. dfsn8 failed with the old lookup put back, and passes with the fix.
+	- Branch: nov25-2026112316112356
+	- Commit: 359bc391
+	- Test case: `a_pressed_chord_comes_off_a_hotkey_that_had_it_by_default` (dfsn8).
+		- 20261125: `a_chord_another_hotkey_had_is_said_on_both_rows` (ddev1): the Close pane note goes from "took Ctrl+Shift+W from Close tab" to none, and Close tab is no longer at its default. The old asserts are commented out beside the new ones.
+		- 20261125: `a_hotkey_set_in_settings_saves_as_a_hand_edit_would` (ddev4): the saved file has 2 hotkey lines on Linux, not 1, since close_tab is saved with Ctrl+F4. The hand edit and the revert cover both lines.
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its test failed before and passes after.
+	- Closed: 20261125-133534
+	- Closed reason: Done
+
+- macOS: Create a setting to use Option as Meta in the terminal
+	- ID: 2026111715155480
+	- Type: Feature
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261117-151554
+	- Opened by: CC
+	- Parent ID: 2026111713374903
+	- Target OS: macOS
+	- Target version: rc.1
+	- Requirements: A setting, off by default, that makes Option send ESC plus the plain key, as Terminal.app's "Use Option as Meta key" does. With it off, Option types the character it composes. It can be left only, right only, or both, as iTerm2 and alacritty offer. It applies to open windows when changed.
+	- Note: Since the parent's fix, Option+letter on a Mac doesn't send Meta at all, so a Meta binding in emacs or readline needs this setting.
+	- Note: winit's `with_option_as_alt` and `set_option_as_alt` make it report the plain key with Alt held. `encode_key` then has to add the ESC again, which its `mac` flag turns off today.
+	- Progress log:
+		- 20261118: `keys.option_as_meta` in the config file takes off, left, right, or both. Use as Meta under a new Option key group on the Keys tab sets it, in the Mac build only. A window sets winit's Option as Alt from it at launch and again whenever the setting changes, from Settings, Reload config, or another window's save. The key encoder adds the ESC back for a press winit hands over as the plain key.
+		- 20261118: The Settings row needed a Mac-only row flag, `macos:`, kept by test builds the way `windows:` rows are.
+		- 20261118: The b26 key check is in the private tools folder as b26_optmeta.bash. It sends left and right Option+f as CGEvents with the side's device flag, under Left, then Off, then Both, each read live through `silkterm --reload-settings` from the window's own shell. The hosted mac.yml run 44372722100 on 81d86b94 ran dffm4 to dffm7.
+		- 20261118: Verified: hosted mac.yml run 44372722100 on nov18 (81d86b94) passed, 1490 tests, 0 failed, 0 filtered, so dffm4 to dffm7 ran and passed on macOS arm64. Only the b26 key check is left.
+		- 20261118: Renamed, as JC approved: `keys.option_as_alt` in the config file, the same name alacritty, kitty and Ghostty use. On the Keys tab the row is Option key, with Types special characters, Left acts as Alt, Right acts as Alt, and Both act as Alt, under a Keyboard heading. Most Mac users don't know the word Meta.
+		- 20261118: dffm7's pinned labels changed with the rename: the heading from Option key to Keyboard, and the choices from Off, Left, Right, Both to the 4 new ones. Its other checks are as they were.
+		- 20261118: Verified: the quick gate (fmt, clippy, tests, docs) passed after the rename, 1513 tests with dffm4 to dffm7, and clippy for aarch64-apple-darwin is clean.
+	- Decisions:
+		- 20261118: The setting is under `keys:` in the file, beside the hotkeys, even though it isn't a hotkey. The hotkey reader only looks at hotkey names, so it isn't flagged.
+		- 20261118: Whether a press is Meta is judged the way winit judges whether to hand over the plain key, which is a named side held with no Ctrl or Command. So the ESC and the plain key always come together. With Ctrl, Option keeps its ESC either way, as before.
+		- 20261118: The Option key group goes first on the Keys tab, so it isn't lost under the hotkey list.
+		- 20261118: With Meta on, Option on that side types the plain key in a tab rename too, as winit hands it over for the whole window. iTerm2 does the same.
+	- Test case: `option_as_alt_sends_esc_for_the_side_it_names` (dffm4), `option_as_alt_reads_from_the_file_and_defaults_off` (dffm5), `the_option_key_group_leaves_every_build_but_the_mac` (dffm6), and `the_option_as_alt_pick_is_the_setting_under_keys` (dffm7). dffm4 and dffm5 fail with the side check or the file path broken.
+		- 20261118: `only_software_rendering_leaves_the_macos_build` (ddkm1) and `the_windows_rows_leave_every_other_build` (ddamq) pass the new Mac-row argument. ddkm1's last check now says a test build keeps every row, since the Windows build no longer does.
+	- Swept: the one `encode` caller in `app.rs`, and the window attributes, which only the terminal window sets. The Settings dialog's own windows don't take shell keys.
+	- Verified: The unit suite on Linux, 1516 tests, and the quick gate. clippy for macOS and Windows is clean. None of it ran on a Mac.
+		- 20261119: On b26 at 2a97eb46, release build, US layout, reading the bytes the shell got. With Left acts as Alt, left Option+f sent ESC f and right Option+f typed "ƒ". Set to Types special characters through `--reload-settings`, both sides typed "ƒ". With Both act as Alt, both sent ESC f. It was the same window the whole time.
+		- 20261210: Verified: `b26_optmeta.bash` on b26 at dev ada51c23, release build, macOS 15.8.3, US layout, all 6 checks passed. Left: `1b 66` then `c6 92`. Off: `c6 92` on both sides. Both: `1b 66` on both sides. The settings changed in one running window.
+	- Branch: nov18-2026111715155480
+	- Commit: a162ca4d, df3b970e
+	- Acceptance signoff: Self-closed: passed on b26 for each side and each choice, with the setting changed in a running window.
+	- Closed: 20261119-171500
+	- Closed reason: Done
+
+- Tab labels and the window title are worked out again on every frame
+	- ID: 2026111623500001
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- Each frame copies every tab's title, command, and folder only to compare them with the last frame's, and builds the window title's parts before finding it unchanged.
+		- Work them out only when a tab's facts or a title input changed.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: The tab labels and the window title are done. A tab's facts are lent from its pane and compared where they are, and copied only when one moved. The window title is built only when what follows the app name, or the note after it, changed. The app name and dogfood part is worked out once.
+		- 20261117: At rest, in ddkre's window (2 tabs, 3 panes), the window thread went from 166 allocations per frame to 145, the same in a second pair of runs. A drag went from 325 to 328 per frame down to 304 to 306.
+		- 20261117: The tip and rating banner part of the detail is in child 2026111708444862, Done.
+	- Decisions:
+		- 20261117: The window title's source is now worked out without reading the tab's label, by `suffix_from`, so the caller can borrow it. The old `window_suffix` stays, test-only, so its tests run unchanged.
+		- 20261117: The tip and banner part went to a child. Their lines pass through 3 layout functions and the whole render, the per-line shaping costs more than the copy, and no window test puts a tip up to measure.
+	- Verified: 20261117. Both new tests fail with the old copy-then-compare and build-then-compare put back, and pass with the fix. The quick run passed in all 5 areas. Clippy for Windows is clean. It wasn't run on Windows, where the task probe's code path is the same as before.
+	- Swept: Every caller of `tab_facts`, `task()`, and `title_prefix`. The tab tip reads the lent facts too. The tip and the banner are in the child.
+	- Branch: nov17-2026111623500001
+	- Commit: 172c03df
+	- Test case: `idle_frames_copy_no_tab_facts` (dfe46), no allocations over 240 idle frames. `an_unchanged_window_title_builds_nothing` (dfe45), no allocations over 240 frames with the title unchanged, and a new title for each part that moves. ddkre's figures above.
+	- Acceptance signoff: Self-closed: its last child, 2026111708444862, closed.
+	- Closed: 20261117-093908
+	- Closed reason: Done
+
+- Settings: tips, labels, and search results are built again on every frame or pointer move
+	- ID: 2026111623500002
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- A pointer move over the dialog builds a row's whole tip text only to learn whether there is one.
+		- Each frame copies every label into a new string, and rebuilds each visible search result's heading trail.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: It was measured as heap allocations on the test thread, in a debug build, with the default dialog on the General tab. A sweep of 360 pointer spots, 141 of them over a tip, went from 2159 to 1. One frame's text went from 148 to 91 for 69 items. One frame's text with "size" typed in the search box went from 105 to 24.
+		- 20261117: Done: finding the tip under the pointer names it without building its words. The words are built only for a frame that draws the tip. A row's words are built to decide only when it has no help of its own.
+		- 20261117: Done: the dialog's text items borrow the fixed words (labels, tab titles, captions, icons, fixed options) rather than copying them each frame.
+		- 20261117: Done: each search result's line and marks are worked out once per query, rather than once per frame.
+		- 20261117: Done: the hotkey check that runs for every key of every row each frame turns away a key that isn't a hotkey before it walks the rows.
+	- Decisions:
+		- 20261117: A search result's line is still copied into its text item each frame, since a text item can only borrow fixed words. That copy is one string and one list per shown result, where the old path rebuilt the whole trail.
+		- 20261117: The theme list that `choices` builds per call is left alone, since the frame path doesn't call it at rest. So is `shell_cols`, which is a few sums without any allocation.
+	- Swept: every `TextItem` builder in `settings_ui.rs`, `picker.rs`, `prompt.rs` and `search.rs`. Every caller of `hover_tip`, now test only, and of `tip_under` in `dialog.rs`. Every caller of `dd_closed_label`, which now returns borrowed text for a fixed option. Every caller of `hotkey_for_key`.
+	- Verified: the quick gate passed in all 5 areas. Each new test failed with its part of the change undone (282 tip words built in the sweep, a label copied, 9 result lines worked out again) and passes with it.
+	- Branch: nov17-2026111623500002
+	- Commit: cd8c3861
+	- Test case: `only_a_drawn_tip_builds_its_words` (dfe4h), `a_frame_borrows_the_fixed_words` (dfe4j), `a_frame_reuses_the_result_lines` (dfe4k). The older `a_dialog_frame_looks_up_the_tip_once` (ddgh4) still passes.
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests failed before and pass after.
+	- Closed: 20261117-085922
+	- Closed reason: Done
+
+- Window moves and resizes on Linux open a new X server connection for each question they ask
+	- ID: 2026111623500003
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Avg
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target OS: Linux
+	- Test environment: Xvfb with xfwm4; headless sway with Xwayland for herdback
+	- Target version: rc.1
+	- Requirements:
+		- Several monitor and button queries run per resize or move event, and each one connects to the X server again.
+		- Keep one connection per window.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: It was measured on Xvfb under xfwm4, with per-monitor sizes on, as the number of X server connects the process made. Before: 3 per move (layout, button held, monitor under the window), 1 per resize, 17 at launch. After: 0 per move, 0 per resize, 12 at launch.
+	- Decisions:
+		- 20261117: The window's state owns the connection, made at the first read and dropped with the window. A read that fails drops it, and the next read connects again, so a server that comes back is picked up.
+		- 20261117: The XWAYLAND check and the 2 fullscreen atoms are looked up once per connection. The atoms are kept only once a window manager has made both.
+		- 20261117: The monitor list is still read from the server each time, since it changes without telling a connection that never asks for events. Its RandR requests now go out together before the replies are read.
+		- 20261117: Events the server sends every client unasked are read off and dropped after each read, so they can't pile up on a connection that stays open as long as the window.
+		- 20261117: Item 2026100314050005 had left this alone as small. This item asks for it, so it's done here.
+	- Swept: every `x11rb::connect` in the source. The KDE blur hint and the initial window state (app.rs) run at startup or on a toggle. The transient-for hints, restack and work area (dialog.rs) run when a dialog opens or is activated. The GLX error hook and MIT-SHM check (gfx.rs) run at startup. None runs per move or resize.
+	- Verified: 20261117. dfe50 and dfe51 pass, and both fail with the connection dropped after every read. herdback (deqx1) passes all 20 checks and startsize (ddg81) passes, on the new build. Format, clippy and the unit tests (1477) passed in the quick gate. Clippy is clean for the Windows and macOS targets.
+	- Branch: nov17-2026111623500003
+	- Commit: 903fee6c
+	- Test case: `one_x_connection_per_window` (dfe50), `a_failed_x_read_reconnects` (dfe51)
+	- Acceptance signoff: Self-closed: the change does what the item asked, measured before and after, and its tests fail with the keeping broken.
+	- Closed: 20261117-091811
+	- Closed reason: Done
 
 - Bring the knobs copy up to tukzmon's
 	- ID: 2026120307181801
@@ -12130,6 +12053,942 @@ Round target: rc.1
 	- Closed: 20261013-123307
 	- Closed reason: Moot
 
+- A cicd GUI step left its Xvfb on :99 running after the run ended
+	- ID: 2026120918044456
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-180444
+	- Opened by:
+	- Target OS: Linux
+	- Target version: rc.1
+	- Incorrect behavior: An Xvfb on :99 started on 12-08 15:36 from the repo by `gui-headless.bash` was still running on 12-09 with parent pid 1. Its owner file named pid 116313, which had exited. :99 is also camhauler's display, so a leftover there blocks another project.
+	- Expected behavior: A run that starts an Xvfb stops it when the run ends, also when the run fails or is stopped.
+	- Reproduced: No. Found by a round's setup check on 20261209. The Xvfb was stopped by hand.
+	- Possible cause: The step that called `gui-headless.bash start` never reached its stop, or no trap stops it. `gui-headless.bash` also defaults to :99, though the project uses :98.
+	- Actual cause:
+		- A `gui-headless.bash` server lived until someone ran its stop. Nothing stopped it when the run that started it was killed, or when it was started from a shell that then exited.
+		- Every pipeline caller passes :98, so the :99 one came from a start without `CICD_HEADLESS_DISPLAY`, most likely by hand. Its owner started a moment before the server, which fits a one-off shell more than a test script. This is inferred from the leftover pid and owner files, not seen.
+		- The profiler stage in `cicd.bash` stopped its display only after the app ran. Its EXIT trap didn't, and a background server in a script ignores Ctrl+C, so a run stopped there left the Xvfb or headless sway behind.
+	- Actual fix:
+		- `gui-headless.bash start` leaves a detached watcher that stops the session once its owner exits, also after a kill -9. It leaves alone a session that was stopped or taken over since. `start --keep` opts out for a start by hand, which is then stopped by hand.
+		- The default display is :98.
+		- `cicd.bash` stops the profiler's display from its EXIT trap too.
+		- `win-unlock.bash` sets its trap before it starts its Xvfb. `demo-video.py` cleans up on SIGTERM and SIGHUP as well as Ctrl+C.
+	- Decisions:
+		- 20261209: The watcher ties the server to its owner rather than to a time limit, so a long run keeps it and a dead one never does. A start by hand that should outlive its shell now needs `--keep`.
+	- Swept:
+		- The 18 test scripts that call `gui-headless.bash` all pass :98 and stop it from an EXIT trap, which bash runs on Ctrl+C, TERM and HUP (checked). The watcher covers a kill -9 for all of them.
+		- Scripts that start their own server stop it from an EXIT trap set before the start: herdback, monwl, wlclip, dlgwl, devlost, monwake, oversize, swnoshm, mem-per-window, sizebench-run and termbench-run. win-unlock was the one set after, and is fixed. dpirand's Python handles SIGTERM. demo-video's didn't, and is fixed.
+		- Left: a script that starts its own server directly still leaves it after a kill -9, since only `gui-headless.bash` has a watcher.
+	- Test case: dcbdz `cicd/tests/install/run.bash`, the rig's display checks: a run that ends without its stop, a killed run, and `start --keep`. The 2 "goes with it" checks failed on the old script and pass on the fix.
+	- Branch: dec10-2026120918044456
+	- Commit: 8f88dc52
+	- Acceptance signoff: Self-closed: the test fails before and passes after.
+	- Closed: 20261209-183000
+	- Closed reason: Done
+
+- Adopting an old config can replace a config written at the new place meanwhile
+	- ID: 2026120916322716
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-163227
+	- Opened by: CC
+	- Related IDs: 2026111914450006
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: `adopt_config_with` in `config.rs` checks that the native config is missing, then renames the old file onto it. A config another launch writes there in between is replaced.
+	- Expected behavior: The move never replaces a file at the native name.
+	- Reproduced: 20261209, with a seam between the check and the move. A config written at the native name there was replaced by the old one.
+	- Possible cause: A rename replaces whatever is at its target. An empty claim at the name, as `backup_aside` now uses, would be read as a config there. A rename that refuses to replace is per platform: `renameat2` with `RENAME_NOREPLACE`, `renamex_np` with `RENAME_EXCL`, and `MoveFileExW` without the replace flag.
+	- Actual cause: The native name was checked free and the old config was then renamed onto it, and a rename replaces whatever is there.
+	- Decisions:
+		- 20261209: A hard link to the native name, then removing the old name, rather than a rename that refuses to replace. A hard link never replaces its target on any platform, and `write_new_file` already uses it that way. A filesystem with no hard links, or a move across volumes, takes the existing copy path, which never replaces a file either.
+		- 20261209: A crash between the link and the remove leaves the same file under both names. The next launch uses the native one and says the old one is being ignored, as it does for any 2 configs.
+	- Actual fix: The old config is hard linked to the native name and then removed. When something is already there, the link fails, and the launch keeps that file and says the old one is being ignored.
+	- Swept: The only other rename onto a name checked free in config.rs is `move_to_free_name`, which `backup_aside` and `keep_beta1_config` go through, fixed with a claim in 2026111914450006. `write_new_file` and `copy_whole` already link or create new.
+	- Verified: 20261209. dgdmg fails with the old rename and passes with the fix. dfeh1, the quick gate in all 5 areas (1557 unit tests), and clippy for Windows and macOS pass. The tests ran on Linux only, and the code has no platform branch.
+	- Branch: dec10-2026120916322716
+	- Commit: 12866baf
+	- Test case: dgdmg `adopting_an_old_config_never_replaces_one_written_meanwhile`, new.
+	- Acceptance signoff: Self-closed: reproduced by a test that fails before the fix and passes after.
+	- Closed: 20261209-183041
+	- Closed reason: Done
+
+- Setting a value back to its default in Settings drops the comment at the end of its line
+	- ID: 2026120908410005
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A value set to its default stores nothing now, and the save puts the template's line in place of the user's. A note after the value, such as `margin: 12.0  # wide for the projector`, is gone.
+	- Expected behavior: design.md says user comments survive a save. Before the knobs update the value was set in place, which kept the note.
+	- Reproduced: No. Traced through `put_own`, `write_model`, and `reverted_text`. `shcl set` on a copy keeps the note, as the old path did.
+	- Origin: 470e76eb, 20261128. Not seen by an earlier round. The revert arrow already did this, and the knobs update spread it to every edit. Confirmed by trace.
+	- Sweep: `disabled_text` comments the line out and keeps the note.
+	- Decisions:
+		- 20261209: rc.1, since it loses text the user wrote, by the 20261117 rule.
+		- 20261209: The template's line, with the note after it, rather than the default value set in place. A value set in place would pin today's default, which the knobs update stopped storing on purpose.
+	- Notes:
+		- Code review 20261209 item 5.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. `reverted_text` put the template's line in place of the value's whole line, note included, and dropped the line outright when the template's commented line was already beside it.
+	- Actual fix: A note after the value is kept after the template's line. A value with a note keeps its line even beside the template's own, so 2 commented lines can stand for one setting. The template's own trailing comment, such as `## Default`, isn't taken for a note.
+	- Swept: `disabled_text` keeps the note. `refresh_superseded_default` leaves a line with a note alone. The 2.x and pre-nesting rebuild drops an old trailing note on purpose, since the template's comments describe the setting there. `with_setting_value` keeps it.
+	- Verified: dgdfx and dgdfy failed with the note ignored and pass with the fix. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfx `a_value_set_back_to_its_default_keeps_its_note`, and dgdfy `a_save_at_the_default_keeps_the_values_note` through a save.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261209-161327
+	- Closed reason: Done
+
+- A new shell whose key the settings file already has replaces that entry
+	- ID: 2026120908410006
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261209-084100
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Related IDs: 2026112016030006
+	- Incorrect behavior: Another window saves a new shell after this one loaded. This one then adds a shell that gets the same key, and its save writes over the other window's entry. A hand-typed entry that didn't load, such as one with no command, is merged into and loses its comment.
+	- Expected behavior: By the decision on 2026112016030006 for themes, a new entry takes a key that's free in the file at save time. The `shells_to_save` comment says another window's new entry stays.
+	- Reproduced: No. Traced with 2 windows that each add a "Python" shell.
+	- Possible cause: `shells_to_save` treats an entry found in the file, but not in what was loaded, as the same entry.
+	- Origin: c6d68c11. A gap in the sweep of 2026112016030006, whose Swept row says the shell list already merges against the file. Confirmed by trace.
+	- Decisions:
+		- 20261209: rc.1, since it loses a saved shell, by the 20261117 rule.
+		- 20261209: A new entry with the same command as the file's entry under its key is the same shell, as when 2 windows' scans find one program, so it keeps the file's copy rather than adding a second. dd5fn pins that.
+		- 20261209: A save from the background scan, outside Settings, doesn't read the file again after a moved key. The window has the right list after the next peer notice or launch, and the scan's duplicate check drops a second copy of one program.
+	- Notes:
+		- Code review 20261209 item 6.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. A new entry's key was checked only against the list the window loaded, so the save merged it into the file's entry of that key. A block with no command wasn't read at all.
+	- Actual fix: `shells_to_save` checks a new entry's key against every block in the file at save time, and moves it to the next free one, such as `python_2`, the way the list numbers a second shell of one name. The window and an open Settings dialog read the file again after a save that moved a key, through the flag themes already use.
+	- Swept: Themes use `theme::free_slug` the same way since 685388af. Monitor sizes are keyed by the monitor, so a shared key is the same monitor. Hotkeys have fixed keys.
+	- Verified: dgdfw failed with the key check taken out, where the other window's Python was written over, and passes with the fix. dd5fn still passes. The backlog quick run passes in all 5 areas.
+	- Branch: dec9-2026120908410002
+	- Commit: fbe120be
+	- Test case: dgdfw `a_new_shell_keeps_off_a_key_the_file_already_has`.
+	- Acceptance signoff: Self-closed: the intent was clear, and its test failed before the fix and passes after.
+	- Closed: 20261209-161327
+	- Closed reason: Done
+
+- Windows: the `savenotice` scenario no longer gets a refused save, so its notice never comes up
+	- ID: 2026112612100000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261126-121000
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: `savenotice` (dct88) fails "a message box came up for the refused save" on vm925w, twice in a row, on the beta4 build.
+	- Reproduced: 20261126, on vm925w. On Linux the same file, with or without a Format line, is filled from the template at launch. The unreadable line and both `shells:` blocks are kept, and the save goes through.
+	- Possible cause: Since the 11-19 template work, a save beside an unreadable line keeps it rather than refusing. The scenario's file no longer leads to a refused save. The notice may still work for a save that is refused some other way.
+	- 20261126: JC asked for it fixed before beta4.
+	- Actual cause: A save beside the doubled `shells:` block keeps the lines now, so the scenario's file never had a refused save. With a save that is still refused, a second fault showed: the notice named the line where the early launch save found it. The launch then fills in the missing settings, so the file had that line 317 lines further down.
+	- Actual fix: The scenario's file has the old `shell.default` and a second `shell:` block with the unreadable line. Moving the old default into the shell list is refused there, as `an_old_default_shell_waits_for_a_save_that_can_happen` already shows. The notice reads the lines from the file as it is when it goes up, and says nothing if the file reads clean by then.
+	- Expected behavior: The scenario sets up a save that is still refused, and sees the notice. If no save can be refused any more, the notice and its scenario go.
+	- Notes:
+		- b29w's console has been locked in recent full runs, so the scenario skipped there and this went unseen.
+		- Nothing is lost: the line stays in the file.
+	- Verified: 20261126 on vm925w, `savenotice` with a Windows build of this tree: the box names line 328, where the file has it. With the beta4 exe the box came up naming line 11. The unit tests, clippy, and the quick run's 5 areas pass.
+	- Swept: `take_refusal` is the one way the window gets a refusal, so every notice reads the file again.
+	- Test case: dfv0a `a_refusal_names_the_line_where_the_file_has_it_now`, which fails without the fix. `cicd/tests/wingui/savenotice.ps1` (dct88), by hand on vm925w: `cicd/tests/wingui/run.bash --host vm925w savenotice`.
+	- Branch: savenotice2
+	- Acceptance signoff: Self-closed: the scenario passes on vm925w, and the new test fails without the fix.
+	- Closed: 20261126-123500
+	- Closed reason: Done
+
+- Miri: white text on white counts as dark on light
+	- ID: 2026112808150000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261128-081500
+	- Opened by: JC
+	- Target version: rc.1
+	- Incorrect behavior: The 11-27 full run failed Regression tests on `only_text_darker_than_its_background_is_corrected` (dcxys) under Miri, `left: 1.0`, `right: 0.0`. The other 819 tests passed.
+	- Actual cause: Miri makes `cbrt` slightly inexact on purpose, so `to_oklab` of one color could come out darker than itself. Real hardware gives the same answer for the same color.
+	- Actual fix: `text_blend` treats equal colors as not dark on light before comparing their lightness.
+	- Verified: 20261128. dcxys under Miri over 24 seeds fails on 10 without the fix and passes on all with it. All 24 `text::tests` pass natively and under Miri.
+	- Test case: dcxys `only_text_darker_than_its_background_is_corrected`
+	- Branch: miriblend
+	- Acceptance signoff: Self-closed: the failing test passes under Miri on every seed tried, and fails without the fix.
+	- Closed: 20261128-082500
+	- Closed reason: Done
+
+- The full run fails config conversion because beta4 has no config files to convert
+	- ID: 2026112818500000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261128-184000
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: The 11-28 full run failed Regression tests on ddf6j: "v1.0.0-beta4 has no row in releases.tsv". Every other check passed, Miri and CodeQL included.
+	- Actual cause: beta4 was tagged on 11-26 without its config files in `testdata`.
+	- Actual fix: The beta4 Linux release build wrote them: its template on a first launch, and both beta3 files converted in place, with the state file it moved the remembered size to. Each launch had no shells to find, as the older files have none. dfhf5 has beta4 on the first launch and beta3 save routes, and reads a state file beside its config.
+	- Verified: 20261128. dfhf5 and the 269 config tests pass, and ddf6j passes. dfhf5 fails with the state file left out.
+	- Test case: dfhf5 `every_route_from_a_release_ends_the_same`, ddf6j
+	- Branch: beta4fix
+	- Acceptance signoff: Self-closed: ddf6j passes and dfhf5 runs every beta4 file.
+	- Closed: 20261128-185000
+	- Closed reason: Done
+
+- The full run fails ddwnj because a save back to the default writes no line
+	- ID: 2026112901450000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261129-011600
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: The 11-28 evening full run failed Regression tests on ddwnj, "the file has the minimap on", twice. Window a showed the minimap, and window d opened with it.
+	- Actual cause: Since the knobs sync, a value put back to its default stores nothing, so the minimap turned on leaves the template's `# enabled: true  ## Default` line. The test read only an uncommented line.
+	- Actual fix: ddwnj reads the minimap's own line, or the template's default line when there is none. A later section's `enabled` line no longer counts.
+	- Verified: 20261129. ddwnj passes twice on b23, and every script test passes in the cicd container.
+	- Test case: ddwnj
+	- Branch: livecfgfix
+	- Acceptance signoff: Self-closed: ddwnj passes, and its check still fails on a file with the minimap off.
+	- Closed: 20261129-014500
+	- Closed reason: Done
+
+- CodeQL takes 3 to 4 hours of a long run
+	- ID: 2026112911200000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261129-112000
+	- Opened by: CC
+	- Target version: rc.1
+	- Incorrect behavior: CodeQL took 11984 to 14620 s in the 11-27 to 11-29 long runs, where it took 65 minutes on 11-03.
+	- Actual cause: With no `--ram`, the evaluator took a 4.8 GB heap and about 10 GB in all, though its step may use 48 GB. Its last queries spent hours clearing their cache.
+	- Actual fix: `codeql.bash` gives the evaluator 3/4 of the step's memory cap, or half of the free memory with no cap. `CODEQL_RAM_MB` overrides it.
+	- Verified: 20261129. CodeQL took 4503 s with 36864 MB, with no new results.
+	- Branch: codeqlram
+	- Acceptance signoff: Self-closed: the same scan in a third of the time.
+	- Closed: 20261129-124500
+	- Closed reason: Done
+
+- Dragging the scrollbar thumb while output arrives can make the text jump
+	- ID: 2026112017124593
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261120-171245
+	- Opened by:
+	- Related IDs: 2026112016030002, 2026112016030026
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: While output arrives, a drag of the scrollbar thumb sets the view's place directly, so the next pointer move can jump the text.
+	- Expected behavior: The text under the view stays put during a drag, as it does since 2026112016030002 when the view is parked.
+	- Reproduced: No. Found while fixing 2026112016030002.
+	- Note: not a duplicate of 2026112016030026. That one is the grab during an ease, measured against the drawn thumb. This one is output arriving during a drag.
+	- Actual cause: each drag move set the place from the pointer alone. Output moves a parked view up with its text, and the next move put it back. The minimap marker went back by every line that went up. The thumb went back by most of them, since a deeper scrollback also rescales the track.
+	- Decisions:
+		- 20261120: the minimap marker drag had the same fault and is fixed with it.
+		- 20261120: while output arrives during a drag with the pointer still, the text stays put and the thumb moves a little, since the same text sits higher in a deeper scrollback. The handle tracks the pointer's moves rather than its exact spot then.
+		- 20261120: a view held at the top of a full scrollback doesn't move with the output, and the drag doesn't count those lines either, so dragging down moves it at once.
+	- Actual fix: a handle drag goes on from where it started, moved by the lines output has carried the view up since. The thumb drag maps the pointer's move from the grab at the current scrollback's scale.
+	- Swept: the thumb drag and the marker drag are the only drags that set the place from the pointer. A track click, a marker jump and a selection's edge scroll are one-shot or relative.
+	- Test case: dfjwf `a_handle_drag_keeps_the_text_still_while_output_arrives`.
+	- Verified: 20261120. dfjwf passes, with the scrollback growing and full. With the shift taken out of the drag it fails, the view going back to where it was grabbed. Counting the lines that went up rather than what the view moved fails its top-of-scrollback case. daqnd, dfjtz, dfjv0 and dc0b5 pass. The quick gate's format, lint, test, script and docs areas pass.
+	- Acceptance signoff: Self-closed: the behavior the item asked for, red before and green after.
+	- Closed: 20261120-175800
+	- Closed reason: Done
+	- Branch: nov20b-2026112017124593
+	- Commit: bb874dd1
+
+- Saving a new theme can delete a theme block of the same name that Settings didn't list
+	- ID: 2026112016030006
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A new theme whose name makes the same key as a block already in the file removes that block. That happens when another window saved a theme of that name while this Settings was open, or when a hand-typed theme didn't load, such as one with an unquoted color.
+	- Expected behavior: A new theme takes a key that's free in the file as it is at save time.
+	- Reproduced: No. The remove step was checked with the shcl command line.
+	- Possible cause: The free-key check looks only at the themes the dialog loaded.
+	- Origin: e79a250e, 20260805. Not seen by an earlier round. Plausible.
+	- Related IDs: The shell list got a 3-way merge against the file for the same case, in c6d68c11
+	- Notes:
+		- Code review 20261120 item 6.
+		- On rc.1 since it can delete user text, by the rule used for Code review 20261117.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Confirmed. A new theme's key was checked only against the themes the dialog loaded, and the save removed whatever block the file had under it before writing.
+	- Decisions:
+		- 20261120: A new theme whose key the file already has takes the next free number after it, as the dialog numbers a second theme of one name. The block it would have hit is left as it is.
+		- 20261120: After an Apply that moved a key, the window and the dialog read the file again, as they do after another window's save. Without that, a later Apply in the same dialog would edit the block the new theme kept off.
+	- Actual fix: `write_user_themes` picks a new theme's key against the file at save time. The dialog's numbering and the save's are one helper, `theme::free_slug`.
+	- Verified: dfjw1 failed on the old writer, where the hand-typed block was gone, and passes with the fix. The reread after a moved key was read, not run.
+	- Swept: The dialog's `free_slug` and the save use the one helper. The shell list already merges against the file.
+	- Branch: nov20b-2026112016030005
+	- Commit: 130ad220
+	- Test case: dfjw1 `a_new_theme_keeps_off_a_block_it_never_read`.
+	- Acceptance signoff: Self-closed: the test failed before the fix and passes after.
+	- Closed: 20261120-174609
+	- Closed reason: Done
+
+- Both installers still rewrite a hand-edited launcher that wraps the program in `sh -c` or names it bare
+	- ID: 2026112016030007
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: Linux, Windows
+	- Target version: rc.1
+	- Incorrect behavior: An upgrade keeps a launcher whose Exec line names the installed program, but it misses `Exec=sh -c "/home/u/.local/bin/silkterm --x"` and `Exec=silkterm --x`. Those launchers are overwritten and the edits are lost. The 20261118 decision on 2026111713374947 says a wrapper around the program counts as naming it.
+	- Expected behavior: Both forms are kept, by install.bash and install.ps1.
+	- Reproduced: No. Traced through `fLauncherNames` in both installers.
+	- Possible cause: The match wants the path after a space or after the quote that opens the value, and never takes the bare name.
+	- Origin: 5c03a06a, 20261118, the fix for 2026111713374947. Confirmed by trace.
+	- Related IDs: 2026111713374947
+	- Notes:
+		- Code review 20261120 item 7.
+		- On rc.1 as a gap in an rc.1 fix that loses user edits.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Decisions:
+		- 20261120: The bare name counts only as a whole word, after a space, a quote or `=`, and before a space or a quote. So `silkterm-old` and `/opt/elsewhere/silkterm` are still rewritten. A bare name that PATH resolves to some other copy is kept too, since the launcher can't tell which one it gets.
+	- Actual cause: `fLauncherNames` matched the plain path only between spaces, and never matched the bare name.
+	- Actual fix: Both installers also take the path or the bare name after a quote or `=`, and before a quote. Installer version 1.3.3.
+	- Swept: `fLauncherNames` in install.bash and install.ps1 are the only launcher matchers. The Windows shortcut check compares the target path and isn't touched, so Target OS Windows has nothing to change.
+	- Verified: dcbdz passes for bash, bash 3.2 and pwsh on Linux. Its 2 new keep checks failed on the old installers, for each of the 3. The quick gate passed.
+	- Branch: nov20b-2026112016030007
+	- Commit: 73434409
+	- Test case: dcbdz `cicd/tests/install/run.bash` ("an upgrade keeps a launcher that wraps it in sh -c", "an upgrade keeps a launcher that names it bare", "a launcher naming silkterm-old is rewritten").
+	- Acceptance signoff: Self-closed: dcbdz failed before the fix and passes after.
+	- Closed: 20261120-181000
+	- Closed reason: Done
+
+- After a long OSC ends, the parser keeps up to 2 MiB of buffer per pane until the pane closes
+	- ID: 2026111714235965
+	- Type: Bug
+	- Status: Closed
+		- 20261119: The fork is `jim-collier/vte`, and the patch is on its `osc-buffer-0.15.0` branch.
+	- Severity: Low
+	- Opened: 20261117-142359
+	- Opened by: CC
+	- Parent ID: 2026111713374900
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: An OSC that runs to the 2 MiB cap leaves the parser's buffer at that size until the pane closes. vte clears the buffer when a sequence ends but keeps its memory.
+	- Expected behavior: A buffer that grew past a few KiB is given back when its sequence ends.
+	- Possible cause: vte 0.15.0 `osc_end` calls `clear()`, which keeps capacity. The parser is private to alacritty_terminal's event loop, so this can't be fixed from our side.
+	- Estimated effort: Low
+	- Possible fix: The vte patch in the private upstream drafts under 2026111713374900 caps the buffer under `std` and shrinks it in `osc_end`. It goes in a vte fork branch with a `[patch.crates-io]` line, and then `OscCap` in `cwd.rs` can go.
+	- Actual fix: vte is taken from the fork's `osc-buffer-0.15.0` branch (92970ac) through `[patch.crates-io]`. It caps the OSC buffer at 2 MiB under `std`, and shrinks it back to 4 KiB in `osc_end` once a long sequence ends. `OscCap` in `cwd.rs` stays, since it still blanks over-long payloads before the parser sees them.
+	- Test case: `unterminated_osc_is_bounded` in the vte fork. It fails with the cap and the shrink taken out, and passes with them.
+	- Verified: 20261119: the fork's 32 tests, a `no_std` build and clippy passed, and `unterminated_osc_is_bounded` failed with the fix taken out. The quick gate (fmt, clippy, tests) passed with the fork in the lock, 1513 tests.
+	- Acceptance signoff: Self-closed: the fork's test fails without the fix and passes with it, and silkterm builds and passes on the fork.
+	- Closed: 20261119-071644
+	- Closed reason: Done
+
+- A GPU device lost inside one text prepare still ends the program, since the glyphon fork maps a vertex buffer it grows
+	- ID: 2026111717080404
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-170804
+	- Opened by: CC
+	- Parent ID: 2026111715110622
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements: Push the patch drafted in the upstream folder under this item's parent ID to the fork's `text-srgb-blend-0.11.0` branch, then `cargo update -p glyphon`. It fills the buffer with `queue.write_buffer`. Its library tests pass, and with it the parent's dfekm passes with SilkTerm's own guards taken out.
+	- Incorrect behavior: glyphon makes a grown vertex buffer mapped and writes it through a mapped range. When a call inside that same prepare finds the loss first, such as a glyph upload on DX12, the new buffer is invalid and wgpu panics, whatever the error handler is.
+	- Expected behavior: The prepare reports an error, which the device's error handler lets go once the device is lost.
+	- Possible cause: `create_oversized_buffer` in glyphon's `text_render.rs` uses `mapped_at_creation`. Upstream glyphon has the same code.
+	- Estimated effort: Low
+	- Test case: dfekm, run once with the `TextCtx` guards taken out, after Cargo.lock moves to the new commit.
+	- Actual fix: The fork's `create_oversized_buffer` fills the grown buffer with `queue.write_buffer` rather than a mapped range (fork 79c6c97 on `text-srgb-blend-0.11.0`). Cargo.lock points at that commit.
+	- Verified: 20261118: with the 4 `TextCtx` prepare guards taken out, dfekm passes on the new glyphon and panics on the old one with 'Buffer with glyphon vertices label is invalid'. The fork's own tests pass. The quick gate (fmt, clippy, tests) passed with the guards back, 1513 tests.
+	- Acceptance signoff: Self-closed: dfekm passes without the guards on the new fork commit and fails on the old one.
+	- Closed: 20261118-163612
+	- Closed reason: Done
+
+- A GPU device lost partway through a frame can end the program when a text buffer grows
+	- ID: 2026111715110622
+	- Type: Bug
+	- Status: Closed
+		- 20261118: The last part, a loss found inside one text prepare, closed with child 2026111717080404 once the fork took the glyphon patch.
+	- Severity: Low
+	- Opened: 20261117-151106
+	- Opened by: CC
+	- Related IDs: 2026111713374902
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A buffer made on a lost device is invalid, and wgpu panics when glyphon maps it to grow its vertices. It was seen with Settings drawing on a device lost at the start of its frame: 'Buffer with glyphon vertices label is invalid' from Buffer::get_mapped_range.
+	- Expected behavior: A frame that finds its device lost partway through ends quietly, and the device is built again.
+	- Reproduced: 20261117 on b23 under headless sway, with an early build of 2026111713374902's fix that lost the device at the dialog's acquire, before its prepares ran. The final fix doesn't start a frame on a device it knows is lost, so what's left is a loss found by a wgpu call between the prepares.
+	- Possible cause: The prepares run before the acquire in the terminal's frame, and wgpu panics on a mapped range of an invalid buffer whatever the error handler is. A guard between the prepares, or an error scope, could prevent it.
+	- Actual cause:
+		- glyphon grows a vertex buffer by making it mapped and writing a mapped range, and wgpu panics on a mapped range of a buffer made on a lost device, whatever the error handler is.
+		- Nothing set an uncaptured error handler, so wgpu's own panicked on any validation error. Whatever a frame made after the loss was invalid, and its next use raised such an error.
+		- A texture acquired when the acquire found the loss was dropped, and wgpu panics discarding one on a lost device.
+	- Actual fix:
+		- The text context keeps its device's loss flag, and its 4 prepares do nothing once it's set. The frame is refused at its acquire or present as before.
+		- Each device gets an error handler that lets errors go once the device is lost. Before that an error still panics, as wgpu's own handler does.
+		- A texture acquired on a device found lost goes back through a present, which does nothing there, rather than a drop.
+		- The glyphon change that removes the mapped range is drafted, in child 2026111717080404.
+	- Decisions:
+		- The guard is in the text context's prepares rather than between the call sites, so a new prepare can't miss it.
+		- Each device gets an error handler rather than error scopes. Scopes are per thread and would have to wrap each frame, and neither one prevents the mapped range panic.
+		- Errors before a loss stay fatal, so a real bug still shows the way it did.
+	- Verified:
+		- 20261117: dfekm fails with each of the 4 prepare guards taken out, with the issue's own panic, and passes with them.
+		- 20261117: dfeks fails with a handler that's always fatal and passes with this one. On a working device the error still panics.
+		- 20261117: With the glyphon patch and the prepare guards taken out, dfekm passes.
+		- 20261117: dfeg0 passes 11 of 11 on software Vulkan under headless sway. The quick gate's fmt, clippy and tests areas passed.
+	- Swept:
+		- Every device comes from `request_device`, which sets the lost callback and the error handler together (`grep -n request_device source/src`).
+		- Every glyphon prepare goes through the text context's 4 functions (`grep -rn "\.prepare(" source/src`).
+		- No buffer in the source is made mapped. The sentinel reads a range only after its map succeeds. The `SILK_DUMP` readback ignores a failed map, and is left alone as a debug aid on the GL path.
+		- Every other acquired texture is passed to `end_frame` and presented, in the terminal and in a dialog.
+	- Test case: `no_text_is_prepared_on_a_lost_device` (dfekm), `errors_after_a_loss_go_quietly` (dfeks), and dfeg0. Child 2026111717080404 adds dfekm run once with the `TextCtx` guards taken out.
+	- Branch: nov17-2026111715110622
+	- Commit: 27014141
+	- Closed: 20261118-163612
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: every part is in and its tests pass, the last through child 2026111717080404.
+
+- Installer signature test errors on a bad signature instead of refusing it
+	- ID: 2026111810462273
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261118-104622
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: verify-sign.ps1 fails on b29w under pwsh 7. Its bad-signature case calls install.ps1's fVerifySignature outside fMain, and fFail then reads `$outputStarted`, which strict mode refuses as not set. So the test sees an error rather than the expected refusal.
+	- Expected behavior: A bad signature is refused with OperationCanceledException, and verify-sign.ps1 passes.
+	- Reproduced: Yes, by win-guard-check.bash on b29w on 20261118, against round nov18.
+	- Possible cause: `$outputStarted` doesn't have a script-level default, so any caller outside fMain trips strict mode.
+	- Origin: d9d7b5b2, 20261111, which made fFail read fMain's `$outputStarted` by dynamic scope. Not from round nov18, which doesn't touch those lines. Confirmed.
+	- Actual cause: fFail read `$outputStarted` as a plain variable, and a caller outside fMain never sets it, so strict mode refused the read.
+	- Actual fix: fFail looks the variable up with Get-Variable, which still sees fMain's by dynamic scope and treats a missing one as not started.
+	- Swept: `$outputStarted` is read only in fFail, and fMain is the only place that sets it.
+	- Verified: On Linux pwsh 7, verify-sign.ps1 failed on the old install.ps1 with the strict mode error and passes with the fix, and the install test (dcbdz) and ps-lint pass.
+	- Test case: dcrgs `cicd/tests/release/verify-sign.ps1` (refuses a changed checksums file, a missing signature and another key's signature).
+	- Branch: nov18b-2026111810462273
+	- Commit: f255eab7
+	- Verified: 20261118: dcrgs passes on b29w under pwsh 7 (4 checks ok) from the nov18b bundle at ff14fc8b, run directly rather than through cicd-win.ps1.
+	- Acceptance signoff: Self-closed: dcrgs passed on b29w.
+	- Closed: 20261118-162700
+	- Closed reason: Done
+
+- A command-line argument that isn't valid Unicode crashes SilkTerm
+	- ID: 2026111713374941
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: `silkterm --directory $'/data/caf\xe9'`, or `--open`, `--config` or `--wallpaper` with a Latin-1 name, aborts. On Linux that's exit 134 with a core dump. A Windows GUI build ends without any message. A bad argument is meant to give exit 2 and "Try --help."
+	- Expected behavior: A non-Unicode argument is a parse error with exit 2, or a path flag takes it as is.
+	- Reproduced: No. std documents that `env::args()` panics on such an argument, and the release build aborts on panic.
+	- Possible cause: `std::env::args()` is used rather than `args_os()`.
+	- Origin: c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: There are only 2 call sites, both in main.rs.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it crashes. rc.1 takes only Critical and High items and anything that crashes or loses data.
+	- Notes:
+		- Code review 20261117 item 42.
+		- Detail: `detail_backlog.md`, under this ID.
+		- 20261118: A non-Unicode argument is a parse error with exit 2, rather than a path flag taking it as is, since the options engine and settings store text.
+	- Swept: There are only 2 call sites, in source/src/main.rs, and both now read `args_os()` through `cli::utf8_args`. The other `env::args()` calls are in dev tools under cicd/ and knobs/demo.
+	- Test case: dffkj `a_non_unicode_argument_is_an_error_not_a_panic`.
+	- Verified: Before the fix `silkterm --directory $'/data/caf\xe9'` panicked with exit 101 on the debug build. Now it prints "argument isn't valid Unicode" and "Try --help." with exit 2. The new test and the quick fmt, clippy and tests areas pass.
+	- Actual cause: main.rs read the arguments with `std::env::args()`, which panics on a non-Unicode one.
+	- Actual fix: `cli::utf8_args` takes `args_os()` and turns a non-Unicode argument into the usual parse error.
+	- Branch: nov18-2026111713374941
+	- Acceptance signoff: Self-closed: the test and a run of the binary show exit 2 where it crashed.
+	- Closed: 20261118-100100
+	- Closed reason: Done
+
+- Both installers rewrite a hand-edited launcher on every upgrade
+	- ID: 2026111713374947
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Linux, Windows
+	- Target version: rc.1
+	- Incorrect behavior: install.bash says an existing launcher is left alone since it may have been edited by hand, but a new binary also forces the launcher, so every upgrade overwrites the .desktop file. On Windows the shortcut keeps its arguments and hotkey, so it's mostly spared.
+	- Expected behavior: The launcher is written only when it's missing or names another binary.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `needBinary` also sets the launcher flags.
+	- Origin: c09beb3e, 20260806. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: There aren't any other launcher writers.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261118: An Exec line still counts as naming the program with arguments or a wrapper added around it, so those hand edits survive. Only a launcher pointed at some other path is rewritten.
+		- 20261118: The shortcut target is compared as a plain string, ignoring case. If Windows reads a short 8.3 path back in its long form, the shortcut would still be rewritten on upgrade. The Windows test case catches that.
+	- Notes:
+		- Code review 20261117 item 48.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: Both installers set the launcher and shortcut flags whenever the program was new, so every upgrade rewrote them.
+	- Actual fix: An existing launcher is rewritten only when no Exec line names the installed program, and an existing shortcut only when its target isn't the installed program. One that can't be read is left alone.
+		- Swept: `needLauncher` in install.bash, `needMenu` and `needApp` in install.ps1. Nothing else writes a launcher or shortcut.
+	- Verified: dcbdz passes for bash, bash 3.2 and pwsh on Linux. Its 5 new checks failed on the old installers, for each of the 3. dd2n3 passed on b29w under pwsh 7 and Windows PowerShell 5.1 (20261118), after its shortcut object was renamed so it no longer overwrote the validated Shell parameter.
+	- Branch: nov18-2026111713374947
+	- Commit: fe27b469, 67e62e2b
+	- Test case: dcbdz `cicd/tests/install/run.bash` ("keeps a launcher edited by hand", "a launcher naming some other program is rewritten"), and dd2n3 `cicd/tests/install/windows.ps1` ("keeps a shortcut edited by hand", "a shortcut that starts some other program is rewritten").
+	- Acceptance signoff: Self-closed: dcbdz failed before the fix and passes after, and dd2n3 passed on b29w under both PowerShells.
+	- Closed: 20261118-104622
+	- Closed reason: Done
+
+- rename.bash also rewrites untracked files
+	- ID: 2026111713374948
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Its header says it rewrites tracked files, but untracked files that aren't ignored are edited in place and renamed too, which can include another session's work in progress.
+	- Expected behavior: Only tracked files change, unless untracked ones are asked for.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `git ls-files --others --exclude-standard` is added to the list.
+	- Origin: The first commit, 20260628. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: There weren't any other sites.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261118: Untracked files are an opt-in, `--untracked`, rather than dropped outright, per the expected behavior. A name that starts with a dash, or more than one name, now gets the usage line.
+	- Notes:
+		- Code review 20261117 item 49.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: The file list took untracked files that aren't ignored along with the tracked ones.
+	- Actual fix: Untracked files are left alone unless `--untracked` is given. The header says so, and that an untracked file inside a renamed directory still moves with it.
+		- Swept: rename.bash is the only script that rewrites the tree by name. Its test was the only caller.
+	- Verified: dcrrk failed its 2 new checks on the old script and passes on the new one. The test clones the committed tree, so it ran after the commit.
+	- Branch: nov18-2026111713374947
+	- Commit: fe27b469
+	- Test case: dcrrk `cicd/tests/rename/run.bash` ("an untracked file is left as it was", "with --untracked, an untracked file is rewritten").
+	- Acceptance signoff: Self-closed: the test failed before the fix and passes after.
+	- Closed: 20261118-100900
+	- Closed reason: Done
+
+- A 3-part setting rename written partly dotted moves the value to a setting nothing reads
+	- ID: 2026111713374922
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A 3-part key written as its first part's heading, with the other 2 parts dotted under it, is renamed to the first part plus the new leaf, without the middle part. The value is lost.
+	- Expected behavior: The rename replaces only the last part of the key.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `migrated_text` picks between the full new path and the new leaf, never the key's prefix plus the new leaf.
+	- Origin: 54351bb6, 20261006, on 78b1919a, 20260804. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: Only one renamed key has 3 parts today. The cursor blink rewrite and the converts have 2 and share the pattern.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: Every rename only changes the leaf, so the key keeps whatever part of the path it was written with and takes the new leaf. A key with the whole path still takes the new path as written.
+	- Actual cause: A key that was neither the leaf nor the whole path took only the new leaf, as the possible cause said.
+	- Actual fix: `renamed_key` keeps the key's own parents and swaps the leaf. The renames, the unit converts and the cursor blink rewrite all use it.
+	- Swept: The rename, the unit converts and the `animation: none` rewrite in `migrated_text` share `renamed_key`. No other rename site writes a key.
+	- Branch: nov17-2026111713374901
+	- Commit: 2505c845
+	- Test case: dfef4 `a_rename_written_partly_dotted_keeps_its_parents`. It fails with the old leaf-only rename.
+	- Verified: The backlog quick run passes in all 5 areas, with 1495 unit tests.
+	- Acceptance signoff: Self-closed: mechanical, and its test passes.
+	- Closed: 20261117-144029
+	- Closed reason: Done
+	- Notes:
+		- Code review 20261117 item 23.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Adopting the old config location copies in place, outside the settings lock
+	- ID: 2026111713374926
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: When the rename to the new location fails across volumes, the file is copied in place. A crash during the copy leaves a partial file, and the next launch uses it and ignores the intact old one. A second launch during the copy does the same, then migrates the partial file.
+	- Expected behavior: The copy goes through a temp file and a rename, under the lock.
+	- Reproduced: 20261117 on b23, by a unit test that fails the rename the way a move across volumes does, and has a second launch's file turn up before the copy. The old copy wrote over that file.
+	- Possible cause: `adopt_config_from` uses `std::fs::copy` and runs before `save_lock`.
+	- Origin: eb1dbde0, 20260819. beta2 users on Windows and macOS still take this path. Not seen by an earlier round. Plausible.
+	- Sweep: `import_beta1_config` already runs under the lock and writes atomically.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: The temp copy is linked to the new name rather than renamed, so it can't replace a file that turned up there. On a filesystem without hard links, such as FAT, the shared writer writes the name directly, as it does for the backups.
+	- Notes:
+		- Code review 20261117 item 27.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause: `adopt_config_from` copied straight to the new name with `std::fs::copy`, and `load` called it before taking the save lock.
+	- Actual fix: `load` takes the save lock before the adopt. The copy is written under a name of its own and then linked to the new name, through the same writer as the format backups. That link never replaces a file that is already there, and the old file stays when the copy fails.
+	- Swept: `import_beta1_config` already runs under the lock and writes atomically. The only other `std::fs::copy` calls are in tests.
+	- Test case: `an_old_config_copied_across_volumes_is_whole_and_replaces_nothing` (dfeh1). It failed with `std::fs::copy` put back, and with the lock taken after the adopt, and passes now.
+	- Verified: The backlog quick run passes in all 5 areas, with 1500 unit tests. clippy is clean for Windows.
+	- Note: The hosted `mac.yml` run on dev will run dfeh1 on macOS.
+	- Branch: nov17-2026111713374904
+	- Commit: 95f85d8b
+	- Acceptance signoff: Self-closed: its test fails with each half of the old behavior and passes now.
+	- Closed: 20261117-153635
+	- Closed reason: Done
+
+- The terminal window's close button quits while Settings is open and drops its unapplied changes
+	- ID: 2026111713374934
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: With Settings open and changed, a click on the terminal's title-bar X quits and the changes are lost. Ctrl+Q, the macOS Quit menu and a click on the terminal are all held back by the dialog instead.
+	- Expected behavior: With a dialog up, closing the main window focuses the dialog, as a click does.
+	- Reproduced: 20261117, by test. dfehe fails without the close request in the hold.
+	- Possible cause: The dialog's hold on the main window applies to keys, wheel, IME, and presses, but not CloseRequested.
+	- Actual cause: The possible cause was right.
+	- Origin: dca3f532, 20260702, and 80f70698, 20261017. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The notice has the same gap, but doesn't have any changes to lose.
+	- Swept: the dialog's hold in `window_event` and `notice_holds` both use one rule now, `underneath` in `app/dialogs.rs`. The benchmark banner lets a close through on purpose, and isn't a dialog.
+	- Decisions:
+		- 20261117: Kept for rc.1, since it loses data. rc.1 takes only Critical and High items and anything that crashes or loses data.
+		- 20261117: The notice holds a close too, per the Sweep, so a notice and a dialog follow one rule. That includes About, and Settings' own close while a notice is in front of it, which now brings the notice forward.
+	- Actual fix: A close request on a window under a dialog or notice brings the one on top forward, as a click does.
+	- Notes:
+		- Code review 20261117 item 35.
+		- Detail: `detail_backlog.md`, under this ID.
+		- The hold's routing wasn't tried in a real window. It's the branch a click already takes.
+	- Branch: nov17-2026111713374905
+	- Commit: ed23125f
+	- Test case: dfehe (a close and a press raise, keys and IME are dropped, the rest goes through). It fails with the close request taken out of the rule.
+	- Verified: 20261117, the quick gate (fmt, clippy, 1503 unit tests, scripts, docs).
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its test fails before the fix and passes after.
+	- Closed: 20261117-155300
+	- Closed reason: Done
+
+- A menu tip runs off a main window narrower than about 340 DIP
+	- ID: 2026111709545547
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-095455
+	- Opened by: CC
+	- Related IDs: 2026111709403848
+	- Target version: rc.1
+	- Requirements: A menu tip wraps at a fixed 320 DIP, whatever the window's width, and the main window doesn't have a minimum width, so in a narrow window the box is wider than the window and its lines are cut off. It was found in the code while the tab tip was being fixed, rather than seen on screen.
+	- Reproduced: 20261117. In a 260 pixel window, the File menu's first tip ran off the right edge mid-word. The new test failed with the old width.
+	- Actual cause: A menu tip wrapped at a fixed 320 DIP, whatever the window's width.
+	- Actual fix: A menu tip wraps at its 320 DIP width, or at the window's width less the box's padding and edge gap when that's narrower. A wide window wraps as before, so a resize there doesn't wrap the tip again.
+	- Decisions:
+		- 20261117: In a window too narrow for the tip on either side of the menu, it still goes to the left edge, over the menu. There's no room anywhere else.
+		- 20261117: A single word wider than the window still runs off, as in every other tip, since `tip::wrap` never splits a word.
+	- Verified: 20261117. dfe6n fails with the old width (a 324 wide box in a 120 wide window) and passes with the fix. dfe5r passes. ddkre passes, with the menu tip at 23 allocations per frame over rest, against a limit of 28. In a 260 pixel window the same tip wraps onto 2 lines inside it. The quick run passed in all 5 areas.
+	- Swept: every caller of `tip::beside`, which is only the menu tip, and every use of `MENU_TIP_MAX_W`. The Settings tip uses `wrap_budget`, and the tab tip fits to the window since 2026111709403848.
+	- Test case: dfe6n `a_menu_tip_fits_a_window_narrower_than_its_cap`.
+	- Branch: nov17-2026111709545547
+	- Commit: c4edf86d
+	- Acceptance signoff: Self-closed: the bug was reproduced, its test failed before the fix and passes after, and the wrapped tip was checked in a narrow window.
+	- Closed: 20261117-100426
+	- Closed reason: Done
+
+- A tab tip wider than the window runs off its right edge
+	- ID: 2026111709403848
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-094038
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements: A tab tip with a long path or shell command is wider than a 900 pixel window, starts at the left edge, and its lines are cut off at the right. It was seen in ddkre's window, whose shell command is a long temp path. `tab_tip_layout` only clamps the box's left to 0, and never shortens or wraps a line, so any line wider than the window does this.
+	- Reproduced: 20261117 in unit tests. A table line wider than its budget came back as one line, as wide as before.
+	- Actual cause: The tip's box was as wide as its longest line, with nothing that fitted a line to the window.
+	- Actual fix: A line wider than the window, less the box's padding, goes on over more lines indented to the value column. Each line's fit is kept until it, the window's width, or the text context changes, so a clock tick fits only the clock line again.
+	- Decisions:
+		- 20261117: Wrap rather than cut the line short, since the tip is where the whole path is shown, and the other tips already wrap to the window.
+		- 20261117: A line breaks after a slash, a backslash, or a space when one falls in the back half of the room, and anywhere otherwise. A window too narrow for the key column wraps the whole line flush left.
+		- 20261117: The fit is kept per line. Fitting every line on each clock tick took ddkre's tab tip to 90 allocations per frame over rest, against its limit of 43.
+	- Verified: 20261117. Both new tests fail with the wrap turned off and pass with it. dfe5s and ddgfv pass. ddkre passes, with 38 allocations per frame over rest with the tab tip up. In ddkre's 900 pixel window, its long shell command and path wrap under the value column inside the window. The quick run passed in all 5 areas.
+	- Swept: every place the tab tip's lines are read: `tab_tip_layout`, the frame's overlay in `render_with`, and `update_tab_tip`. Menu and Settings tips already wrap. A menu tip's wrap width doesn't follow the window, filed as 2026111709545547. The benchmark banner is fixed text.
+	- Test case: dfe67 `a_tip_line_too_wide_wraps_under_its_value`, dfe68 `a_tab_tip_wraps_to_the_window_it_is_in`.
+	- Branch: nov17-2026111709403848
+	- Commit: db50621c
+	- Acceptance signoff: Self-closed: the bug was reproduced in tests, which failed before the fix and pass after, and the wrapped tip was checked in a real window.
+	- Closed: 20261117-095507
+	- Closed reason: Done
+
+- At some cell widths a window or pane exactly N cells wide shows N-1
+	- ID: 2026111708192137
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-081921
+	- Opened by: CC
+	- Related IDs: 2026111708050191
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: The grid is counted by dividing the width by the cell width and rounding down in single precision. With a cell of 9.6, 15 cells make 144, which divides back to just under 15, so it counts 14. The window size read back from a grid, and the pane's own column count, both do this.
+	- Expected behavior: A width that fits N whole cells counts as N.
+	- Note: It was found while 2026111708050191 was being fixed. Cell sizes that are binary fractions, as in ddyqp, never hit it. It isn't known whether a real font's cell width is ever one of the sizes that do.
+	- Reproduced: 20261117 in unit tests. At a cell of 9.6, a length of 144 px counted 14 cells, and the window's and the pane's counts failed the same way.
+	- Actual cause: The window's size and the pane's grid each floored the width over the cell in f32, and a product that rounds down a hair reads as one cell short.
+	- Actual fix: Both counts go through one helper, which counts a cell when the length is within a hundredth of a pixel of it.
+	- Decisions:
+		- 20261117: The slack is 0.01 px. It's well past the f32 error at the largest window, and the part of the last cell it lets through can't be seen. The text buffer doesn't wrap, so a column that much over the width still draws.
+		- 20261117: The width a grid asks for, `window_px`, is left as it is. It still rounds up, which the zoom fix in 2026111708050191 relies on.
+	- Swept: every place a grid count comes from a length over a cell. There are 2, the window's `cells_in` and the pane's `content_dims`, and both use the helper now. The other floors over a cell map a mouse point to a cell, and the command line's split size is a ratio rather than a count.
+	- Verified: 20261117. The 3 new tests failed with the slack at 0 and pass with it. dfe3c and ddyqp still pass. The quick gate passed in all 5 areas.
+	- Test case: dfe3p `a_length_of_whole_cells_counts_every_cell`, dfe3q `a_grid_reads_back_at_any_cell_size`, dfe3r `a_pane_of_whole_cells_shows_every_cell`.
+	- Branch: nov17-2026111708192137
+	- Commit: 79c98a84
+	- Acceptance signoff: Self-closed: the bug was reproduced in tests, which failed before the fix and pass after.
+	- Closed: 20261117-082900
+	- Closed reason: Done
+
+- With Resize window on zoom on, a zoom on the alt screen adds a column
+	- ID: 2026111708050191
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-080501
+	- Opened by: CC
+	- Related IDs: 2026111700130407
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce: Turn on Resize window on zoom. Run a full-screen program such as less in a 700x400 window, then press Ctrl+Plus.
+	- Incorrect behavior: The program is told one column more than it had, 64 then 65. On the normal screen the grid is kept, 55 then 55.
+	- Expected behavior: The program keeps its columns and rows.
+	- Note: It was found on Xvfb during work on 2026111700130407, on the dev build and the 11-10 dogfood build.
+	- Reproduced: 20261117 on Xvfb, with the setting on and a program on the alt screen. The zoom held 64 columns and asked for a window 65 wide.
+	- Origin: e5f8a69, the commit that added Resize window on zoom.
+	- Actual cause: After finding the least width that shows the pane's grid, the zoom rounds it out to whole cells of the window's grid, so the saved size reopens as big. That width was already whole cells, but its pixel count was rounded up, so it read as a bit over 64 cells, and rounding up again made it 65. On the normal screen the least width usually falls partway into a cell, which is why it kept its grid.
+	- Actual fix: A width already at whole cells stays as it is. Any other width goes out to the next whole cell, as before.
+	- Verified: 20261117 on Xvfb, the fixed build kept 64 columns on the alt screen and 55 on the normal screen through 2 zooms in and 1 out, and the saved grid stayed 64x15. The new test failed on the old code and passes now. The quick gate passed in all 5 areas.
+	- Swept: the other `ceil` near a cell size in the source is `window_px` itself, which this relies on. The height takes the same path, through the same function.
+	- Decisions:
+		- 20261117: The float edge found on the way, where a width of exactly N cells counts as N-1 at some cell sizes, is its own item, 2026111708192137. It's older than this and touches every grid count.
+	- Test case: dfe3c `a_size_already_at_whole_cells_keeps_its_grid`.
+	- Branch: nov17-2026111708050191
+	- Commit: f8ac2cb1
+	- Acceptance signoff: Self-closed: the bug was reproduced, its test failed before the fix and passes after, and the program kept its grid on Xvfb.
+	- Closed: 20261117-082100
+	- Closed reason: Done
+
+- Paste into a Settings field drops line breaks and quietly cuts the text at the length cap
+	- ID: 2026111713374928
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: "bash\n--login" pastes as "bash--login". A 300-byte wallpaper path is cut at 256 bytes and applied live without any message. The same happens at 512 bytes for a shell command and 64 for a name. The tab rename box turns line breaks into spaces.
+	- Expected behavior: Line breaks and tabs paste as spaces, as in the tab rename box, and a paste that doesn't fit is refused whole.
+	- Reproduced: 20261222, by dgyxm, dgyxn, and dgyxp on the old code.
+	- Possible cause: Each pasted char goes through the per-key filter, and chars past the cap are dropped one by one.
+	- Origin: 5e596158, 20260717, caps from 36d99d5f, 20260819. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The prompt name, shell name, and command caps.
+	- Notes:
+		- Code review 20261117 item 29.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- As above.
+	- Actual fix: A paste into a free-text box goes in whole, with line breaks and tabs as spaces, by the same rule as the tab rename box. One that doesn't fit changes nothing, and a message says so.
+	- Decisions:
+		- 20261222: A refused paste shows a small notice, or a line in the theme name box. Without one it would look like the paste did nothing. It's easy to take out.
+		- 20261222: The caps stay at 256, 512, and 64 bytes. So a path over 256 bytes still can't be pasted, but it isn't cut any more.
+		- 20261222: Color and number boxes still drop what they can't use, one character at a time, which da107 pins.
+	- Verified: The 3 tests failed before the fix and pass now. The quick gate passed. 20261222: Both messages show in full on screen, over the search results too. dgyy0 passes.
+	- Note: What the box does after a refused paste is in child 2026122201365858.
+	- Swept: Theme name, shell name, shell command, path, and search boxes share one cap rule, for typing and pasting.
+	- Commit: a65d09f1
+	- Test case: dgyxm `a_pasted_line_break_or_tab_is_a_space`, dgyxn `a_paste_too_long_for_its_box_is_refused_whole`, dgyxp `a_name_too_long_to_paste_says_so_in_the_box`, dgyy0 `a_paste_is_measured_in_bytes_in_every_free_text_box`
+	- Acceptance signoff: Self-closed: the tests pin what was asked for. Only the notice's wording is left to judge.
+	- Closed: 20261222-013202
+	- Closed reason: Done
+	- Branch: dec21
+
+- Paste decides on bracketed paste from the mode seen at the last frame
+	- ID: 2026111713374930
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A prompt that has just turned on bracketed paste gets a multi-line paste unbracketed if no frame has been built since, so each line runs as it arrives. This lasts about a frame, or longer during an output flood. The other way, a program that just turned it off gets literal `ESC[200~`.
+	- Expected behavior: Paste reads the mode when it pastes, as focus reports already do.
+	- Reproduced: 20261222, by dgyxk with the old read of the mode.
+	- Possible cause: `Pane::paste` reads `self.mode`, which only `build` refreshes.
+	- Origin: 8e5ea4e0, 20260701. Its twin `report_focus` was fixed in 3d7e0902, 20261013. Not seen by an earlier round. Plausible.
+	- Sweep: App cursor keys and mouse reports use the same cache, where being late is harmless.
+	- Notes:
+		- Code review 20261117 item 31.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- As above. The mode was the one kept at the last frame.
+	- Actual fix: The paste reads the mode from the terminal as it's sent.
+	- Verified: dgyxk failed with the old read and passes now. The quick gate passed. 20261222: In a window, a paste sent right after the mode was turned on was bracketed 5 of 25 times with the old read, and 25 of 25 now. Right after it was turned off, it was plain 7 of 25 times, and 25 of 25 now.
+	- Swept: Every other use of the kept mode in `pane.rs` and `app.rs` is for the scrollbar, minimap, mouse reports, wheel, or app cursor keys, where being late is harmless. The right-click, middle-click, and hotkey pastes all go through `Pane::paste`.
+	- Commit: a65d09f1
+	- Test case: dgyxk `a_paste_goes_by_the_mode_set_since_the_last_frame`
+	- Acceptance signoff: Self-closed: the intent was clear, and its test passes.
+	- Closed: 20261222-013202
+	- Closed reason: Done
+	- Branch: dec21
+
+- Windows: install.ps1 can leave the install without a binary when the last move fails
+	- ID: 2026111713374943
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: An old copy that isn't running is deleted first. If the move of the new one then fails, for example while antivirus has it locked, the staged file is removed too. The Start menu shortcut and PATH point at a missing exe until the next run.
+	- Expected behavior: The old file is renamed aside first and put back if the move fails.
+	- Reproduced: No. It was only read from the code.
+	- Possible cause: The old file is destroyed before the new one is in place, without a rollback.
+	- Origin: 07613789, 20260924. Not seen by an earlier round. Plausible.
+	- Sweep: install.bash uses an atomic `mv -f`. n8runterm.ps1 copies to a temp name and moves it.
+	- Related IDs: The closed "can't upgrade over a running copy" item
+	- Notes:
+		- Code review 20261117 item 44.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The old program was deleted before the new one was moved in, and nothing put it back.
+		- On Windows a staged copy that something has open can't be removed either, so it stayed in the install folder for good. dd2n3 on b29w found that.
+	- Actual fix: `fSwapIn` in `install.ps1` renames the old program aside, moves the new one in, and moves the old one back if that fails. Old copies, and staged ones left by an earlier try, are removed only after the new one is in. Installers 1.3.5.
+	- Decisions:
+		- 20261222: If the old program can't be put back either, a note above the error says where it is. The next upgrade that works removes it.
+		- 20261222: A staged copy that's still open stays until the next upgrade that works. The check that said nothing may be left beside the program now allows it, and a later one checks that it goes.
+	- Swept: install.bash's `mv -f` and the Linux side of install.ps1 replace in one step. n8runterm.ps1 copies to a temp name and moves that into place.
+	- Test case: dgz08 `cicd/tests/install/swapin.ps1`, run by dcbdz, and dd2n3.
+	- Verified: dgz08 passes with pwsh on Linux, and 2 of its checks fail with the old delete put back.
+	- Branch: dec21
+	- Commit: a65d09f1
+	- Verified: 20261222, on b29w. dd2n3 passes under pwsh and Windows PowerShell 5.1, the upgrade with the new program held open included, and dgz08 passes. The user PATH was the same after.
+	- Acceptance signoff: Self-closed: dd2n3 passed on b29w in both shells.
+	- Closed: 20261222-063800
+	- Closed reason: Done
+
+- Scripts outside cicd/ remove temp folders without the safe removal guard
+	- ID: 2026111713374949
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: The pre-push and pre-commit hooks, termbench, sizebench, and the wine build script remove their folders with a bare `rm -rf`, and their folders don't follow the temp layout. ci-mac.bash never removes its log folder. There isn't any live danger, since `rm -rf` doesn't follow links.
+	- Expected behavior: Every script uses the guard and the temp layout.
+	- Reproduced: No, but a search confirmed it.
+	- Possible cause: The sweep in 2026102807494121 was limited to `cicd/`, and dehwp reads only bash files there.
+	- Origin: a8fe9f7f, 20261006, and the bench and wine scripts as first written. The rule is from the 20261024 CICD directives. Confirmed by search.
+	- Sweep: `utility/git-hooks/pre-push` ~155, `utility/git-hooks/pre-commit` ~34, `utility/include/termbench-run.bash` ~70, `utility/include/sizebench-run.bash` ~61, `utility/run-windows-build-via-wine.bash` ~177, `cicd/ci-mac.bash` ~32.
+	- Related IDs: 2026102807494121
+	- Notes:
+		- Code review 20261117 item 50.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The hooks and ci-mac.bash were never moved to the guard, and dehwp read only the files in `cicd/`. The bench and wine scripts had the guard by now, but the bench folders didn't follow the temp layout.
+		- The first fix resolved HOST_TEMP with `cd`, which needs a folder that's there and keeps a leading `//`, and otherwise took it as written.
+	- Actual fix: The hooks, both bench rigs, and ci-mac.bash make a run folder through `cicd/utility/include/rundir.bash` and remove it with `fSafeRm`. `install.bash` has a guard of its own. The guard works on macOS, whose realpath and rm don't take the options it used. `fSafeRm_Real` in `saferm.bash` resolves any path the same way, there or not, and every path is refused when HOST_TEMP can't be resolved.
+	- Decisions:
+		- 20261222: The hooks are bash now, not sh, since the guard is. They already ran bash scripts.
+		- 20261222: One resolver in bash on every system, rather than `realpath -m` on Linux and another way on macOS, so what's tested here is what runs there.
+		- 20261222: The guard also compares the folders by inode right before a removal, since a disk that ignores case has more than one name for a folder.
+	- Swept: every tracked bash and Python file, which dehwp now reads. install.bash wasn't in the list and had 2 bare removals. The wine script's folder is its own kept wineprefix rather than a temp folder, so its place stays.
+	- Verified: dehwp, desrb, dcrj6, the cleanup, showdown, and scroll verdict tests pass, and the quick gate. The new checks in dehwp, desrb, and dcrj6 fail with the old scripts put back. macOS was checked only with stand-ins for its realpath and rm.
+	- Verified: 20261222. dehwp passes, the checks that failed included. Over about 36,000 made-up cases, the guard never took a path the one on dec21-1 refuses, and the resolver never differed from `realpath -m`. The first fix took 41 of 4,290. The refusals hold in bash 3.2 with no realpath. Where a HOST_TEMP link points under itself, `realpath` never returns, and the resolver refuses it.
+	- Verified: 20261222: The hosted macOS run 51091789149 passed at 4184315b, with no refused removal in its log.
+	- Test case: dehwp `cicd/tests/saferm/run.bash`, desrb `cicd/tests/ci-mac/run.bash`, dcrj6 `cicd/tests/hooks/run.bash`.
+	- Branch: dec21
+	- Needs external testing: No
+	- Commit: a65d09f1
+	- Progress log:
+		- 20261222: Checked again, and it isn't done. saferm.bash no longer refuses HOST_TEMP or a whole folder in it when HOST_TEMP starts with `//`, or was made after the guard loaded and was given with a trailing slash or behind a link. The old guard refused all of those. A run folder made in such a late HOST_TEMP behind a link isn't removed either. dehwp has a failing check for each. Finding F32.
+		- 20261222: Fixed. The guard refuses each of those again, and the run folder goes. Finding F32.
+		- 20261222: Checked a third time, and it still isn't done. When HOST_TEMP is behind a link to a name that ends in a newline, or is relative to such a folder, the guard resolves it to the wrong place and takes HOST_TEMP itself. The old guard refused. dehwp has 7 failing checks for it. Nothing else was looser over about 195,000 made-up cases. A trial fix in `fSafeRm_Real` that keeps the newline passed them all. Finding F39.
+		- 20261222: Fixed in 2026122203494082, and nothing was looser in a new run of made-up cases. Only the `mac.yml` run is left. Finding F39.
+		- 20261222: `rundir.bash` changed again in 5cec7bda, for Git Bash (2026122203465989). The `mac.yml` run has to include it.
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: its last check, the hosted macOS run, passed.
+	- Closed: 20261222-084634
+
+- An open menu stays up when the window loses focus, and typing after coming back picks rows
+	- ID: 2026112016030023
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Open the right-click menu, switch away and back, and the menu is still there. Typing `pwd` pastes, `vim` splits the pane, and the first click back closes the menu or picks a row.
+	- Expected behavior: A menu closes when the window loses focus, as a tab rename already does, and as GTK, Qt and Windows menus do.
+	- Reproduced: 20261222 on b23 under xfwm4. With the right-click menu left open, `pwd` typed after coming back didn't reach the shell.
+	- Origin: 85d77f64, 20260830. Not seen by an earlier round. Confirmed by trace.
+	- Notes:
+		- Code review 20261120 item 23.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual cause:
+		- The focus handler ended a tab rename but not an open menu.
+	- Actual fix: Losing the focus closes the right-click menu, a menu bar dropdown, and any submenu. A pick already made still goes through, so Find and Settings open from their menu rows.
+	- Swept: The right-click, tab rename, and menu bar menus are all the same popup, so one change covers them. Find doesn't have a menu. Settings has the same fault, filed as 2026122200204590. The macOS menu bar is the system's.
+	- Verified: 20261222, dgyne's new menu check fails on the old build and passes on the new one. Its checks that Find and Settings open from a menu pass on the new one.
+	- Verified: 20261222, a menu opened by the click that gives the window the focus stays open, under xfwm4, Metacity, and Compiz, and under sway on Wayland.
+	- Note: On X11 a volume key or another program's hotkey also closes the menu, filed as 2026122200322842.
+	- Branch: dec21
+	- Test case: dgyne `cicd/tests/find/run.bash` ("a menu left open closed with the focus, and typing after goes to the shell", and "a menu opened by the click that gave the focus back stayed open").
+	- Commit: a65d09f1
+	- Acceptance signoff: Self-closed: reproduced, and its test fails before the fix and passes after.
+	- Closed: 20261222-003228
+	- Closed reason: Done
+
+- A launch's messages name a line one above where the file has it, after a refused save
+	- ID: 2026112612350000
+	- Type: Bug
+	- Status: Closed
+	- Severity: Low
+	- Opened: 20261126-123500
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.2
+	- Incorrect behavior: With the `savenotice` file, the launch prints "1 line(s) couldn't be read line 327", and "nothing reads `shell.nn` line 326". The file has those lines at 328 and 327.
+	- Reproduced: 20261126, on b23 with the beta4 Linux build.
+	- Possible cause: The launch reads the file through `loaded_text`, which drops the old `shell.default` in memory. The refused save left it in the file, so every line below it is numbered one too low.
+	- Expected behavior: The messages name each line where the file has it.
+	- Actual cause: As the possible cause says. Every message a launch prints about the file numbers lines of the text it read, and that's the file through the rewrites it couldn't write, which can add, drop or move lines. A later write's restated messages did the same.
+	- Actual fix: The launch matches the lines of the text it read to the file's lines, and every message names the file's line. A line the rewrite changed in place, such as a renamed key, names the line it came from. A line the file doesn't have names none.
+	- Swept: every launch message that names a line: the unreadable lines, unquoted colors, keys set twice, keys nothing reads, the hotkey messages, the values that can't be used, and shcl's own errors. The messages a later write restates go the same way. The refused save notice already reads the file as it is. The not-UTF-8 message names lines of the old file, which the kept copy has, so it's right as it is. Other uses of the rewritten text report no lines.
+	- Test case: dgegp `a_launch_names_the_line_where_the_file_has_it_after_a_refused_save`. It failed on the unfixed code, naming `shell.nn` at the line above it, and passes now.
+	- Verified: dgegp, and the quick run's fmt, clippy, tests and docs areas.
+	- Branch: dec10b-2026112612350000
+	- Commit: 7f2c5c14
+	- Acceptance signoff: Self-closed: the test fails without the fix and passes with it, and nothing is left to judge.
+	- Closed: 20261210-093200
+	- Closed reason: Done
+
 - File association bookkeeping is lost after a partial registry write
 	- ID: 2026111914450005
 	- Type: Bug
@@ -14514,6 +15373,264 @@ Round target: rc.1
 	- Commit: c9b40aa
 	- Acceptance signoff: Self-closed: the fix does what the item asks and no more, and its test passes.
 	- Closed: 20261014-152600
+	- Closed reason: Done
+
+- Remove the line length limit from the rustfmt and ruff settings
+	- ID: 2026112016030047
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- rustfmt.toml sets `max_width` as high as rustfmt allows.
+		- ruff.toml sets `line-length = 320`, its highest.
+	- Origin: Directive 20261118, Line length. Not a defect.
+	- Decisions:
+		- 20261120: JC: go ahead, at the start of the next backlog run, in a commit of its own. Moved above the rc.1 cut so that run takes it.
+		- 20261121: `max_width = 65535`, rustfmt's highest. The 4 nested-call rules scale with it, so calls and chains now stay on one line. Two fallouts: rustfmt leaves a trailing comma before `)` in one-lined macro calls, which clippy's `unnecessary_trailing_comma` rejects, so those were removed. A comment above a match arm made clippy's `match_same_arms` fire on `pd_factors` in `coloremoji.rs`, so the arms were merged.
+	- Notes:
+		- Code review 20261120 item 47.
+		- The house rule since 20261118 is no line length limit in code or comments. Raising rustfmt's width reflows every Rust file once, so it goes in a commit of its own, with nothing else in flight. The forks keep their own settings.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Verified: 20261121 `cargo fmt --check` and `cicd/cicd.bash --backlog-run-quick` with all 5 areas pass. No file under `forks/` changed.
+	- Branch: nov20b-2026112016030047
+	- Commit: bb94fb96
+	- Test case: none, a formatter setting. `cargo fmt --check` and the quick run's fmt area pin it.
+	- Closed: 20261121-021500
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: mechanical, the formatter and the gates pass.
+
+- shcl: a keep-lines save adds a set value as a new line, beside its commented default
+	- ID: 2026100219054510
+	- Type: Task
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261002-190545
+	- Opened by: CC
+	- Related IDs: 2026100115322366
+	- Target version: rc.1
+	- Steps to reproduce:
+		- Take a file with `performance:` and under it `# profile: "max"  ## Default`. Load it keeping lines, set `performance.profile`, and save keeping lines.
+	- Incorrect behavior: the comment stays and the value goes in as a new line, so every line below moves down one.
+	- Expected behavior: the commented line is filled in where it is, so nothing below it moves.
+	- Reproduced: 20261001 on b23, on the real program with shcl b10c2009. The rating added `profile:` and `rated_hardware:`, and kept the template's 2 commented lines. shcl's dev branch didn't have a fix for it as of 20261002.
+	- Progress log:
+		- It's a rough edge, for shcl to look at. It's why a launch message about a bad line can name a line 2 short once the rating writes (2026100115322366).
+		- It's stalled until a shcl beta has a fix.
+		- 20261007: It's still there, run against shcl dev d7903b73 rather than inferred. The step above with `set_string("performance.profile", "low")` writes `profile: low` as a new line above the commented one, and keeps the commented line, so 5 lines in become 6 out. Nothing in shcl's changelog or log since b10c2009 is for it. There isn't a 3.0 beta yet, and crates.io still has 2.0.0.
+		- 20261110: Still there on shcl 3.0.0-beta1 and shcl dev 4901ecac. The new line goes at the end of the block now. shcl has it as 2026102910482345, deferred to v4, and a note with this repro was added there.
+		- 20261119: Worked around in SilkTerm. Every save that keeps the lines goes through one writer. There, each value the save added takes the place of its commented default line, and the move is kept only when the file still reads the same. The rating's own line writer fills in the commented line the same way, rather than adding a line under it. The rating now writes only `check_next_run` to the config, since `profile` and `rated_hardware` moved to the state file.
+		- 20261119: 3 tests pinned the old placement, and only their expected layout changed. dcf83's "only the commented default" case was the value added under the comment, and is now the value in its place. dcf85's expected file kept `# check_next_run: false  ## Default` above the new line, and now has the value in its place. dcfan now also lets the commented default go. ddcf0 checks the restate after a write that moves a line, and the rating no longer moves one, so its file's commented line is made a hand-typed one first. What it checks is the same.
+	- Decisions:
+		- 20261119: JC: work around it in SilkTerm if that can be done. If it's too much trouble, the next release is another beta rather than rc.1.
+		- 20261119: Only a commented line the program wrote is filled in: the template's own line, or one that ends in `## Default`. A line commented out by hand may hold the person's note, so a value set beside it still goes in as a new line.
+		- 20261119: The move is done on the text shcl writes, and kept only when a parse of the result reads every setting the same. Where it doesn't, the save is shcl's as before.
+	- Swept: `saved_text` is the one writer for every save that keeps the lines: Settings saves and hotkeys, the theme colors moved to `kept`, the shell list adoption, and the conversion's profile step. The rating writes its line through `place_rating_line`, fixed too. The state file and the canonical-form writes have no commented lines to fill. `revert_keys` already edits a line in place, and puts the template line back where the value was.
+	- Branch: nov20-2026100219054510
+	- Commit: c93f3519
+	- Test case: dfhh2 `a_set_value_fills_its_commented_default_where_it_is`, dfhh3 `a_set_value_leaves_a_comment_typed_by_hand`, dfhh4 `a_rating_write_moves_no_line_the_launch_named`, and dcf83 `rating_lines_replace_insert_and_collapse`. dfhh2, dfhh4 and dcf83 fail with the fix taken out and pass with it.
+	- Verified: the backlog quick run passes in all 5 areas, with 1524 unit tests.
+	- Acceptance signoff: Self-closed: the intent was clear, and its tests failed before the fix and pass after.
+	- Closed: 20261119-185310
+	- Closed reason: Done
+
+- shcl: `migrate_unstamped` can't say a migration didn't finish
+	- ID: 2026100315553545
+	- Type: Task
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261003-155535
+	- Opened by: CC
+	- Related IDs: 2026100312470546
+	- Target version: rc.1
+	- Steps to reproduce:
+		- `shcl::migrate_unstamped("notes: ```\nnever closed\n", true)`, at b10c2009 or dev e9e4a6c.
+	- Incorrect behavior: it returns `current: false`, `ambiguous: 0`, and `lost: 0`, the same as a migration that finished. A program that then writes its own footer, which is what `migrate_unstamped` is for, puts the Format line inside the raw block, so the file never reads as current. Only the stamped `migrate` shows it, by leaving the Format line off.
+	- Expected behavior: `Migration` says when the migration couldn't finish, so the caller can tell without running the stamped call as well.
+	- Reproduced: 20261003 on b23, through SilkTerm. A 2.x file with a raw block that never closed was converted in place and no copy of the old file was kept, because the result never read as a newer format.
+	- Progress log:
+		- It's a missing capability, and a silent wrong answer for a caller that writes its own footer. SilkTerm also calls the stamped `migrate`, in `upgrade` in config.rs, and writes such a file new (2026100312470546).
+		- The library also doesn't have a whole-file conversion that keeps a copy of the old file. Only the CLI's `migrate --write` does that, as `config_old_v2.shcl`.
+		- It's stalled until a shcl beta has it.
+		- 20261007: It's still there, run against shcl dev d7903b73 rather than inferred. The step above still returns `current: false`, `ambiguous: 0`, `lost: 0`, and the stamped `migrate` still shows it only by leaving the Format line off. `Migration` doesn't have a new field. shcl's CLI `migrate` now refuses such a file with exit 7, by the same Format line check. There isn't a 3.0 beta yet, and crates.io still has 2.0.0.
+		- shcl dev now has `upgrade()` and `upgrade_file()` for the swap. They convert a whole file with a timestamped backup, close the open raw block, and stamp it. The CLI backup is now `config_backup_<time>_format-v2.shcl` rather than `config_old_v2.shcl`.
+		- 20261110: Still there on shcl 3.0.0-beta1 and shcl dev 4901ecac. Filed in shcl's backlog as 2026111014552300.
+	- Decisions:
+		- 20261119: JC: work around it in SilkTerm if that can be done. If it's too much trouble, the next release is another beta rather than rc.1.
+		- 20261119: Worked around in SilkTerm, which departs from the wording, since the ask is for shcl. `upgrade` in config.rs also asks the stamped `migrate`, and writes a file it doesn't stamp new from the template. That file now keeps its renamed and moved settings (2026111917525263). The shcl side stays in shcl's backlog as 2026111014552300.
+	- Test case: ddf6d `a_file_shcl_cannot_migrate_is_written_new`, dfhf7 `every_era_takes_its_own_route`, dfhf6 and dfhga.
+	- Verified: those 4 pass in the backlog quick run.
+	- Commit: f36ae382
+	- Acceptance signoff: Self-closed: worked around in SilkTerm, per the decision.
+	- Closed: 20261119-183538
+	- Closed reason: Done
+
+- The tab tip and the rating banner copy every line on each frame they show
+	- ID: 2026111708444862
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261117-084448
+	- Opened by: CC
+	- Parent ID: 2026111623500001
+	- Target version: rc.1
+	- Requirements:
+		- While the tab tip or the rating banner is up, each frame copies all its lines out of the kept copy, since the frame keeps them across calls that change the window's state.
+		- Lend the lines to the frame instead.
+		- Detail: `detail_backlog.md`, under 2026111623500001, third bullet.
+	- Progress log:
+		- 20261117: Done: the tab tip, a menu tip, and the banner hand the frame where their box and lines go, and the frame borrows the words from where they're kept. The banner's words are fixed text, so it never copies them.
+		- 20261117: It was measured in ddkre's window as allocations per frame on the window thread. With a tab tip up it went from 190 to 192 down to 184 to 185, and 145 at rest in every run. With a menu tip up it went from 179 down to 168, with 2026111623500004 in.
+		- 20261117: What's left over rest, about 40 with a tab tip and 23 with a menu tip, is mostly the second render pass the tip layer adds. That wasn't split out further.
+	- Decisions:
+		- 20261117: The banner keeps its line lefts in a fixed array of 4. Every banner text has 2 or 3 lines, and dfe5w fails on one with more.
+		- 20261117: ddkre now puts a tab tip and a menu tip up, and checks each frame's count over the frame at rest, so the driver's floor cancels out. The limits are 43 and 28. The window prints a note as each tip comes up, so a hover that missed fails rather than passing on nothing.
+	- Verified: 20261117. ddkre passes on the new build and fails both tip limits on the old one (47 and 34 over rest). The quick run passed fmt, clippy, tests, scripts, and docs.
+	- Swept: every caller of `tab_tip_layout`, `menu_tip_layout`, and `bench_layout`, all in `render_with`. Nothing past them in the frame takes `&mut self`.
+	- Branch: nov17-2026111708444862
+	- Commit: 0aa7ed15
+	- Test case: `an_overlay_lends_its_words` (dfe5s), the frame's lines are the kept strings and placing them allocates nothing. `every_banner_fits_its_kept_lefts` (dfe5w). ddkre's tab tip limit, which the old build fails.
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its window check fails before and passes after.
+	- Closed: 20261117-093908
+	- Closed reason: Done
+
+- Tips and the menu bar measure their text again on each frame or hit test
+	- ID: 2026111623500004
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- A tip on screen is wrapped and then measured a second time on every frame.
+		- Every click or hover test on the menu bar measures all its titles again.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: Done: a menu tip and a Settings tip are wrapped and measured once while they stay up, and again only when the words, the width, or the font change.
+		- 20261117: Done: the menu bar's titles and copy labels are measured once per text context, which a font, size, or scale change replaces. Before, each hit test and frame looked all 9 up again in the width memo.
+		- 20261117: In ddkre's window, a frame with a menu tip up went from 179 allocations to 168, with 2026111708444862 in. A kept tip allocates nothing over 240 frames, where wrapping it each frame took 2640. Over 240 menu bar lookups the titles are measured once, where they were measured 241 times.
+	- Decisions:
+		- 20261117: The kept tip is stored in the window's state for a menu tip, and beside the dialog's shaped text for a Settings tip, which is taken out for the frame so shaping can use the rest.
+	- Verified: 20261117. Each new test fails with its cache turned off (2640 allocations, 241 measures, 5 wraps over 6 frames) and passes with it. The quick run passed in all 5 areas.
+	- Swept: every `tip::wrap` caller outside tests, which are the menu tip and the Settings tip. The About link's tip is one line and was measured once already. Every caller of `menubar_layout` and `copybox_layout`.
+	- Branch: nov17-2026111708444862
+	- Commit: 0aa7ed15
+	- Test case: `a_kept_tip_is_wrapped_once_while_it_stays_up` (dfe5r), `a_drawn_tip_is_wrapped_once_while_it_stays_up` (dfe5v), `the_menu_bar_measures_its_text_once` (dfe5t). ddkre's menu tip limit, which the old build fails.
+	- Acceptance signoff: Self-closed: the change does what the item asked, and its tests failed before and pass after.
+	- Closed: 20261117-093908
+	- Closed reason: Done
+
+- A Settings change copies the whole settings model
+	- ID: 2026111623500005
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- Each change, including each step of a slider drag, clones the model before setting one value.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: With every setting stored, 96 values, the copy cost 135 allocations, and a change cost 617, against 480 for the fill after it.
+		- 20261117: The Settings rules now read only the fields they need rather than the whole model, so a change and a reset set the model in place. A theme pick's font does the same. A change now costs 482 allocations, the fill and 2 more.
+	- Decisions:
+		- 20261117: The theme save's what-if for colors under a switch still works on a copy, since it must leave the stored values alone and runs only on a save.
+	- Branch: nov17-2026111623500005
+	- Commit: fb77c7f4
+	- Test case: dfe70 `a_change_does_not_copy_the_model`. A change or a reset with every setting stored costs less than a quarter of the stored count beyond a fill.
+	- Verified: 20261117. dfe70 fails with the copy put back (617 against a fill's 480) and passes with the fix. The quick run passes in all 5 areas, with 1486 unit tests. Miri wasn't run, since the quick run doesn't have a Miri area and the new test is skipped under Miri.
+	- Swept: every `model.clone()` in the tree. `set`, `reset` and the theme font path are fixed. The theme save's what-if is kept, per Decisions. The remaining one is in a config test. Every `Env::new` caller still builds through the same fields.
+	- Acceptance signoff: Self-closed: the cost was pinned by a test that fails on the old code, and the rules read the same values as before.
+	- Closed: 20261117-101357
+	- Closed reason: Done
+
+- Launch reads and parses config.shcl about 12 times
+	- ID: 2026111623500006
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- Each launch step reads the file again, and the last one parses the same text 3 more times.
+		- Read and parse it once.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: It was counted on a launch without a display, which stops after the settings read. A launch with a current file opened `config.shcl` 10 times and ran 22 shcl parses, 20 of them on the file's text. Now it opens it once and runs 11 parses, 9 on the file's text. A first launch without a file went from 11 opens to 2.
+	- Decisions:
+		- 20261117: The file is read once before the launch steps. Each step works on the text the one before it left, and a write that fails, or that the test guard skips, reads the file again.
+		- 20261117: The last step parses once, and that document feeds the complaints, the values and the settings model. A write's restated messages parse once too.
+		- 20261117: This departs from "parse it once". Each step still checks the text it gets for an older format, since a step can change the text. The check skips its second parse for a file without any errors, which shcl's upgrade leaves as it is anyway. The legacy check parses only when a flat old name is there. The state move parses its second copy only for a file that has state in it.
+		- 20261117: The `walk_settings` path change in the detail was tried and measured at about 2% of a walk, which is about 48 microseconds. It wasn't kept.
+	- Swept: every `std::fs::read` of the settings path inside `load`, all of them now through the one read. `restated_launch_messages` shared the double parse and takes the single one. Saves and the dialog read the file on their own and aren't part of a launch.
+	- Verified: 20261117. dfe7m and dfe7n pass, and both fail with a step that reads the disk again or a write the next step doesn't see. The quick gate passed: format, clippy, 1488 unit tests, script lints, and docs.
+	- Branch: nov17-2026111623500006
+	- Commit: 99bdc11a
+	- Test case: `the_launch_steps_read_the_settings_file_once` (dfe7m), `each_launch_step_reads_what_the_one_before_it_wrote` (dfe7n)
+	- Acceptance signoff: Self-closed: internal change, measured before and after, and its tests fail with the single read broken.
+	- Closed: 20261117-104300
+	- Closed reason: Done
+
+- Smaller allocations made on every frame in the render and dialog paths
+	- ID: 2026111623500007
+	- Type: Enhancement
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target version: rc.1
+	- Requirements:
+		- About 10 places make a new list or string each frame where a kept buffer or a borrow would do. None is large alone.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Progress log:
+		- 20261117: Done: the window's text area lists, main and halo, are kept between frames, and the menu and tip areas go to the renderer without a list. The dialog does the same for its 3 area lists.
+		- 20261117: Done: a rebuild puts the row fingerprints into the list it swapped out last time.
+		- 20261117: Done: the dialog finds kept shaped text by a borrowed key, so a frame at rest doesn't build a key. Its rect and text lists are kept between frames too.
+		- 20261117: It was measured in ddkre's window as allocations per frame on the window thread, over 3 runs each. A drag went from 307, 302, 302 to 296, 298, 294. At rest and with a tip up it's the same as before, since those frames skip the area build. A default Settings frame at rest, on the test thread, went from 201 to 129 for 69 text items, with the old key build put back for the before figure.
+	- Decisions:
+		- 20261117: The template's expanded copies are left alone, since tab labels are now built only when something they show changes. So is the color emoji fallback's family list, which is built once per character and kept.
+		- 20261117: `snapshot_rows` stays for the tests and the replay, as a wrapper over the new `snapshot_rows_into`. The dialog's `compose` and `scene` do the same over `compose_into` and `scene_into`.
+	- Verified: 20261117. Each new test fails with its part undone (a new list in place of the kept one; a key built for each lookup, 360 allocations over 60 frames; the dialog's lists not kept, 132 against 132) and passes with it. ddgh2 passes. The quick run passed in all 5 areas.
+	- Swept: every caller of the 4 `prepare` functions in `text.rs`, in `app.rs` and `dialog.rs`. Every list of `TextArea` in the source. Every place that sets `last_rows`. `pane/replay.rs` is test-only and keeps its own list.
+	- Test case: `reused_areas_keep_their_buffer` (dfe85), `kept_text_is_found_without_building_a_key` (dfe86), `a_frame_fills_the_last_frames_lists` (dfe87). ddkre's drag figures above.
+	- Branch: nov17-2026111623500007
+	- Commit: 5cc9ed6d
+	- Acceptance signoff: Self-closed: the change does what the item asked, its tests failed before and pass after, and the drag measured lower.
+	- Closed: 20261117-105807
+	- Closed reason: Done
+
+- Windows GUI test pixel checks read one pixel per call
+	- ID: 2026111623500008
+	- Type: Task
+	- Status: Closed
+	- Priority: Low
+	- Opened: 20261116-235000
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Requirements:
+		- The ink and diff checks call `GetPixel` 35k to 60k times per image, which takes seconds per check.
+		- Read the bitmap's bytes once instead. It needs a Windows box to test.
+		- Detail: `detail_backlog.md`, under this ID.
+	- Actual fix: `fInk` and `fDiff` lock the bitmap as 32-bit ARGB and count in a small C# class, a row at a time. The thresholds, sampling and rounding are the same as before.
+	- Decisions:
+		- 20261117: The C# takes the locked memory and its stride rather than a `Bitmap`, so it doesn't need a System.Drawing reference under either PowerShell, and its counting can be tested on Linux.
+		- 20261117: `fDiff` of a bitmap against itself returns 0 without locking, since a bitmap can't be locked twice. A step under 1 counts as 1, where the old loop never ended.
+	- Verified: 20261117 on b29w. The old and new functions gave the same answer in all 270 cases: 15 images in 32-bit, premultiplied, 24-bit, 16-bit, 8-bit indexed, BMP-loaded, cropped and bottom-up forms, sizes from 1x1 to 1280x720, steps 1 to 7, and edge cases. On a 1280x720 image, ink took 266 ms of CPU before and under 2 ms after, and diff 1.3 to 2.2 s before and 2.3 ms after, at 1 to 4% load. The `smoke` and `settingsdlg` scenarios passed with the change, and `idlewake`'s ink and diff readings looked as before.
+		- `idlewake`'s opaque arm failed "typing reached the shell" in that run. That check types and looks for a file, and doesn't read pixels.
+		- The new test dfe8t failed with the old `_lib.ps1`, with the ink line moved to 40, and with the second bitmap's stride ignored. It passes with the fix.
+	- Swept: every caller of `fInk` and `fDiff` under `cicd/tests/wingui` (`_gpuload`, `idlemin`, `idlewake`, `livecfg`, `perfladder`, `settingsdlg`, `smoke`, `softrender`, `wpremote`). `GetPixel` isn't used anywhere else in the repo.
+	- Test case: `cicd/tests/wingui/pixels-test.bash` (dfe8t), which checks the C# counts against one pixel at a time, rows top first and bottom first. The Windows comparison was a one-off rig, kept outside the repo.
+	- Branch: nov17-2026111623500008
+	- Commit: 2b981c4c
+	- Acceptance signoff: Self-closed: old and new gave the same answers on b29w, and the new test fails on the old code.
+	- Closed: 20261117-112921
 	- Closed reason: Done
 
 - Output under tmux: the scrolled-off strip is shaped again every frame, text shaping takes 80%, and the display steps down to High

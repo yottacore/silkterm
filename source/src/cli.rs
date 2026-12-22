@@ -215,6 +215,23 @@ pub fn shell_split(s: &str) -> anyhow::Result<Vec<String>> {
 	Ok(out)
 }
 
+/// One word written so `shell_split` reads it back the same, in quotes only when it needs them. Single quotes win where double ones would need a backslash, so `\\nas\my tools` stays readable.
+pub fn shell_quote(word: &str) -> String {
+	// a backslash at the end would escape the space after it
+	if !word.is_empty() && !word.ends_with('\\') && !word.contains([' ', '\t', '\'', '"']) {
+		return word.to_string();
+	}
+	let mut inner = String::with_capacity(word.len());
+	let mut chars = word.chars().peekable();
+	while let Some(c) = chars.next() {
+		if c == '"' || (c == '\\' && chars.peek().is_none_or(|next| matches!(next, '"' | '\\' | '$' | '`'))) {
+			inner.push('\\');
+		}
+		inner.push(c);
+	}
+	if inner != word && !word.contains('\'') { format!("'{word}'") } else { format!("\"{inner}\"") }
+}
+
 // Where a value flag's value comes from: `--opt=v`, `--opt v`, or `-o v`.
 struct Args {
 	items: Vec<String>,

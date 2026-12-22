@@ -4,11 +4,19 @@
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::term::TermMode;
-use winit::event::{KeyEvent, MouseButton};
-use winit::keyboard::{Key, ModifiersState, NamedKey, SmolStr};
+use winit::event::{KeyEvent, MouseButton, MouseScrollDelta};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey, SmolStr};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 
 use crate::keys::Bindings;
 use crate::pane::Toward;
+use crate::term::PaneId;
+
+/// Whether the pointer went anywhere. X11 reports it again where it was as the focus comes back, after any hotkey too, and an open menu then lost the row the arrow keys picked (2026122208583950). That report drops the fraction of a pixel, so go by whole ones.
+pub fn pointer_went(from: (f32, f32), to: (f32, f32)) -> bool {
+	let pixel = |(x, y): (f32, f32)| (x.floor(), y.floor());
+	pixel(from) != pixel(to)
+}
 
 /// A mouse event to report to the PTY. Wheel notches ride buttons 64/65; `None`
 /// is the "no button" code (3) used for bare motion and the X10 release.
@@ -149,6 +157,9 @@ pub fn edit_keys(mods: ModifiersState, mac: bool) -> EditKeys {
 	if mac { EditKeys { alt: false, shift: mods.shift_key(), shortcut: mods.super_key(), word: mods.alt_key(), line: mods.super_key(), types: !mods.super_key() && !mods.control_key() } } else { EditKeys { alt: mods.alt_key(), shift: mods.shift_key(), shortcut: mods.control_key(), word: mods.control_key(), line: false, types: !mods.control_key() } }
 }
 
+// how far short of a whole step the sum of its parts may come out
+const WHEEL_SLACK: f32 = 0.001;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WheelRoute {
 	Report,     // button 64/65 reports to a mouse-tracking app
@@ -166,6 +177,55 @@ pub fn wheel_route(mode: TermMode, shift: bool) -> WheelRoute {
 		WheelRoute::CursorKeys
 	} else {
 		WheelRoute::Scrollback
+	}
+}
+
+/// macOS turns a plain mouse's wheel sideways while Shift is held, so turn it back. A touchpad's pixels come as the fingers went.
+pub fn unturn_wheel(delta: MouseScrollDelta, shift: bool, mac: bool) -> MouseScrollDelta {
+	match delta {
+		MouseScrollDelta::LineDelta(x, 0.0) if shift && mac => MouseScrollDelta::LineDelta(0.0, x),
+		_ => delta,
+	}
+}
+
+/// How far a wheel event goes, sideways and up. Left and up are positive. A notch is 1, and so is a cell of a touchpad's pixels.
+pub fn wheel_travel(delta: MouseScrollDelta, cell_h: f32, mac: bool) -> (f32, f32) {
+	match delta {
+		MouseScrollDelta::LineDelta(x, y) => {
+			// macOS speeds a plain mouse up as it turns faster, and one slow notch comes in as 0.1
+			let notch = |lines: f32| if mac && lines != 0.0 { lines.abs().max(1.0) * lines.signum() } else { lines };
+			(notch(x), notch(y))
+		}
+		MouseScrollDelta::PixelDelta(pos) => (pos.x as f32 / cell_h, pos.y as f32 / cell_h),
+	}
+}
+
+/// What takes the wheel in whole steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelOver {
+	TabStrip,
+	Report(PaneId),
+	CursorKeys(PaneId),
+}
+
+/// Wheel travel that hasn't made a whole step yet. A hi-res wheel and a touchpad send many small ones.
+#[derive(Debug, Default)]
+pub struct WheelSum {
+	part: f32,
+	over: Option<WheelOver>,
+}
+
+impl WheelSum {
+	/// The whole steps there are to send now. A turn the other way starts over, and so does moving on to something else.
+	pub fn add(&mut self, over: WheelOver, travel: f32) -> i32 {
+		if self.over != Some(over) || self.part * travel < 0.0 {
+			*self = Self { part: 0.0, over: Some(over) };
+		}
+		self.part += travel;
+		// 120 parts of a notch add up to a hair under 1
+		let whole = (self.part + WHEEL_SLACK.copysign(self.part)).trunc();
+		self.part -= whole;
+		whole as i32
 	}
 }
 
@@ -193,6 +253,9 @@ pub enum Hotkey {
 	MoveTab { forward: bool },
 	Copy,
 	Paste,
+	Find,
+	FindNext,
+	FindPrevious,
 	// Command+Q on macOS, for a press the menu bar doesn't take
 	Quit,
 	SplitRight,
@@ -390,13 +453,77 @@ fn typed_key(key: &Key, text: Option<&str>) -> Option<Key> {
 }
 
 /// Name a key the platform couldn't, so every reader of the event sees the
-/// character rather than nothing. Both window event handlers call this before
-/// they look at a key.
-pub fn name_typed(mut ev: KeyEvent) -> KeyEvent {
+/// character rather than nothing. Every window's key handler calls this before
+/// it looks at a key. With `latin`, a key that types another script is read as the Latin key at its place.
+pub fn name_typed(mut ev: KeyEvent, mods: ModifiersState, latin: bool) -> KeyEvent {
 	if let Some(key) = typed_key(&ev.logical_key, ev.text.as_deref()) {
 		ev.logical_key = key;
 	}
+	if latin && let Some(key) = chord_key(&crate::config::settings().keys, &ev.logical_key, &ev.key_without_modifiers(), ev.physical_key, mods) {
+		// Alt sends the text, so that has to change too
+		ev.text = key.to_text().map(SmolStr::new);
+		ev.logical_key = key;
+	}
 	ev
+}
+
+/// Whether the keys held make a press a chord rather than typing. Option on a Mac types, unless it acts as Alt.
+pub fn chord_held(mods: ModifiersState, mac: bool, as_alt: bool) -> bool {
+	mods.control_key() || mods.super_key() || (mods.alt_key() && (!mac || as_alt))
+}
+
+// A hotkey set to a Cyrillic letter in the config file still gets that letter.
+fn chord_key(keys: &Bindings, key: &Key, base: &Key, physical: PhysicalKey, mods: ModifiersState) -> Option<Key> {
+	if keys.hotkey(key, mods).is_some() { None } else { latin_key(key, base, physical, mods.shift_key()) }
+}
+
+/// What the key at this place types on a US layout, when the layout in use has a letter of another script there. It goes by `base`, the key with nothing held, since Arabic Shift+C types "}". Latin layouts are left alone, or Ctrl+C would move on Dvorak.
+pub fn latin_key(key: &Key, base: &Key, physical: PhysicalKey, shift: bool) -> Option<Key> {
+	let (Key::Character(_), Key::Character(plain), PhysicalKey::Code(code)) = (key, base, physical) else {
+		return None;
+	};
+	if !plain.chars().next().is_some_and(non_latin) {
+		return None;
+	}
+	let us = us_char(code)?;
+	let typed = match (shift, us) {
+		(false, _) => SmolStr::new(us.to_string()),
+		(true, '-') => SmolStr::new("_"),
+		(true, _) => crate::keys::us_shifted(us).map_or_else(|| SmolStr::new(us.to_ascii_uppercase().to_string()), SmolStr::new),
+	};
+	Some(Key::Character(typed))
+}
+
+// By block rather than `is_alphabetic`, which is false for the vowel sign on the Hindi D key and the tone mark on the Thai H key.
+fn non_latin(ch: char) -> bool {
+	matches!(u32::from(ch),
+		0x0370..=0x1cff // Greek, Cyrillic, Hebrew, Arabic, the Indic scripts, Thai, Georgian
+		| 0x1f00..=0x1fff // accented Greek
+		| 0x2c80..=0x2dff // Coptic, Tifinagh
+		| 0x3040..=0xa6ff // kana, Han, Yi
+		| 0xa800..=0xab2f
+		| 0xab70..=0xd7ff // Hangul
+		| 0xfb1d..=0xfdff // Hebrew and Arabic presentation forms
+		| 0xfe70..=0xfeff
+		| 0x1_0000..=0x1_efff)
+}
+
+#[rustfmt::skip]
+fn us_char(code: KeyCode) -> Option<char> {
+	Some(match code {
+		KeyCode::KeyA => 'a', KeyCode::KeyB => 'b', KeyCode::KeyC => 'c', KeyCode::KeyD => 'd', KeyCode::KeyE => 'e',
+		KeyCode::KeyF => 'f', KeyCode::KeyG => 'g', KeyCode::KeyH => 'h', KeyCode::KeyI => 'i', KeyCode::KeyJ => 'j',
+		KeyCode::KeyK => 'k', KeyCode::KeyL => 'l', KeyCode::KeyM => 'm', KeyCode::KeyN => 'n', KeyCode::KeyO => 'o',
+		KeyCode::KeyP => 'p', KeyCode::KeyQ => 'q', KeyCode::KeyR => 'r', KeyCode::KeyS => 's', KeyCode::KeyT => 't',
+		KeyCode::KeyU => 'u', KeyCode::KeyV => 'v', KeyCode::KeyW => 'w', KeyCode::KeyX => 'x', KeyCode::KeyY => 'y',
+		KeyCode::KeyZ => 'z',
+		KeyCode::Digit0 => '0', KeyCode::Digit1 => '1', KeyCode::Digit2 => '2', KeyCode::Digit3 => '3', KeyCode::Digit4 => '4',
+		KeyCode::Digit5 => '5', KeyCode::Digit6 => '6', KeyCode::Digit7 => '7', KeyCode::Digit8 => '8', KeyCode::Digit9 => '9',
+		KeyCode::Backquote => '`', KeyCode::Minus => '-', KeyCode::Equal => '=', KeyCode::BracketLeft => '[',
+		KeyCode::BracketRight => ']', KeyCode::Backslash => '\\', KeyCode::Semicolon => ';', KeyCode::Quote => '\'',
+		KeyCode::Comma => ',', KeyCode::Period => '.', KeyCode::Slash => '/',
+		_ => return None,
+	})
 }
 
 // The tilde-form CSI number for a key, if it has one (`ESC [ <n> ~`).
@@ -737,6 +864,159 @@ mod tests {
 		assert_eq!(OptionAlt::parse("meta"), None);
 	}
 
+	// One key press on some layout: what it typed, what it types with nothing
+	// held, and where it is. What comes back is what the handlers then read.
+	fn struck(keys: &Bindings, typed: &str, base: &str, code: KeyCode, mods: ModifiersState) -> Key {
+		let key = Key::Character(typed.into());
+		chord_key(keys, &key, &Key::Character(base.into()), PhysicalKey::Code(code), mods).unwrap_or(key)
+	}
+
+	// Test ID: dgywd
+	#[test]
+	fn ctrl_sends_the_latin_letter_of_a_key_that_types_another_script() {
+		let keys = Bindings::defaults(false);
+		let sent = |typed, base, code, mods| {
+			let key = struck(&keys, typed, base, code, mods);
+			encode_key(&key, key.to_text(), mods, false, false)
+		};
+		for (layout, c, d) in [("ru", "\u{441}", "\u{432}"), ("gr", "\u{3c8}", "\u{3b4}"), ("il", "\u{5d1}", "\u{5d2}"), ("ara", "\u{624}", "\u{64a}"), ("in", "\u{92e}", "\u{94d}"), ("th", "\u{e41}", "\u{e01}")] {
+			assert_eq!(sent(c, c, KeyCode::KeyC, CTRL), Some(vec![3]), "{layout}");
+			assert_eq!(sent(d, d, KeyCode::KeyD, CTRL), Some(vec![4]), "{layout}");
+		}
+		// marks, which aren't letters
+		assert_eq!(sent("\u{e49}", "\u{e49}", KeyCode::KeyH, CTRL), Some(vec![8]));
+		assert_eq!(sent("\u{445}", "\u{445}", KeyCode::BracketLeft, CTRL), Some(vec![0x1b]));
+		assert_eq!(sent("\u{44b}", "\u{44b}", KeyCode::KeyS, CTRL | ModifiersState::ALT), Some(vec![0x1b, 0x13]));
+		// Alt sends the text, which has to be the Latin letter too
+		assert_eq!(sent("\u{430}", "\u{430}", KeyCode::KeyF, ModifiersState::ALT), Some(b"\x1bf".to_vec()));
+		assert_eq!(sent("[", "\u{628}", KeyCode::KeyF, ModifiersState::ALT | ModifiersState::SHIFT), Some(b"\x1bF".to_vec()));
+	}
+
+	// Arabic types "}" and "[" with Shift on the C and F keys, so what was typed can't be what decides.
+	// Test ID: dgywe
+	#[test]
+	fn the_hotkeys_answer_on_a_layout_of_another_script() {
+		let keys = Bindings::defaults(false);
+		let hit = |typed, base, code, mods| hotkey_in(&keys, &struck(&keys, typed, base, code, mods), mods, true, false);
+		let places = [(KeyCode::KeyC, Hotkey::Copy), (KeyCode::KeyV, Hotkey::Paste), (KeyCode::KeyT, Hotkey::NewTab), (KeyCode::KeyF, Hotkey::Find)];
+		for (layout, typed) in [("ru", [("\u{421}", "\u{441}"), ("\u{41c}", "\u{43c}"), ("\u{415}", "\u{435}"), ("\u{410}", "\u{430}")]), ("gr", [("\u{3a8}", "\u{3c8}"), ("\u{3a9}", "\u{3c9}"), ("\u{3a4}", "\u{3c4}"), ("\u{3a6}", "\u{3c6}")]), ("il", [("C", "\u{5d1}"), ("V", "\u{5d4}"), ("T", "\u{5d0}"), ("F", "\u{5db}")]), ("ara", [("}", "\u{624}"), ("{", "\u{631}"), ("\u{625}", "\u{641}"), ("[", "\u{628}")])] {
+			for ((typed, base), (code, want)) in typed.into_iter().zip(places) {
+				assert_eq!(hit(typed, base, code, CTRL_SHIFT), Some(want), "{layout} {code:?}");
+			}
+		}
+		assert_eq!(hit("\u{431}", "\u{431}", KeyCode::Comma, CTRL), Some(Hotkey::Settings));
+		assert_eq!(hit("\u{430}", "\u{430}", KeyCode::KeyF, ModifiersState::ALT), Some(Hotkey::MenuTitle('F')));
+		// a sign with Shift is the US one, and "-" makes "_"
+		assert_eq!(struck(&keys, "\u{425}", "\u{445}", KeyCode::BracketLeft, CTRL_SHIFT), Key::Character("{".into()));
+		assert_eq!(struck(&keys, "\u{e39}", "\u{e39}", KeyCode::Minus, CTRL_SHIFT), Key::Character("_".into()));
+	}
+
+	// Ctrl+C is where the layout puts its C on Dvorak, not where US has it. The
+	// same goes for a Latin letter US lacks.
+	// Test ID: dgywf
+	#[test]
+	fn a_latin_layout_keeps_its_own_places() {
+		let keys = Bindings::defaults(false);
+		for (layout, typed, code) in [("dvorak", "j", KeyCode::KeyC), ("dvorak", "'", KeyCode::KeyQ), ("colemak", "s", KeyCode::KeyD), ("bepo", "\u{e9}", KeyCode::KeyW), ("bepo", "\u{e8}", KeyCode::KeyT), ("de", "z", KeyCode::KeyY), ("de", "\u{fc}", KeyCode::BracketLeft), ("de", "\u{df}", KeyCode::Minus), ("fr", "q", KeyCode::KeyA), ("fr", "\u{e0}", KeyCode::Digit0), ("cz", "\u{11b}", KeyCode::Digit2), ("tr", "\u{131}", KeyCode::KeyI), ("tr", "\u{15f}", KeyCode::Semicolon), ("vn", "\u{1eb1}", KeyCode::Digit1), ("us", "c", KeyCode::KeyC)] {
+			for mods in [CTRL, CTRL_SHIFT, ModifiersState::ALT, COMMAND, CTRL | ModifiersState::ALT] {
+				assert_eq!(struck(&keys, typed, typed, code, mods), Key::Character(typed.into()), "{layout} {code:?} {mods:?}");
+			}
+		}
+	}
+
+	// Test ID: dgywg
+	#[test]
+	fn only_a_character_with_a_place_is_read_as_latin() {
+		let es = Key::Character("\u{441}".into());
+		let at = PhysicalKey::Code(KeyCode::KeyC);
+		assert_eq!(latin_key(&es, &es, at, false), Some(Key::Character("c".into())));
+		assert_eq!(latin_key(&Key::Dead(Some('\u{384}')), &es, at, false), None);
+		assert_eq!(latin_key(&Key::Named(NamedKey::Enter), &es, at, false), None);
+		assert_eq!(latin_key(&es, &Key::Dead(Some('\u{384}')), at, false), None);
+		assert_eq!(latin_key(&es, &es, PhysicalKey::Code(KeyCode::IntlBackslash), false), None);
+		// the touch keyboard and text expanders give a character no place
+		assert_eq!(latin_key(&es, &es, PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified), false), None);
+	}
+
+	// Test ID: dgywh
+	#[test]
+	fn a_text_box_takes_its_shortcuts_on_a_layout_of_another_script() {
+		use crate::settings_ui::EditCmd;
+		use crate::textedit::{LineKey, line_key};
+		for (mac, mods) in [(false, CTRL), (true, COMMAND)] {
+			let keys = Bindings::defaults(mac);
+			for (typed, code, want) in [("\u{444}", KeyCode::KeyA, EditCmd::SelectAll), ("\u{441}", KeyCode::KeyC, EditCmd::Copy), ("\u{447}", KeyCode::KeyX, EditCmd::Cut), ("\u{43c}", KeyCode::KeyV, EditCmd::Paste)] {
+				// Command+C and V are hotkeys on a Mac, by the Latin letter
+				let key = struck(&keys, typed, typed, code, mods);
+				assert_eq!(line_key(&key, edit_keys(mods, mac), false), Some(LineKey::Edit(want)), "{typed} mac {mac}");
+			}
+		}
+	}
+
+	// Option alone composes on a Mac, so it's typing there until it acts as Alt.
+	// Test ID: dgywj
+	#[test]
+	fn plain_typing_and_option_on_a_mac_are_not_chords() {
+		let (alt, shift) = (ModifiersState::ALT, ModifiersState::SHIFT);
+		for mac in [false, true] {
+			for as_alt in [false, true] {
+				assert!(!chord_held(NONE, mac, as_alt) && !chord_held(shift, mac, as_alt));
+				assert!(chord_held(CTRL, mac, as_alt) && chord_held(COMMAND, mac, as_alt) && chord_held(CTRL | alt, mac, as_alt));
+			}
+		}
+		assert!(chord_held(alt, false, false));
+		assert!(!chord_held(alt, true, false) && !chord_held(alt | shift, true, false));
+		assert!(chord_held(alt, true, true));
+	}
+
+	// Setting a hotkey on a Russian layout saves the Latin letter, and also one the file already has in Cyrillic keeps working.
+	// Test ID: dgywk
+	#[test]
+	fn a_hotkey_pressed_on_a_russian_layout_is_saved_in_latin() {
+		use crate::keys::{Press, press};
+		let keys = Bindings::defaults(false);
+		let key = struck(&keys, "\u{41a}", "\u{43a}", KeyCode::KeyR, CTRL_SHIFT);
+		let Press::Chord(chord) = press(&key, CTRL_SHIFT, false) else {
+			panic!("{key:?} is no chord");
+		};
+		assert_eq!(chord.spoken(false), "Ctrl+Shift+R");
+		let old = keys.with_own(Hotkey::Find, Some(vec![Chord::parse("Ctrl+Shift+\u{43a}").unwrap()]));
+		let key = struck(&old, "\u{41a}", "\u{43a}", KeyCode::KeyR, CTRL_SHIFT);
+		assert_eq!(old.hotkey(&key, CTRL_SHIFT), Some(Hotkey::Find));
+	}
+
+	// Caps Lock changes what a key types but not where it is, and Hebrew types a Latin capital with it on. Windows reports AltGr made of Ctrl and Alt as both held.
+	// Test ID: dgyx8
+	#[test]
+	fn caps_lock_altgr_and_option_as_alt_go_by_the_place() {
+		let keys = Bindings::defaults(false);
+		let (alt, ctrl_alt) = (ModifiersState::ALT, CTRL | ModifiersState::ALT);
+		let sent = |typed, base, code, mods, composes| {
+			let key = struck(&keys, typed, base, code, mods);
+			encode_key(&key, key.to_text(), mods, false, composes)
+		};
+		assert_eq!(sent("\u{421}", "\u{441}", KeyCode::KeyC, CTRL, false), Some(vec![3]));
+		assert_eq!(sent("C", "\u{5d1}", KeyCode::KeyC, CTRL, false), Some(vec![3]));
+		assert_eq!(sent("\u{20ac}", "\u{3b5}", KeyCode::KeyE, ctrl_alt, false), Some(vec![0x1b, 5]));
+		assert_eq!(struck(&keys, "\u{20ac}", "e", KeyCode::KeyE, ctrl_alt), Key::Character("\u{20ac}".into()));
+		assert_eq!(struck(&keys, "@", "q", KeyCode::KeyQ, ctrl_alt), Key::Character("@".into()));
+		// Option as Alt on a Mac hands over the plain Cyrillic letter
+		assert!(chord_held(alt, true, OptionAlt::Left.held(alt, (true, false))));
+		assert!(!chord_held(alt, true, OptionAlt::Left.held(alt, (false, true))));
+		assert_eq!(sent("\u{430}", "\u{430}", KeyCode::KeyF, alt, false), Some(b"\x1bf".to_vec()));
+	}
+
+	// Test ID: dgyx9
+	#[test]
+	fn every_letter_and_digit_place_is_its_own_key() {
+		use KeyCode as K;
+		let codes = [K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyM, K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR, K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ, K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
+		for code in codes {
+			// the code's name ends in what its key types
+			assert_eq!(us_char(code), format!("{code:?}").to_ascii_lowercase().chars().last(), "{code:?}");
+		}
+	}
+
 	const CTRL: ModifiersState = ModifiersState::CONTROL;
 	const CTRL_SHIFT: ModifiersState = ModifiersState::CONTROL.union(ModifiersState::SHIFT);
 
@@ -789,6 +1069,7 @@ mod tests {
 		assert_eq!(named(NamedKey::F11, NONE), Some(Hotkey::Fullscreen));
 		assert_eq!(chord("V", CTRL_SHIFT), Some(Hotkey::Paste));
 		assert_eq!(chord("C", CTRL_SHIFT), Some(Hotkey::Copy));
+		assert_eq!(chord("F", CTRL_SHIFT), Some(Hotkey::Find));
 		assert_eq!(chord("v", CTRL), None);
 	}
 
@@ -960,7 +1241,7 @@ mod tests {
 		assert!(command_defaults(false).is_empty());
 		let mac_keys = Bindings::defaults(true);
 		let find = |hotkey| mac_keys.shown(hotkey).map(|chord| chord.spoken(true));
-		for (hotkey, spoken) in [(Hotkey::NewTab, "Command+T"), (Hotkey::CloseTab, "Command+W"), (Hotkey::NewWindow, "Command+N"), (Hotkey::Copy, "Command+C"), (Hotkey::Paste, "Command+V"), (Hotkey::Settings, "Command+,"), (Hotkey::Quit, "Command+Q"), (Hotkey::Zoom(1), "Command+Plus"), (Hotkey::Zoom(-1), "Command+Minus"), (Hotkey::ZoomReset, "Command+0"), (Hotkey::Fullscreen, "Control+Command+F"), (Hotkey::PrevTab, "Shift+Command+["), (Hotkey::NextTab, "Shift+Command+]")] {
+		for (hotkey, spoken) in [(Hotkey::NewTab, "Command+T"), (Hotkey::CloseTab, "Command+W"), (Hotkey::NewWindow, "Command+N"), (Hotkey::Copy, "Command+C"), (Hotkey::Paste, "Command+V"), (Hotkey::Find, "Command+F"), (Hotkey::FindNext, "Command+G"), (Hotkey::FindPrevious, "Shift+Command+G"), (Hotkey::Settings, "Command+,"), (Hotkey::Quit, "Command+Q"), (Hotkey::Zoom(1), "Command+Plus"), (Hotkey::Zoom(-1), "Command+Minus"), (Hotkey::ZoomReset, "Command+0"), (Hotkey::Fullscreen, "Control+Command+F"), (Hotkey::PrevTab, "Shift+Command+["), (Hotkey::NextTab, "Shift+Command+]")] {
 			assert_eq!(find(hotkey).as_deref(), Some(spoken));
 		}
 		// "+" is Shift+"=", so Command+= counts too
@@ -969,7 +1250,6 @@ mod tests {
 		// a different modifier set is a different chord
 		assert_eq!(on("t", COMMAND.union(ModifiersState::SHIFT), true), None);
 		assert_eq!(on("c", COMMAND.union(ModifiersState::ALT), true), None);
-		assert_eq!(on("f", COMMAND, true), None, "Command+F isn't bound");
 		assert_eq!(on("k", COMMAND, true), None);
 		// no Ctrl or Alt chord is the program's on a Mac, though many are elsewhere
 		let mut keys: Vec<String> = ('a'..='z').map(String::from).collect();
@@ -1159,7 +1439,7 @@ mod tests {
 		for c in 'a'..='z' {
 			let hotkey = chord(&c.to_string(), CTRL_SHIFT);
 			match c {
-				't' | 'w' | 'n' | 'c' | 'v' => assert!(hotkey.is_some(), "{c}"),
+				't' | 'w' | 'n' | 'c' | 'v' | 'f' => assert!(hotkey.is_some(), "{c}"),
 				_ => assert_eq!(hotkey, None, "Ctrl+Shift+{c}"),
 			}
 		}
@@ -1290,6 +1570,79 @@ mod tests {
 		assert_eq!(wheel_route(alt_screen, true), WheelRoute::CursorKeys);
 	}
 
+	fn swipe(x: f64, y: f64) -> MouseScrollDelta {
+		MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(x, y))
+	}
+
+	// A tilt wheel and a touchpad's sideways part have no up or down.
+	// Test ID: dgyqh
+	#[test]
+	fn a_sideways_scroll_is_not_a_step_down() {
+		for mac in [false, true] {
+			assert_eq!(wheel_travel(MouseScrollDelta::LineDelta(1.0, 0.0), 20.0, mac), (1.0, 0.0));
+			assert_eq!(wheel_travel(MouseScrollDelta::LineDelta(-1.0, 0.0), 20.0, mac), (-1.0, 0.0));
+			assert_eq!(wheel_travel(swipe(50.0, 0.0), 20.0, mac), (2.5, 0.0));
+			assert_eq!(wheel_travel(swipe(0.0, 0.0), 20.0, mac), (0.0, 0.0), "the end of a swipe");
+			assert_eq!(wheel_travel(MouseScrollDelta::LineDelta(0.0, 1.0), 20.0, mac), (0.0, 1.0));
+			assert_eq!(wheel_travel(MouseScrollDelta::LineDelta(0.0, -3.0), 20.0, mac), (0.0, -3.0));
+			assert_eq!(wheel_travel(swipe(0.0, -50.0), 20.0, mac), (0.0, -2.5));
+		}
+		assert_eq!(WheelSum::default().add(WheelOver::Report(1), 0.0), 0);
+	}
+
+	// Test ID: dgyqj
+	#[test]
+	fn small_wheel_steps_add_up_to_whole_ones() {
+		let total = |deltas: &[MouseScrollDelta]| {
+			let mut sum = WheelSum::default();
+			deltas.iter().map(|&delta| sum.add(WheelOver::Report(1), wheel_travel(delta, 20.0, false).1)).collect::<Vec<_>>()
+		};
+		let sent = |deltas: &[MouseScrollDelta]| total(deltas).iter().sum::<i32>();
+		assert_eq!(total(&[MouseScrollDelta::LineDelta(0.0, 0.125); 8]), [0, 0, 0, 0, 0, 0, 0, 1], "a hi-res wheel's detent");
+		assert_eq!(sent(&[MouseScrollDelta::LineDelta(0.0, 1.0 / 120.0); 120]), 1);
+		assert_eq!(sent(&[MouseScrollDelta::LineDelta(0.0, -1.0 / 120.0); 240]), -2);
+		assert_eq!(sent(&[swipe(0.0, 3.0); 10]), 1);
+		assert_eq!(sent(&[swipe(0.0, -3.0); 100]), -15);
+		assert_eq!(sent(&[MouseScrollDelta::LineDelta(0.0, 3.0)]), 3, "whole notches all go out at once");
+	}
+
+	// Test ID: dgyqk
+	#[test]
+	fn part_steps_start_over_on_a_turn_or_a_move() {
+		let mut sum = WheelSum::default();
+		assert_eq!(sum.add(WheelOver::Report(1), 0.9), 0);
+		assert_eq!(sum.add(WheelOver::Report(1), -0.2), 0);
+		assert_eq!(sum.add(WheelOver::Report(1), -0.8), -1, "the 0.9 the other way is gone");
+		for next in [WheelOver::Report(2), WheelOver::CursorKeys(2), WheelOver::TabStrip] {
+			assert_eq!(sum.add(next, 0.9), 0, "{next:?} got what was left from before");
+		}
+	}
+
+	// Test ID: dgyqm
+	#[test]
+	fn one_slow_notch_on_macos_is_a_whole_one() {
+		let slow = MouseScrollDelta::LineDelta(0.0, -0.1);
+		assert_eq!(wheel_travel(slow, 20.0, true), (0.0, -1.0));
+		assert_eq!(wheel_travel(slow, 20.0, false), (0.0, -0.1), "a hi-res wheel elsewhere");
+		assert_eq!(wheel_travel(MouseScrollDelta::LineDelta(0.0, 4.5), 20.0, true), (0.0, 4.5));
+	}
+
+	// Test ID: dgys8
+	#[test]
+	fn shift_and_the_wheel_go_up_and_down_on_macos() {
+		let travel = |delta, shift, mac| wheel_travel(unturn_wheel(delta, shift, mac), 20.0, mac);
+		let turned = |x| MouseScrollDelta::LineDelta(x, 0.0);
+		assert_eq!(travel(turned(3.0), true, true), (0.0, 3.0));
+		assert_eq!(travel(turned(-3.0), true, true), (0.0, -3.0));
+		assert_eq!(travel(turned(-0.1), true, true), (0.0, -1.0), "one slow notch");
+		assert_eq!(travel(turned(1.0), false, true), (1.0, 0.0), "a tilt wheel");
+		assert_eq!(travel(turned(1.0), true, false), (1.0, 0.0), "only macOS turns it");
+		assert_eq!(travel(MouseScrollDelta::LineDelta(0.0, 2.0), true, true), (0.0, 2.0), "a mouse whose driver leaves it alone");
+		assert_eq!(travel(swipe(50.0, 0.0), true, true), (2.5, 0.0), "a sideways swipe");
+		assert_eq!(travel(turned(0.0), true, true), (0.0, 0.0), "an empty event");
+		assert_eq!(travel(MouseScrollDelta::LineDelta(1.0, 2.0), true, true), (1.0, 2.0), "both ways at once is left alone");
+	}
+
 	// Test ID: dd5p8
 	#[test]
 	fn an_armed_tab_close_fires_only_on_its_own_box() {
@@ -1362,5 +1715,17 @@ mod tests {
 		assert!(copy_allowed(CopyFrom::Output, true, true));
 		assert!(!copy_allowed(CopyFrom::Output, false, true));
 		assert!(!copy_allowed(CopyFrom::Output, true, false));
+	}
+
+	// Test ID: dgzby
+	#[test]
+	fn a_pointer_told_where_it_already_was_went_nowhere() {
+		assert!(!pointer_went((200.0, 300.0), (200.0, 300.0)));
+		// the fraction a mouse left is gone from the report that comes with the focus
+		assert!(!pointer_went((200.7, 300.2), (200.0, 300.0)));
+		assert!(pointer_went((200.7, 300.2), (201.0, 300.2)));
+		assert!(pointer_went((200.0, 300.0), (200.0, 299.9)));
+		// off the window's left edge isn't its first pixel
+		assert!(pointer_went((0.4, 5.0), (-0.4, 5.0)));
 	}
 }

@@ -34,6 +34,7 @@
 ##		Display/size is overridable via CICD_HEADLESS_DISPLAY / CICD_HEADLESS_SIZE
 ##		(legacy RPD_* names still honored as fallbacks).
 ##		start --wm waits up to CICD_HEADLESS_WM_WAIT seconds (10) for the WM.
+##		A start or stop waits up to CICD_HEADLESS_LOCK_WAIT seconds (60) for another one on the same number, then fails.
 ##		A server belongs to the process that ran `start` (the calling script).
 ##		While that process lives, only it may stop the server, and another run's
 ##		`start` on the same number is refused rather than shared. Once it has
@@ -87,8 +88,8 @@ xLock="/tmp/.X${num}-lock"
 
 ## A pid alone isn't a process: a run killed before `stop` leaves its pid file,
 ## and the number can come back as anything. The start time from /proc goes with
-## it, so a record names one process and no other.
-fStartedAt() { local s; { read -r s <"/proc/${1}/stat"; } 2>/dev/null || return 1; s="${s##*) }"; set -- ${s}; echo "${20}"; }
+## it, so a record names one process and no other. One that exited but wasn't reaped is gone too.
+fStartedAt() { local s; { read -r s <"/proc/${1}/stat"; } 2>/dev/null || return 1; s="${s##*) }"; set -- ${s}; [[ "${1}" != [ZX] ]] || return 1; echo "${20}"; }
 fRecord() { echo "${1} $(fStartedAt "${1}")"; }
 fSame() { local p t; read -r p t <<<"${1}"; [[ -n "${t}" && "$(fStartedAt "${p}" || true)" == "${t}" ]]; }
 fAlive() { [[ -f "${1}" ]] && fSame "$(<"${1}")"; }
@@ -107,6 +108,26 @@ fEndIt() {
 me="$(fRecord "${PPID}")"
 fOwnedByOther() { [[ -f "${ownerFile}" ]] && [[ "$(<"${ownerFile}")" != "${me}" ]] && fSame "$(<"${ownerFile}")"; }
 
+## One start or stop at a time per number. A stop removes its records only once the server has exited, and a start in that gap lost its own to it, so nothing ended its server (2026122202470873). The lock is a record of who has it, good for as long as that process lives. An flock kept open here went to every child too, and one left by a killed start kept it. So flock only guards the look at the record.
+lockFile="${runDir}/lock-${num}"
+lockWaitSecs="${CICD_HEADLESS_LOCK_WAIT:-60}"
+[[ "${lockWaitSecs}" =~ ^[0-9]{1,6}$ ]] || lockWaitSecs=60
+fLock_Try() { ( flock -n 9 || exit 1; ! fSame "$(<"${lockFile}")" || exit 1; fRecord "$$" >"${lockFile}" ) 9>>"${lockFile}"; }
+fLock() {
+	command -v flock >/dev/null 2>&1 || return 0
+	local -r giveUp=$((SECONDS + 10#${lockWaitSecs}))
+	until fLock_Try; do
+		if ((SECONDS >= giveUp)); then
+			echo "${display} is busy: another start or stop (pid $(fPidOf "${lockFile}")) hasn't finished in ${lockWaitSecs}s" >&2
+			return 1
+		fi
+		sleep 0.1
+	done
+}
+
+## Ask the display something. A server that takes the connection and never answers would keep us, and the lock, for good. 124 means it ran out of time, and asking again is no use.
+fAsk() { fOnX timeout --foreground 10 "${@}"; }
+
 ## A detached watcher ends the session once its owner has gone. It holds none of the caller's output, so a caller reading ours through a pipe isn't kept waiting, and it leaves alone a session that was stopped or taken over since.
 fWatch_Spawn() {
 	local -r self="$(realpath -e -- "${BASH_SOURCE[0]}")"
@@ -122,6 +143,7 @@ fWatch() {
 	[[ -n "${owner}" && -n "${xrec}" ]] || exit 2
 	fOurs() { [[ -f "${ownerFile}" && "$(<"${ownerFile}")" == "${owner}" && -f "${xvfbPid}" && "$(<"${xvfbPid}")" == "${xrec}" ]]; }
 	while fOurs && fSame "${owner}"; do sleep 1; done
+	until fLock; do fOurs || exit 0; sleep 1; done
 	fOurs || exit 0
 	fStop_Now
 }
@@ -135,6 +157,7 @@ fStart() {
 			*) echo "usage: start [--wm] [--keep]" >&2; exit 2 ;;
 		esac
 	done
+	fLock || exit 1
 	if fAlive "${xvfbPid}"; then
 		if fOwnedByOther; then
 			echo "Xvfb on ${display} belongs to another run (pid $(fPidOf "${ownerFile}")); not sharing it" >&2
@@ -158,22 +181,26 @@ fStart() {
 		local pid=$!
 		fRecord "${pid}" > "${xvfbPid}"
 		echo "${me}" > "${ownerFile}"
+		## Before the wait below, so a start that is killed in it leaves nothing behind either.
+		[[ -n "${keep}" ]] || fWatch_Spawn
 		## Up means ours is still running, has the number, and takes connections.
-		local ok=""
+		local ok="" rc
 		for _ in {1..50}; do
 			kill -0 "${pid}" 2>/dev/null || break
-			if [[ "$(tr -dc '0-9' 2>/dev/null <"${xLock}" || true)" == "${pid}" ]] \
-				&& DISPLAY="${display}" xdpyinfo >/dev/null 2>&1; then ok=1; break; fi
+			if [[ "$(tr -dc '0-9' 2>/dev/null <"${xLock}" || true)" == "${pid}" ]]; then
+				rc=0; fAsk xdpyinfo >/dev/null 2>&1 || rc=$?
+				((rc != 0)) || { ok=1; break; }
+				((rc != 124)) || break
+			fi
 			sleep 0.1
 		done
 		if [[ -z "${ok}" ]]; then
-			kill "${pid}" 2>/dev/null || true
+			fEndIt "$(<"${xvfbPid}")"
 			rm -f "${xvfbPid}" "${ownerFile}"
 			echo "Xvfb didn't come up on ${display}; see ${runDir}/xvfb-${num}.log" >&2
 			exit 1
 		fi
 		fresh=1
-		[[ -n "${keep}" ]] || fWatch_Spawn
 		echo "Started Xvfb on ${display} (pid ${pid}, ${size})"
 	fi
 	if [[ -n "${wm}" ]]; then
@@ -208,10 +235,10 @@ wmWaitSecs="${CICD_HEADLESS_WM_WAIT:-10}"
 ## A WM that died leaves the root property behind, so the first half alone lies.
 fWmUp() {
 	local id self
-	id="$(fOnX xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null || true)"
+	id="$(fAsk xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null)" || return $?
 	[[ "${id}" == *"window id # "* ]] || return 1
 	id="${id##* }"
-	self="$(fOnX xprop -id "${id}" _NET_SUPPORTING_WM_CHECK 2>/dev/null || true)"
+	self="$(fAsk xprop -id "${id}" _NET_SUPPORTING_WM_CHECK 2>/dev/null)" || return $?
 	[[ "${self##* }" == "${id}" ]]
 }
 fWmWait() {
@@ -219,6 +246,7 @@ fWmWait() {
 	for ((i = 0; i < wmWaitSecs * 10; i++)); do
 		fAlive "${wmPid}" || return 1
 		fWmUp && return 0
+		(($? != 124)) || return 1
 		sleep 0.1
 	done
 	return 1
@@ -241,6 +269,7 @@ fShot() {
 }
 
 fStop() {
+	fLock || return 1
 	if fAlive "${xvfbPid}" && fOwnedByOther; then
 		echo "Xvfb on ${display} belongs to another run (pid $(fPidOf "${ownerFile}")); leaving it" >&2
 		return 1
@@ -282,3 +311,4 @@ esac
 ##		  doesn't. Background pids are the programs, not a subshell, and
 ##		  stop waits for them to exit.
 ##		- 20261209: The session ends with its owner, also one killed before its stop; start --keep opts out. The default display is :98, not :99.
+##		- 20261222: One start or stop at a time per number, and the watcher starts before the wait for the server. A question the server never answers is given up on.

@@ -27,6 +27,7 @@
 	- [Fonts, Unicode and emoji](#fonts-unicode-and-emoji)
 	- [Hyperlinks](#hyperlinks)
 	- [Double-click and selection](#double-click-and-selection)
+	- [Find](#find)
 	- [Measurements and display scaling](#measurements-and-display-scaling)
 	- [The Settings dialog](#the-settings-dialog)
 	- [The shell list and how it is filled](#the-shell-list-and-how-it-is-filled)
@@ -38,6 +39,7 @@
 	- [Speed](#speed)
 	- [The About box says how long the session has been up (2026-09-20)](#the-about-box-says-how-long-the-session-has-been-up-2026-09-20)
 	- [A character handed to the window is typing (2026-09-09)](#a-character-handed-to-the-window-is-typing-2026-09-09)
+	- [Chords on a non-Latin layout go by the key's place (2026-12-22)](#chords-on-a-non-latin-layout-go-by-the-keys-place-2026-12-22)
 	- [What untrusted input may not do (2026-09-09)](#what-untrusted-input-may-not-do-2026-09-09)
 	- [The fuzzer (2026-09-09)](#the-fuzzer-2026-09-09)
 	- [Environment](#environment)
@@ -193,6 +195,18 @@ A single monospace family is pinned for every weight, found from one search orde
 
 A double-click takes something it can name first, such as a path, URL, or git remote, then the inside of a matched pair, then a word. A drag held past the pane's edge scrolls and keeps selecting. Copy has 4 routes, each with its own rule. Full design: [Double-click and selection](design_docs/20260930-151047_double-click-selection.md).
 
+### Find
+
+- Find searches the focused pane's screen and scrollback, one unwrapped line at a time, and stops at the first line with a match. It works like Find in xfce4-terminal, so Enter and Previous go up to the older match.
+
+- The text searched is the text as drawn. A wide character counts once, a tab is the blanks it shows as, and hidden text isn't found. Blanks after the end of a line are dropped only for a regular expression, so `$` means the end of the text.
+
+- The search is ours, with the `regex` crate, rather than the engine's own. The engine's can't tell a word's edge in Unicode text, and it was several times slower. A search with no match through the default 10,000 lines takes about 11 ms with full rows of 200 columns, so it runs on the main thread, under the terminal's lock.
+
+- A match becomes the pane's selection, so Copy takes it. Find itself never writes to a clipboard, even with Copy on select on. The view scrolls only when the match is out of sight, and then puts it two thirds down, clear of the dialog.
+
+- The dialog doesn't block the terminal, unlike Settings, so another pane can be picked or text copied while it's open. Settings and notices still block both. Its text and options last until the window closes and aren't saved.
+
 ### Measurements and display scaling
 
 Every measurement in the interface is written once in DIP, 1/96 of an inch, and turned into real pixels only when it is drawn. A pop-out dialog converts once, at its window's edge. The main window's chrome converts at each measurement, since it shares its space with the terminal grid. A width that text is fitted to, such as where a notice or a menu tip wraps, follows the interface font as drawn rather than the scale factor. The font size is rounded to a whole pixel at each scale, so a line then breaks at the same words at any scale. `SILK_SCALE` overrides the scale factor for testing. The full rules are in the [Settings dialog](design_docs/20260930-145721_settings-dialog.md) design doc.
@@ -275,6 +289,9 @@ A setting the program can work out for itself is stored as a value set by hand o
 - The script is written beside the config the first time a bash pane opens, or under `%LOCALAPPDATA%\silkterm` on Windows. It's rewritten whenever it differs from the compiled-in copy, so an updated SilkTerm brings an updated prompt with it. The pane's `PROMPT_COMMAND` sources it once per shell and then calls `fX9ps1Git_SetPs1` before each prompt. So outside a git working tree a prompt doesn't start any process, and inside one it runs git twice. Until 2026-10-06 the pane ran it through `$BASH` at every prompt, which started a new bash each time. Sourcing doesn't need an execute bit or anything on `PATH`. A shell that's already open goes on using the copy it sourced.
 
 - x9ps1-git is a separate MIT project by the same author. The copy in the repo is vendored from its `bin/x9ps1-git`, and it goes stale unless somebody updates it. Its version is in its own header.
+	- The copy has 2 local changes, listed above `BASH_PROMPT` in `integration.rs`. Keep them when it's taken again.
+
+- Both prompts turn `core.fsmonitor` off for their `git status` (2026-12-22). A repository can name a command there, and a downloaded one would run it at the first prompt after a `cd` into it. The status also doesn't take any optional locks, so a prompt never writes the index. The cost is a slower prompt in a very large repository that uses fsmonitor.
 
 - PowerShell gets the same prompt, ported rather than shared, and delivered the other way. See below for why the 2 can't use one mechanism.
 
@@ -342,6 +359,22 @@ Output is passed to the window as one notice at a time, drawing never blocks rea
 
 - Modifiers still apply, so an injected `c` while Control is held sends the control code, the same as typing it would. Windows composes the character without consulting the layout or the modifiers, so there's an argument for ignoring them here. But a character behaving differently from the same character typed is the worse surprise, and nobody has reported the other way around.
 
+### Chords on a non-Latin layout go by the key's place (2026-12-22)
+
+- On a Russian layout the C key types a Cyrillic letter. That doesn't match any control code, hotkey, text box shortcut, or menu letter, so Ctrl+C did nothing. With Ctrl, Alt, or Super held, or a menu open, such a key is now read as the one at that place on a US keyboard. That's done once, where the event arrives, so that way the readers don't each need to know about it.
+
+- The choice goes by the character the key types with nothing held. Arabic types `}` with Shift on the C key, so the character that was typed isn't enough to go by.
+
+- Only a key from another script changes. Reading every key by its place would move Ctrl+C on Dvorak, where people expect it to follow the layout. Latin letters that US keyboards don't have, such as the German umlauts, are left alone too. kitty reads those by place, which makes Ctrl and the u-umlaut key Ctrl+[, or Escape.
+
+- The place is always the US one. Someone who types Dvorak and Russian gets the US places while Russian is on, since winit doesn't say what other layouts are loaded.
+
+- A key that types an ASCII sign on such a layout, such as Q and W on Hebrew, is still read as that sign. From one key event, there's no way to tell it from the same sign on Dvorak.
+
+- On a Mac, Option by itself types a character, so it doesn't count as held unless the Option key setting makes it act as Alt.
+
+- A hotkey the config file already has with a Cyrillic letter keeps working, since the press is tried as typed first.
+
 ### What untrusted input may not do (2026-09-09)
 
 Almost everything a terminal handles came from somewhere else. Bytes from a pane's program may have come from a log file, a build server, or a remote host over ssh, and the program printing them need not be the one that wrote them. So the rule is that nothing a pane shows may change what the terminal does, and each case below follows that rule.
@@ -372,7 +405,7 @@ Almost everything a terminal handles came from somewhere else. Bytes from a pane
 
 ### The fuzzer (2026-09-09)
 
-There are 12 targets, each in a `mod fuzz` inside the tests of the module it exercises. They're ordinary tests, so a plain `cargo test` runs each one for a fraction of a second, and the pipeline sets a budget per target for a real soak. The engine is `source/src/fuzz.rs`, and the corpus and its notes are under `cicd/tests/fuzz-corpus/`.
+There are 13 targets, each in a `mod fuzz` inside the tests of the module it exercises. They're ordinary tests, so a plain `cargo test` runs each one for a fraction of a second, and the pipeline sets a budget per target for a real soak. The engine is `source/src/fuzz.rs`, and the corpus and its notes are under `cicd/tests/fuzz-corpus/`.
 
 - The cases are generated by grammar rather than guided by coverage. Every input here has a grammar, such as escape sequences, config lines, URLs, and image chunk headers, and a generator that knows the grammar gets to deep states in a few hundred cases where bit flips need millions. Coverage-guided fuzzing would also mean a nightly toolchain and sanitizers, so it would run on only 1 of the 4 platforms, and not in the ordinary test run at all.
 
@@ -450,7 +483,7 @@ What a window costs while in use is worked out in [Reducing resources](design_do
 	- A window the window manager moved because the monitor it was on went dark keeps its size and takes no other. xfwm4 puts such a window back where it was once its monitor is lit again, but forgets where once the window resizes itself, and that left it across 2 monitors (2026-11-01). It still notes the monitor it's on, so a size the user sets there is kept for that one.
 		- On X11 a monitor whose output reads disconnected is dark, though the server can go on laying it out for hours. An HDMI monitor asleep can do that. GTK, and so xfwm4, drop such a monitor and herd its windows off it. While the monitor was counted as lit, that herd looked like the user's move (2026-11-06).
 		- A monitor still laid out at the same corner, at another size, was turned, rescaled, or given another mode, and isn't dark. On X11 the window isn't told about a scale change, so the user's next drag off that monitor read as a herd and took no size (2026-11-09).
-	- Such a window also notes where it was, and at what size. Once that monitor is back, the window manager gets 2 s to put the window back, and if it hasn't, the window puts itself back (2026-11-01). A window the user moved or resized in between stays as they left it. While the monitor is dark the window looks for it every second, and every 5 s after a minute. The Per monitor row's tip warns that this can fight the window manager.
+	- Such a window also notes where it was, and at what size. Once that monitor is back, the window manager gets 2 s to put the window back, and if it hasn't, the window puts itself back (2026-11-01). A window the user moved or resized in between stays as they left it. While the monitor is dark the window looks for it every second, and every 5 s after a minute. The Per monitor row's tip calls the setting experimental, and says it may not work as expected after screens sleep and wake.
 	- A size given on the command line stays through a move until the user resizes the window.
 	- A scale change keeps the grid, unless a monitor's own size is about to take over. Left to the system the window keeps its size on the desktop, and a font's cells don't grow in step with the scale, so the grid moved a few cells each time. That's how a Wayland window, which learns its scale after it opens, came up at 78x23 for 80x24. Where a kept size will take over, the window is left to the system until then, since on sway a second resize of the window's own can come back late and undo the take. Either way the panes are laid out for the size the window is about to be, so a program inside is never told a grid half or twice the size for a moment (2026-10-14).
 	- On X11 the server is asked which monitor the window overlaps most, rather than winit, whose list may predate a resolution change. A window that overlaps no monitor, as when its monitor has gone dark, is on none and keeps its size.

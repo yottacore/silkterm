@@ -29,8 +29,10 @@ if [[ "$(uname -s)" != "Darwin" ]]; then echo "skip: not a Mac"; exit 3; fi
 source "${root}/cicd/utility/include/jobs.bash"
 fJobs_LowPriority
 
-logDir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/silkterm-ci-mac.$$"
-mkdir -p "${logDir}"
+# shellcheck source=cicd/utility/include/rundir.bash
+source "${root}/cicd/utility/include/rundir.bash"
+logDir=""; fRunDir_Temp logDir || exit 1
+trap 'fSafeRm "${logDir}" || true' EXIT
 
 ## Each step's lines as cicd.bash prints them. BSD date has no fractions, and
 ## Apple's bash 3.2 no EPOCHREALTIME, so perl gives the hundredths.
@@ -176,3 +178,4 @@ echo
 ##		- 20261028: Job count and low priority from jobs.bash, as the other runs.
 ##		- 20261102: Failed tests named from cargo's failures list, so a test whose
 ##		            output splits its result line is still named. --no-fail-fast.
+##		- 20261222: The log folder is a run folder, removed at the end.

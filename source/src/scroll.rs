@@ -41,6 +41,8 @@ const NAV_TAU_MS: f32 = 230.0;
 // few pixels sweep in instead of crawling. Above the band the ease-out is
 // untouched.
 const STOP_BAND: f32 = 0.4;
+// How long the wheel has to be still before the view goes on to a whole line. A slow swipe is one pixel at a time with a gap after each.
+const REST_AFTER_S: f32 = 0.15;
 /// Alt-screen app-scroll easing: a full-screen app (less, vim, tmux, ...) owns
 /// its screen and scrolls a region of it in place. `app_off` is a transient
 /// visual offset (in lines, signed: + shifts content down) grown by each scroll
@@ -119,6 +121,8 @@ pub struct Scroll {
 	app_chase: Chase, // the slide's own chase, so an app's scroll eases like output
 	sweep: bool,      // user jumped back to the bottom: full ease speed until caught up
 	wheel_dir: f32,   // sign of the last wheel motion, so the detent sits ahead of it
+	ahead: f32,       // how far coming to rest moved the view past the wheel's own travel (signed), which the travel after it pays back
+	quiet: f32,       // seconds since the wheel last moved
 	// Output lines below the view that it has never come down to. Arriving
 	// output raises it and the view gives it back as it gets to them, so it is
 	// a history rather than a state. See `unshown_lines`.
@@ -126,11 +130,13 @@ pub struct Scroll {
 	// Lines `keep_place` has moved the view, all told. A handle drag measures
 	// from where it started, and this tells it how far the text has gone since.
 	kept: f64,
+	// Lines the next build will report that a jump has already counted, see `scroll_past`.
+	counted: usize,
 }
 
 impl Scroll {
 	pub fn new() -> Self {
-		Self { target: 0.0, visual: 0.0, mid: 0.0, max: 0.0, chase: Chase::REST, app_off: 0.0, app_mid: 0.0, app_chase: Chase::REST, sweep: false, wheel_dir: 0.0, unshown: 0.0, kept: 0.0 }
+		Self { target: 0.0, visual: 0.0, mid: 0.0, max: 0.0, chase: Chase::REST, app_off: 0.0, app_mid: 0.0, app_chase: Chase::REST, sweep: false, wheel_dir: 0.0, ahead: 0.0, quiet: f32::INFINITY, unshown: 0.0, kept: 0.0, counted: 0 }
 	}
 
 	/// An app's region scrolled `shift` lines (signed, + = content moved up). The
@@ -206,14 +212,37 @@ impl Scroll {
 		self.target <= config::SETTLE_EPS
 	}
 
-	pub fn wheel(&mut self, lines: f32) {
+	/// Returns whether there was anywhere left to go.
+	pub fn wheel(&mut self, lines: f32) -> bool {
+		if lines * self.wheel_dir <= 0.0 {
+			self.ahead = 0.0; // turned around, or it isn't the same gesture
+		}
 		if lines != 0.0 {
 			self.wheel_dir = lines.signum();
 		}
-		self.target = (self.target + lines).clamp(0.0, self.max);
+		self.quiet = 0.0;
+		let before = (self.target, self.ahead);
+		// Resting on a line went further than the fingers did. Without taking that off, each pause in a slow swipe added most of a line.
+		let left = lines - self.ahead;
+		if left * lines > 0.0 {
+			self.ahead = 0.0;
+			self.target = (self.target + left).clamp(0.0, self.max);
+		} else {
+			self.ahead -= lines;
+		}
 		// a wheel that comes back to the bottom is still the user driving: the
 		// remaining gap sweeps at full ease speed, not the output chase
 		self.sweep = true;
+		(self.target, self.ahead) != before
+	}
+
+	/// A touchpad on macOS, where the system adds the momentum. The text stays under the fingers, and an ease on top would trail them and coast twice.
+	pub fn track(&mut self, lines: f32) {
+		let before = self.target;
+		self.wheel(lines);
+		let moved = self.target - before;
+		self.visual = (self.visual + moved).clamp(0.0, self.max);
+		self.mid = (self.mid + moved).clamp(0.0, self.max);
 	}
 
 	/// Scrollback extent in lines (0 = nothing to scroll).
@@ -238,11 +267,13 @@ impl Scroll {
 	/// track clicks. Eases like every other scroll.
 	pub fn scroll_to(&mut self, lines: f32) {
 		self.wheel_dir = 0.0;
+		self.quiet = f32::INFINITY;
 		self.target = lines.clamp(0.0, self.max);
 		self.sweep = true;
 	}
 
 	pub fn jump_bottom(&mut self) {
+		self.wheel_dir = 0.0;
 		self.target = 0.0;
 		self.sweep = true;
 	}
@@ -295,6 +326,29 @@ impl Scroll {
 		self.kept += f64::from(self.target - before);
 	}
 
+	/// Jump to `lines` from the bottom of the grid as it is now, which has `waiting` lines the last build didn't see. The next build would move a parked view up by those, so they're marked as counted. What's on screen moves with its text, as in `keep_place`.
+	pub fn scroll_past(&mut self, lines: f32, waiting: usize) {
+		let went_up = self.uncounted(waiting) as f32;
+		let before = self.visual;
+		self.visual = (self.visual + went_up).min(self.max);
+		self.mid = (self.mid + went_up).min(self.max);
+		self.kept += f64::from(self.visual - before);
+		self.counted = waiting;
+		self.scroll_to(lines);
+	}
+
+	/// How many of the `waiting` lines the view still has to move by.
+	pub fn uncounted(&self, waiting: usize) -> usize {
+		waiting.saturating_sub(self.counted)
+	}
+
+	/// `uncounted`, for the build that takes the count and starts it over.
+	pub fn take_uncounted(&mut self, waiting: usize) -> usize {
+		let left = self.uncounted(waiting);
+		self.counted = 0;
+		left
+	}
+
 	/// The running total of what `keep_place` has moved the view, in lines. Only
 	/// a difference between two readings means anything.
 	pub fn kept(&self) -> f64 {
@@ -316,11 +370,23 @@ impl Scroll {
 	// back. A thumb drag or a track click has no direction and rounds to nearest.
 	fn detent(&self) -> f32 {
 		let whole = match self.wheel_dir {
-			d if d > 0.0 => self.target.ceil(),
-			d if d < 0.0 => self.target.floor(),
+			// a sum of small steps can come out a hair past the line it's on
+			d if d > 0.0 => (self.target - config::SETTLE_EPS).ceil(),
+			d if d < 0.0 => (self.target + config::SETTLE_EPS).floor(),
 			_ => self.target.round(),
 		};
 		whole.clamp(0.0, self.max)
+	}
+
+	// Move the target onto a whole line, and note how far that was.
+	fn rest_on(&mut self, line: f32) {
+		self.ahead += line - self.target;
+		self.target = line;
+	}
+
+	// Between lines still, because the wheel only just stopped.
+	fn between_lines(&self) -> bool {
+		(self.detent() - self.target).abs() > config::SETTLE_EPS
 	}
 
 	/// The output ease is chasing new lines, as opposed to resting or a user sweep.
@@ -355,9 +421,10 @@ impl Scroll {
 	pub fn advance(&mut self, dt_s: f32) {
 		// one settings() snapshot per call, since this runs per pane per frame
 		let cfg = config::settings();
+		self.quiet += dt_s;
 		if !cfg.scroll_smooth {
 			// smooth scrolling off: every scroll is instant, on a whole line
-			self.target = self.target.round().clamp(0.0, self.max);
+			self.rest_on(self.target.round().clamp(0.0, self.max));
 			self.snap();
 			return;
 		}
@@ -414,18 +481,17 @@ impl Scroll {
 			// accumulates a fractional target, and resting there draws every row
 			// shifted by part of a cell. The top of the first clipped row then shows
 			// at the pane's bottom edge as garbage by the divider. Glide to the
-			// nearest line instead.
-			let detent = self.detent();
-			if (self.visual - detent).abs() < config::SETTLE_EPS {
-				self.target = detent;
-				self.visual = detent;
-				self.mid = detent;
-				// at rest the burst is over; the next output starts a fresh one
-				self.chase = Chase::REST;
-				self.sweep = false;
-				self.wheel_dir = 0.0;
-			} else {
-				self.target = detent; // still a fraction away: keep easing to the detent
+			// nearest line instead, once the wheel has stopped.
+			if self.quiet >= REST_AFTER_S || !self.between_lines() {
+				let detent = self.detent();
+				self.rest_on(detent);
+				if (self.visual - detent).abs() < config::SETTLE_EPS {
+					self.visual = detent;
+					self.mid = detent;
+					// at rest the burst is over; the next output starts a fresh one
+					self.chase = Chase::REST;
+					self.sweep = false;
+				}
 			}
 		}
 
@@ -473,7 +539,7 @@ impl Scroll {
 	}
 
 	pub fn animating(&self) -> bool {
-		(self.target - self.visual).abs() > config::SETTLE_EPS || self.app_off != 0.0
+		(self.target - self.visual).abs() > config::SETTLE_EPS || self.app_off != 0.0 || self.between_lines()
 	}
 }
 
@@ -760,6 +826,116 @@ mod tests {
 		assert_eq!(to, from + 3, "scrolling back ends on the far line, not back");
 		let (from, to) = settle(-2.1);
 		assert_eq!(to, from - 3, "and the same going the other way");
+	}
+
+	// One swipe of `events` steps, a frame or more apart, then left to settle.
+	// Returns how far the fingers went and where the view came to rest.
+	fn swipe(s: &mut Scroll, step: f32, events: usize, gap: usize, tracked: bool) -> (f32, f32) {
+		let from = s.target_lines();
+		for _ in 0..events {
+			if tracked {
+				s.track(step);
+			} else {
+				s.wheel(step);
+			}
+			for _ in 0..gap {
+				s.advance(0.008);
+			}
+		}
+		for _ in 0..400 {
+			s.advance(0.008);
+		}
+		assert!(!s.animating());
+		(step * events as f32, s.visual_lines() - from)
+	}
+
+	// The macOS touchpad. A pixel at a time with a gap after each, every step went on to the next whole line by itself.
+	// Test ID: dgyqn
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_touchpad_swipe_goes_as_far_as_the_fingers() {
+		let _g = pin();
+		let cell = 34.0; // a Retina cell, in pixels
+		for tracked in [false, true] {
+			for (pixels, events, gap) in [(2.0, 60, 1), (2.0, 60, 2), (2.0, 60, 6), (2.0, 60, 50), (6.0, 40, 2), (1.0, 34, 3), (40.0, 30, 1)] {
+				let mut s = Scroll::new();
+				s.set_max(10_000.0);
+				s.scroll_to(1000.0);
+				for _ in 0..2000 {
+					s.advance(0.008);
+				}
+				for dir in [1.0, -1.0] {
+					let (fingers, text) = swipe(&mut s, dir * pixels / cell, events, gap, tracked);
+					let past = (text - fingers) * dir;
+					assert!((-0.01..1.0).contains(&past), "{events} steps of {pixels} px, {gap} frames apart: the fingers went {fingers} lines and the text {text}");
+				}
+			}
+		}
+	}
+
+	// Whole notches cut into parts, as a hi-res wheel sends them, are the same notches. With smooth scrolling off the parts used to round away.
+	// Test ID: dgyqp
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn parts_of_a_notch_add_up_to_the_notch() {
+		let _g = pin();
+		for smooth in [true, false] {
+			with(config::Settings { scroll_smooth: smooth, ..config::Settings::default() });
+			for gap in [1, 4, 40] {
+				for (parts, notches) in [(8, 1), (120, 2), (15, 3)] {
+					let mut s = Scroll::new();
+					s.set_max(1000.0);
+					let (_, text) = swipe(&mut s, 3.0 / parts as f32, parts * notches, gap, false);
+					assert_eq!(text, 3.0 * notches as f32, "smooth {smooth}, {parts} parts, {gap} frames apart");
+				}
+			}
+		}
+		// leave the shared store on defaults for tests outside this module
+		config::update(config::Settings::default());
+	}
+
+	// Test ID: dgyqq
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn tracked_text_stays_under_the_fingers() {
+		let _g = pin();
+		let mut s = Scroll::new();
+		s.set_max(100.0);
+		let mut fingers = 0.0;
+		for step in [0.1, 0.4, 1.7, 0.6, -0.5, -0.9, 0.05, 0.05] {
+			s.track(step);
+			fingers += step;
+			for _ in 0..4 {
+				assert!((s.visual_lines() - fingers).abs() < 1e-3, "at {} for {fingers}", s.visual_lines());
+				assert!(s.animating(), "it still has a line to come to rest on");
+				s.advance(0.008);
+			}
+		}
+		s.track(1000.0);
+		assert_eq!(s.visual_lines(), 100.0, "past the top");
+		s.track(-1000.0);
+		assert_eq!(s.visual_lines(), 0.0);
+	}
+
+	// A selection dragged past the edge keeps scrolling for as long as this says there's somewhere to go.
+	// Test ID: dgyqr
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn the_wheel_says_when_it_has_nowhere_to_go() {
+		let _g = pin();
+		let mut s = Scroll::new();
+		s.set_max(3.0);
+		s.wheel(0.2);
+		for _ in 0..400 {
+			s.advance(0.008);
+		}
+		assert_eq!(s.visual_lines(), 1.0);
+		for _ in 0..25 {
+			assert!(s.wheel(0.1), "stopped at {}", s.target_lines());
+		}
+		s.wheel(1.0);
+		assert!(!s.wheel(0.1), "pinned at the top");
+		assert!(s.wheel(-0.1));
 	}
 
 	// Test ID: daqtt

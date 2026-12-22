@@ -73,6 +73,7 @@ keys![
 	Theme, ThemeMode, FontIgnoresThemes, ThemeActions,
 	OpenBatch, OpenPowerShell, OpenVbScript, OpenFolder,
 	HotkeyNewWindow, HotkeySettings, HotkeyQuit, HotkeyCopy, HotkeyPaste,
+	HotkeyFind, HotkeyFindNext, HotkeyFindPrevious,
 	HotkeyFontBigger, HotkeyFontSmaller, HotkeyFontReset, HotkeyFullscreen, HotkeyContextMenu,
 	HotkeyNewTab, HotkeyCloseTab, HotkeyPrevTab, HotkeyNextTab, HotkeyMoveTabBack, HotkeyMoveTabForward,
 	HotkeySplitRight, HotkeySplitDown, HotkeyClosePane,

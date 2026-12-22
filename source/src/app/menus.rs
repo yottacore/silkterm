@@ -23,6 +23,9 @@ pub(crate) enum MenuAction {
 	Copy,
 	Paste,
 	PasteSelection,
+	Find,
+	FindNext,
+	FindPrevious,
 	// a row of a tab rename's own right-click menu
 	Edit(EditCmd),
 	ToggleReadOnly,
@@ -86,7 +89,7 @@ impl MenuAction {
 			MenuAction::NewTabShell(_) => "Open a tab running this shell instead of the usual one.",
 			MenuAction::SplitShell(..) => "Split this pane and run this shell in the new half.",
 			MenuAction::CopyLink => "Copy the link's address instead of opening it.",
-			MenuAction::OpenLink | MenuAction::Copy | MenuAction::Paste | MenuAction::Edit(_) | MenuAction::NewTab | MenuAction::NewWindow | MenuAction::PrevTab | MenuAction::NextTab | MenuAction::NewTabTmux | MenuAction::CloseTab | MenuAction::SplitVertical | MenuAction::SplitHorizontal | MenuAction::Close | MenuAction::FontBigger | MenuAction::FontSmaller | MenuAction::FontReset | MenuAction::ToggleFullscreen | MenuAction::Settings | MenuAction::About | MenuAction::Quit => "",
+			MenuAction::OpenLink | MenuAction::Copy | MenuAction::Paste | MenuAction::Find | MenuAction::FindNext | MenuAction::FindPrevious | MenuAction::Edit(_) | MenuAction::NewTab | MenuAction::NewWindow | MenuAction::PrevTab | MenuAction::NextTab | MenuAction::NewTabTmux | MenuAction::CloseTab | MenuAction::SplitVertical | MenuAction::SplitHorizontal | MenuAction::Close | MenuAction::FontBigger | MenuAction::FontSmaller | MenuAction::FontReset | MenuAction::ToggleFullscreen | MenuAction::Settings | MenuAction::About | MenuAction::Quit => "",
 		}
 	}
 }
@@ -275,7 +278,7 @@ fn file_menu_items() -> Vec<Entry> {
 }
 
 fn edit_menu_items(copy_select: bool, copy_output: bool) -> Vec<Entry> {
-	vec![entry_item_accel('C', "Copy", MenuAction::Copy), entry_item_accel('P', "Paste", MenuAction::Paste), entry_item_accel('S', "Paste selection", MenuAction::PasteSelection), Entry::Sep, entry_check(copy_select, "Copy on select", MenuAction::ToggleCopySelect), entry_check(copy_output, "Copy on output", MenuAction::ToggleCopyOutput)]
+	vec![entry_item_accel('C', "Copy", MenuAction::Copy), entry_item_accel('P', "Paste", MenuAction::Paste), entry_item_accel('S', "Paste selection", MenuAction::PasteSelection), Entry::Sep, entry_item_accel('F', "Find\u{2026}", MenuAction::Find), entry_item_accel('N', "Find next", MenuAction::FindNext), entry_item_accel('v', "Find previous", MenuAction::FindPrevious), Entry::Sep, entry_check(copy_select, "Copy on select", MenuAction::ToggleCopySelect), entry_check(copy_output, "Copy on output", MenuAction::ToggleCopyOutput)]
 }
 
 // "New tab in tmux" shows only where tmux can run, which is never on Windows.
@@ -343,6 +346,9 @@ pub(crate) fn menu_hotkey(action: MenuAction) -> Option<Hotkey> {
 	match action {
 		MenuAction::Copy => Some(Hotkey::Copy),
 		MenuAction::Paste => Some(Hotkey::Paste),
+		MenuAction::Find => Some(Hotkey::Find),
+		MenuAction::FindNext => Some(Hotkey::FindNext),
+		MenuAction::FindPrevious => Some(Hotkey::FindPrevious),
 		MenuAction::NewTab => Some(Hotkey::NewTab),
 		MenuAction::NewWindow => Some(Hotkey::NewWindow),
 		MenuAction::PrevTab => Some(Hotkey::PrevTab),
@@ -433,7 +439,7 @@ fn context_menu_items(on: CtxState, shells: &[ShellEntry]) -> Vec<Entry> {
 	// their labels offer, such as 'S' on "Paste selection", 'H' on "Split
 	// horizontal", and 'N' on "New tab". The first match wins, so a duplicate would
 	// make the older item unreachable
-	entries.extend([entry_item_accel('C', "Copy", MenuAction::Copy), entry_item_accel('P', "Paste", MenuAction::Paste), entry_item_accel('S', "Paste selection", MenuAction::PasteSelection), Entry::Sep, entry_check(on.copy_select, "Copy on select", MenuAction::ToggleCopySelect), entry_check(on.copy_output, "Copy on output", MenuAction::ToggleCopyOutput), entry_check_accel('R', on.read_only, "Read-only", MenuAction::ToggleReadOnly), Entry::Sep, entry_item_accel('N', "New tab", MenuAction::NewTab)]);
+	entries.extend([entry_item_accel('C', "Copy", MenuAction::Copy), entry_item_accel('P', "Paste", MenuAction::Paste), entry_item_accel('S', "Paste selection", MenuAction::PasteSelection), Entry::Sep, entry_item_accel('F', "Find\u{2026}", MenuAction::Find), Entry::Sep, entry_check(on.copy_select, "Copy on select", MenuAction::ToggleCopySelect), entry_check(on.copy_output, "Copy on output", MenuAction::ToggleCopyOutput), entry_check_accel('R', on.read_only, "Read-only", MenuAction::ToggleReadOnly), Entry::Sep, entry_item_accel('N', "New tab", MenuAction::NewTab)]);
 	entries.extend(new_tab_shells(shells, None));
 	entries.extend([Entry::Sep, entry_item_accel('V', "Split vertical", MenuAction::SplitVertical), entry_item_accel('H', "Split horizontal", MenuAction::SplitHorizontal)]);
 	entries.extend(split_shells(shells));
@@ -616,6 +622,19 @@ impl State {
 	/// Build and place a dropdown/context popup, clamped on-screen.
 	pub(super) fn popup(&mut self, target: PaneId, entries: Vec<Entry>, mx: f32, my: f32) {
 		self.menu = Some(self.build_popup(target, entries, mx, my));
+	}
+
+	/// A menu or a tab rename, which don't outlive the window's focus.
+	pub(super) fn popup_open(&self) -> bool {
+		self.menu.is_some() || self.bar_open.is_some() || self.tab_edit.is_some()
+	}
+
+	/// What a menu pick asked for, such as Find, is already flagged by now.
+	pub(super) fn close_popups(&mut self) {
+		self.commit_tab_edit();
+		self.menu = None;
+		self.bar_open = None;
+		self.dirty = true;
 	}
 
 	// Lay one popup out at (mx, my), clamped on-screen. Width is the widest label
@@ -895,6 +914,9 @@ impl State {
 					p.paste(&text);
 				}
 			}
+			MenuAction::Find => self.open_find(),
+			MenuAction::FindNext => self.find_again(false),
+			MenuAction::FindPrevious => self.find_again(true),
 			// the rename it was for has already ended
 			MenuAction::Edit(_) => {}
 			MenuAction::ToggleCopySelect => self.toggle_copy(target, CopyKind::Select),
@@ -1276,6 +1298,22 @@ mod tests {
 		assert_eq!(action(tabs, row(tabs, "c", M::empty())), Some(MenuAction::CloseTab));
 		let ctx = by("right-click");
 		assert_eq!(action(ctx, row(ctx, "v", M::empty())), Some(MenuAction::SplitVertical));
+	}
+
+	// Test ID: dgywm
+	#[test]
+	fn a_russian_letter_picks_the_row_at_its_place() {
+		use winit::keyboard::{Key, KeyCode, ModifiersState as M, PhysicalKey};
+		let menus = every_menu(&three_shells());
+		let tabs = &menus.iter().find(|(name, _)| *name == "Tabs").unwrap().1;
+		let es = Key::Character("\u{441}".into());
+		assert_eq!(accel_row(tabs, "\u{441}", M::empty()), None);
+		let Some(Key::Character(typed)) = crate::input::latin_key(&es, &es, PhysicalKey::Code(KeyCode::KeyC), false) else {
+			panic!("no Latin letter");
+		};
+		let picked = accel_row(tabs, &typed, M::empty());
+		assert!(picked.is_some());
+		assert_eq!(picked, accel_row(tabs, "c", M::empty()));
 	}
 
 	// Test ID: dd5pp

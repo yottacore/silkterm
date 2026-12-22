@@ -109,8 +109,8 @@ impl App {
 				}
 			}
 			WindowEvent::KeyboardInput { event: key_event, is_synthetic, .. } if key_is_typed(key_event.state, is_synthetic) => {
-				let key_event = input::name_typed(key_event);
 				if let Some(d) = &mut self.dialog {
+					let key_event = input::name_typed(key_event, d.mods(), input::chord_held(d.mods(), cfg!(target_os = "macos"), false));
 					if d.capture_key(&key_event.logical_key) {
 						self.dialog_dirty = true;
 						return;
@@ -268,7 +268,7 @@ impl App {
 			}
 			WindowEvent::ModifiersChanged(mods) => n.set_mods(mods.state()),
 			WindowEvent::KeyboardInput { event: key_event, is_synthetic, .. } if key_is_typed(key_event.state, is_synthetic) => {
-				act = match &input::name_typed(key_event).logical_key {
+				act = match &input::name_typed(key_event, n.mods(), input::chord_held(n.mods(), cfg!(target_os = "macos"), false)).logical_key {
 					Key::Named(NamedKey::Escape) => n.key_escape(),
 					Key::Named(NamedKey::Enter) => n.key_enter(None),
 					Key::Named(NamedKey::Space) => n.key_space(),
@@ -358,8 +358,8 @@ impl App {
 		match action {
 			DA::OpenUrl(u) => open_url(&u),
 			DA::Close => self.close_dialog(),
-			// only the tmux question is answered this way, and it is never Settings
-			DA::Tmux { .. } => {}
+			// only the tmux question and Find send these, and neither one is this window
+			DA::Tmux { .. } | DA::Find { .. } => {}
 			DA::Apply => {
 				self.apply_dialog_settings();
 			}
@@ -415,6 +415,8 @@ impl App {
 				}
 			}
 			self.dialog_dirty = true;
+			// the colors may have changed under it
+			self.find_dirty = true;
 		}
 		wrote || refused
 	}

@@ -32,6 +32,10 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/silk-hooks.XXXXXX")"
 fEnd(){ local -r rc=$?; fTestDir_Rm "${work}" || true; fTestDir_End "${rc}"; }
 trap fEnd EXIT
 
+## The hooks' own folders go in a HOST_TEMP of this test's, to see they're removed.
+export HOST_TEMP="${work}/tmp/ht"; mkdir -p "${HOST_TEMP}"
+fNoLeft(){ [[ -d "${HOST_TEMP}/silkterm" && -z "$(ls -A "${HOST_TEMP}/silkterm")" ]]; }
+
 ## A repository of our own, so nothing here can reach the real one. The identity
 ## is local because this tree has no global one (user.useConfigOnly).
 repo="${work}/repo"
@@ -100,6 +104,12 @@ fCheck "a fully staged file is formatted in the working tree too" \
 fCheck "and formatted in the commit" \
 	bash -c 'git -C "$1" show HEAD:b.rs | grep -Fxq "fn three() -> i32 {"' _ "${repo}"
 
+fCheck "and the hook's folder is made and removed" fNoLeft
+printf 'fn broken( {\n' > "${repo}/c.rs"; git -C "${repo}" add c.rs
+fCheck "a file rustfmt can't read stops the commit" bash -c '! git -C "$1" commit -q -m "broken" 2>/dev/null' _ "${repo}"
+fCheck "and the folder still goes" fNoLeft
+git -C "${repo}" rm -q --cached c.rs; rm -f "${repo}/c.rs"
+
 ## A crate root names its modules by file. The staged copy is formatted away
 ## from them, so a hook that let rustfmt follow those lines refused the commit.
 printf 'mod a;\nmod b;\nfn main( ) {\n      a::one();\n}\n' > "${repo}/main.rs"
@@ -155,6 +165,15 @@ fCheck "the uncommitted change is still there afterwards" \
 fCheck "the gate worktree is cleaned up" \
 	bash -c 'test "$(git -C "$1" worktree list | wc -l)" -eq 1' _ "${clone}"
 
+fCheck "and so is the folder it was in" fNoLeft
+
+## In a shared temp folder silkterm can be another account's, and the hooks go on in one of this account's. One it can't write in stands in for it, or a link for root.
+shared="${work}/shared"; mkdir -p "${shared}" "${work}/notours"
+if ((EUID)); then mkdir -m 555 "${shared}/silkterm"; else ln -s "${work}/notours" "${shared}/silkterm"; fi
+printf 'fn four( ) -> i32 {\n      4\n}\n' > "${repo}/d.rs"; git -C "${repo}" add d.rs
+fCheck "a commit works where silkterm is another account's" env -u HOST_TEMP TMPDIR="${shared}" git -C "${repo}" commit -q -m "four"
+fCheck "and is formatted" bash -c 'git -C "$1" show HEAD:d.rs | grep -Fxq "fn four() -> i32 {"' _ "${repo}"
+
 ## The release guard itself: main only takes a higher version, with the README
 ## badge naming it. The stub gate passes throughout, so a refusal here is the
 ## guard's. $1 is the version, $2 the badge.
@@ -186,6 +205,12 @@ fRelease 10.0.0 10.0.0
 fCheck "and the release it leads to is taken after it" git -C "${clone}" push -q origin main
 fRelease 10.0.0-rc1 10.0.0--rc1
 fCheck "but not a pre-release of the version already out" fPushSays "version 10.0.0-rc1 must be greater than 10.0.0"
+
+## A gated push from the same shared temp folder.
+git -C "${clone}" reset -q --hard origin/main
+fRelease 10.0.1-beta1 10.0.1--beta1
+fCheck "a gated push works where silkterm is another account's" env -u HOST_TEMP TMPDIR="${shared}" git -C "${clone}" push -q origin main
+fCheck "with nothing left, and nothing in the other's" test -d "${shared}/silkterm-${EUID}" -a -z "$(ls -A "${shared}/silkterm-${EUID}")" -a -z "$(ls -A "${work}/notours")"
 
 ## The merge gate on main, and docs going there without it. The stub notes the
 ## options it was run with, so a push that skips it leaves no note.
@@ -251,3 +276,5 @@ echo "  hooks: ok"
 ##		20260926  The release guard: badge, lower or equal version, and pre-releases.
 ##		20261028  The merge gate, and docs going to main without it or the version
 ##		          guard. Every file a build or test reads stays gated.
+##		20261222  The hooks remove their own folders.
+##		20261222  Where another account has the silkterm folder.

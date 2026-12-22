@@ -55,7 +55,7 @@ fCheck "and goes to the Linux half as --no-remote" grep -qE '^[[:space:]]*if \(\
 ## The path goes in the command text, since -Command runs any argument after it.
 fHasParams(){
 	local out
-	out="$(pwsh -NoProfile -NonInteractive -Command "\$p = (Get-Command -Name '${ps1}').Parameters
+	out="$(pwsh -NoProfile -NonInteractive -Command "\$p = (Get-Command -Name '${ps1//\'/\'\'}').Parameters
 @('BacklogRunQuick', 'Gate', 'BacklogRunFull', 'MergeGate', 'Ci', 'Long', 'NoContainer', 'KeepTemp', 'List', 'Areas') | Where-Object { -not \$p.ContainsKey(\$_) }
 if (-not \$p['Long'].Aliases.Contains('Slow')) { 'Slow' }
 'all there'" 2>&1)"
@@ -66,7 +66,7 @@ fCheck "the standard runs are parameters, with -Slow as another name for -Long" 
 ## Each part's off option, as cicd.bash has them. What each hands on is checked in _lift.ps1.
 fHasOffParams(){
 	local out
-	out="$(pwsh -NoProfile -NonInteractive -Command "\$p = (Get-Command -Name '${ps1}').Parameters
+	out="$(pwsh -NoProfile -NonInteractive -Command "\$p = (Get-Command -Name '${ps1//\'/\'\'}').Parameters
 @('NoRustTests', 'NoClippy', 'NoScriptLint', 'NoScrub', 'NoDeny', 'NoScriptTests', 'NoDocs', 'NoScroll', 'NoWingui', 'NoRelease', 'NoCleanup') | Where-Object { -not \$p.ContainsKey(\$_) }
 'all there'" 2>&1)"
 	[[ "${out}" == 'all there' ]]

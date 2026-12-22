@@ -81,8 +81,8 @@ fTestDir_End(){
 	if [[ -n "${reason}" ]]; then echo "test run folder: left ${dir} in place: ${reason}" >&2; return 0; fi
 	## Under the temp folder it was made in, resolved, since that can sit behind a link.
 	local up=""
-	up="$(realpath -e -- "${dir%/*}" 2>/dev/null)" && err="$(fSafeRm_Under "${up}" "${up}/${dir##*/}" 2>&1)" \
-		|| echo "test run folder: could not remove ${dir}${err:+: ${err}}" >&2
+	up="$(fSafeRm_Real "${dir%/*}")" || err="no telling where it really is"
+	if [[ -n "${err}" ]] || ! err="$(fSafeRm_Under "${up}" "${up}/${dir##*/}" 2>&1)"; then echo "test run folder: could not remove ${dir}${err:+: ${err}}" >&2; fi
 	return 0
 }
 
@@ -105,7 +105,7 @@ fTestDir_Rm(){
 	##	on stderr, when the guard refuses.
 	local p="${1:-}" root=""
 	[[ -e "${p}" || -L "${p}" ]] || return 0
-	root="$(realpath -e -- "${SILKTERM_TEST_DIR:-}" 2>/dev/null)" || { echo "test run folder: no folder to remove ${p} from" >&2; return 1; }
+	root="$(fSafeRm_Real "${SILKTERM_TEST_DIR:-}")" || { echo "test run folder: no folder to remove ${p} from" >&2; return 1; }
 	## A path built on the folder's name before it was resolved, as TMPDIR is.
 	[[ "${p}" != "${SILKTERM_TEST_DIR}"/* ]] || p="${root}/${p#"${SILKTERM_TEST_DIR}"/}"
 	fSafeRm_Under "${root}" "${p}"
@@ -135,3 +135,4 @@ fTestDir_Use(){
 ##		- 20261031: fTestDir_Use points TEMP and TMP at the folder too.
 ##		- 20261101: The folder is HOST_TEMP/silkterm/YYYYmmDD-HHMMSS_NNN, with a run.pid.
 ##		- 20261106: A skip, or a failed run that left nothing in it, removes it too.
+##		- 20261222: A folder left because its path can't be resolved says so.

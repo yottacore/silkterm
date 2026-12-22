@@ -229,8 +229,9 @@ function fX9ps1Git_Build() {
 
 		## One call answers the branch, whether it's committed, and where it stands against its upstream.
 		## The porcelain form is the same in every language, where the plain status text is translated.
+		## A downloaded repository can name a command in core.fsmonitor, which a plain status would run.
 		local gitStatus=""
-		gitStatus="$(exec git status --porcelain=v2 --branch 2>/dev/null)" || true
+		gitStatus="$(exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null)" || true
 		if [[ -n "${gitStatus}" ]]; then
 
 			## Header lines all start with '#' and come first. Any other line is a change.

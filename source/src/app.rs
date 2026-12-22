@@ -21,7 +21,7 @@ use crate::bgimage::{ImageRenderer, WpProbe};
 use crate::clipboard::Clipboard;
 use crate::config;
 use crate::gfx::{Drawn, FRAME_RETRY_FIRST, FRAME_RETRY_MAX, Gfx, NoFrame, QuadMode, Rebirth, RectInstance, RectRenderer, Retry, VramProbe};
-use crate::input::{self, ClickSelect, CopyFrom, Hotkey, WheelRoute, is_copy_chord};
+use crate::input::{self, ClickSelect, CopyFrom, Hotkey, WheelOver, WheelRoute, WheelSum, is_copy_chord};
 use crate::pane::{BarHit, Dir, Pane, Rect};
 use crate::settings_ui::EditCmd;
 use crate::term::{PaneId, UserEvent};
@@ -48,6 +48,7 @@ mod closing;
 mod cmdline;
 mod covered;
 mod dialogs;
+mod find;
 mod idle;
 mod menubar;
 mod menus;
@@ -57,6 +58,7 @@ mod tab_edit;
 mod tabs;
 mod vt;
 mod window_size;
+mod x11_focus;
 
 // How many times the terminal is put back under the dialog after the dialog is
 // focused, since the window manager's own raise can come later. Compiz's fade
@@ -86,6 +88,9 @@ pub struct App {
 	notice: Option<crate::dialog::DialogWin>,
 	notice_dirty: bool,
 	notice_owed: Option<config::Refusal>,
+	// Find, which can be up with the terminal in use and under either of those
+	find: Option<crate::dialog::DialogWin>,
+	find_dirty: bool,
 	// the close the tmux question in `notice` is about
 	asking: Option<closing::Closing>,
 	// settings a conversion of the file couldn't keep, said the same way
@@ -139,6 +144,8 @@ impl App {
 			notice: None,
 			notice_dirty: false,
 			notice_owed: None,
+			find: None,
+			find_dirty: false,
 			asking: None,
 			loss_owed: None,
 			told: Vec::new(),
@@ -156,6 +163,11 @@ impl App {
 			#[cfg(feature = "profiling")]
 			profile_deadline: None,
 		}
+	}
+
+	// Whether any window shares the terminal's GPU, which can't be let go then.
+	fn dialog_up(&self) -> bool {
+		self.dialog.is_some() || self.notice.is_some() || self.find.is_some()
 	}
 
 	// SILK_MEMDBG: one line per device and per pane, printed when it changed.
@@ -771,6 +783,7 @@ struct State {
 	// The tab last opened beside the active one, and that tab, each by a pane
 	// it had then. Closing the new one goes back (see `active_after_close`).
 	tab_opener: Option<(PaneId, PaneId)>,
+	wheel_sum: WheelSum,               // part steps of the wheel, not sent yet
 	tab_first: usize,                  // tab the strip is paged to (clamped on read)
 	tab_followed: usize,               // active tab the page last followed (see rebuild_tab_layout)
 	tab_layout: TabLayout,             // the strip as measured (see rebuild_tab_layout)
@@ -792,8 +805,12 @@ struct State {
 	focused: bool,                          // window has keyboard focus (gates copy-output: never copy from a background window)
 	pending_about: bool,                    // request to open the About window (App acts on it; needs the event loop)
 	pending_settings: Option<Instant>,      // request to open the Settings window, and when
-	chrome: Option<ChromeCache>,            // shaped menu/tab text, reused across frames
-	chrome_rev: u64,                        // bumped whenever a chrome buffer is (re)shaped
+	pending_find: bool,                     // request to open Find, or bring it forward
+	query: crate::find::Query,              // what Find last looked for, kept until the window closes
+	// how a Find next or Find previous went, for the dialog to say if it's open
+	find_said: Option<crate::find_ui::Outcome>,
+	chrome: Option<ChromeCache>, // shaped menu/tab text, reused across frames
+	chrome_rev: u64,             // bumped whenever a chrome buffer is (re)shaped
 	// Signature of everything feeding the prepared text set, from the last frame
 	// that prepared. A frame where only the cursor changed matches it, and then
 	// the glyphon prepares, most of the CPU in a frame, and the atlas trim are
@@ -823,6 +840,8 @@ struct State {
 	minimized: MinimizedProbe,
 	// all covered by other windows, where the desktop doesn't say (Windows)
 	cover: covered::Cover,
+	// a lost focus that may only be another program's hotkey (X11)
+	focus_ask: x11_focus::FocusAsk,
 	// Deadline of the next animation frame while SILK_MAX_FPS pins the rate; None
 	// otherwise, which is every ordinary run. See `max_fps`.
 	next_frame: Option<Instant>,
@@ -936,6 +955,17 @@ impl State {
 		}
 		if let Some(pane) = gained.and_then(|id| self.tabs.find_pane(id)) {
 			pane.report_focus(true);
+		}
+	}
+
+	// A Shift+drag ends when its pane closes or its tab stops being the shown
+	// one. Looked at once a pass, like the focus above, so nothing that closes a
+	// pane or changes the tab has to know about it.
+	fn drop_stale_drag(&mut self) {
+		if self.dragging_pane.is_some_and(|id| !self.tabs.cur().panes.contains_key(&id)) {
+			self.dragging_pane = None;
+			self.sync_cursor_icon();
+			self.dirty = true;
 		}
 	}
 
@@ -1203,9 +1233,7 @@ impl State {
 			return false;
 		}
 		self.select_edge_held = held + dt;
-		let was = pane.scroll.target_lines();
-		pane.scroll.wheel(rate * dt);
-		let moved = pane.scroll.target_lines() != was;
+		let moved = pane.scroll.wheel(rate * dt);
 		if moved {
 			pane.poke_scrollbar();
 		}
@@ -1992,10 +2020,10 @@ impl State {
 			// wants &mut self.text).
 			let text_ctx = &mut self.text;
 			let edit_marks = self.tab_edit.as_ref().map(|edit| {
-				let (from, to) = edit.range();
+				let (from, to) = edit.line.range();
 				let attrs = crate::text::ui_attrs();
-				let mut upto = |at: usize| text_ctx.measure_ui_text(&edit.text[..at], &attrs);
-				(edit.tab, upto(from), upto(to), upto(edit.caret))
+				let mut upto = |at: usize| text_ctx.measure_ui_text(&edit.line.text[..at], &attrs);
+				(edit.tab, upto(from), upto(to), upto(edit.line.caret))
 			});
 			let edit_pad = self.text.dip(TAB_EDIT_PAD);
 			let caret_w = self.text.dip(CHROME_HAIRLINE).max(1.0);
@@ -3292,6 +3320,7 @@ impl ApplicationHandler<UserEvent> for App {
 			bar_widths: menubar::BarWidths::default(),
 			menu_tip_up: None,
 			tip_focus: crate::tip::Focus::default().changed(FOCUSED_AT_START),
+			wheel_sum: WheelSum::default(),
 			tab_first: 0,
 			tab_layout: TabLayout::default(),
 			tab_labels: TabLabels::default(),
@@ -3310,6 +3339,9 @@ impl ApplicationHandler<UserEvent> for App {
 			focused: FOCUSED_AT_START,
 			pending_about: false,
 			pending_settings: None,
+			pending_find: false,
+			query: crate::find::Query::default(),
+			find_said: None,
 			chrome: None,
 			chrome_rev: 0,
 			text_sig: None,
@@ -3323,6 +3355,7 @@ impl ApplicationHandler<UserEvent> for App {
 			was_hidden: false,
 			minimized: MinimizedProbe::default(),
 			cover: covered::Cover::new(&self.proxy),
+			focus_ask: x11_focus::FocusAsk::default(),
 			next_frame: None,
 			wp_count: 0,
 			wp_current: None,
@@ -3367,6 +3400,7 @@ impl ApplicationHandler<UserEvent> for App {
 
 	fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
 		let _t = crate::perf::Span::new(&crate::perf::EVENT_NS);
+		let dialog_up = self.dialog_up();
 		let Some(state) = self.state.as_mut() else {
 			return;
 		};
@@ -3471,6 +3505,7 @@ impl ApplicationHandler<UserEvent> for App {
 					dialog.follow_file(state.settings_for_dialog());
 					self.dialog_dirty = true;
 				}
+				self.find_dirty = true;
 			}
 			// a pick from the macOS menu bar, run as the in-window menu runs one
 			UserEvent::Menu(action) => {
@@ -3495,6 +3530,12 @@ impl ApplicationHandler<UserEvent> for App {
 					self.dialog_dirty = true;
 					return;
 				}
+				if self.find_takes_menu(action) {
+					return;
+				}
+				let Some(state) = self.state.as_mut() else {
+					return;
+				};
 				state.note_active("menu bar");
 				state.menu = None;
 				state.bar_open = None;
@@ -3509,7 +3550,7 @@ impl ApplicationHandler<UserEvent> for App {
 				// returns. Rebuild either way, since focus may go to another window
 				// or nowhere, and an unfocused window has to heal too.
 				vramdbg("vt return -> heal_gpu");
-				state.heal_gpu(self.dialog.is_some() || self.notice.is_some());
+				state.heal_gpu(dialog_up);
 				state.vt_heal.returned(Instant::now());
 			}
 		}
@@ -3539,6 +3580,11 @@ impl ApplicationHandler<UserEvent> for App {
 					return;
 				}
 			}
+		}
+		// after the check above, since Settings blocks Find too
+		if self.find.as_ref().is_some_and(|d| d.id() == id) {
+			self.handle_find_event(event);
+			return;
 		}
 		let Some(state) = self.state.as_mut() else {
 			return;
@@ -3632,8 +3678,10 @@ impl ApplicationHandler<UserEvent> for App {
 				}
 				state.focused = focused;
 				state.clipboard.focus_changed(focused);
-				if !focused {
-					state.commit_tab_edit(); // a rename doesn't outlive the window's focus
+				if focused {
+					state.focus_ask.settle();
+				} else if state.popup_open() && state.focus_ask.lost(&state.window) {
+					state.close_popups();
 				}
 				state.tip_focus = state.tip_focus.changed(focused);
 				// a tab tip up now goes; the menu's follows at the next update_tips
@@ -3685,8 +3733,8 @@ impl ApplicationHandler<UserEvent> for App {
 
 			WindowEvent::CursorMoved { position, .. } => {
 				let from = std::mem::replace(&mut state.mouse, (position.x as f32, position.y as f32));
-				// some platforms report the pointer where it was as focus changes
-				if from != state.mouse {
+				let went = input::pointer_went(from, state.mouse);
+				if went {
 					state.tip_focus = state.tip_focus.moved();
 				}
 				let (x, y) = state.mouse;
@@ -3723,9 +3771,9 @@ impl ApplicationHandler<UserEvent> for App {
 				}
 				state.update_bar_hover(x, y);
 				state.update_link_hover(Some((x, y)));
-				// hovering a different top-level title with a bar menu open
-				// switches to it (standard menu-bar behavior)
-				if state.bar_open.is_some()
+				// hovering a different top-level title with a bar menu open switches to it (standard menu-bar behavior)
+				if went
+					&& state.bar_open.is_some()
 					&& y < state.menu_bar_h()
 					&& let Some(i) = state.menubar_hit(x)
 					&& state.bar_open != Some(i)
@@ -3733,13 +3781,13 @@ impl ApplicationHandler<UserEvent> for App {
 					state.open_bar_menu(i);
 					state.dirty = true;
 				}
-				if state.menu_hover(x, y) {
+				if went && state.menu_hover(x, y) {
 					state.dirty = true;
 				}
-				if state.tab_edit.as_ref().is_some_and(|e| e.dragging) {
+				if state.tab_edit.as_ref().is_some_and(|e| e.line.dragging) {
 					// a press held in a tab being renamed selects as it moves
 					if let Some(at) = state.tab_edit_offset(x) {
-						state.edit_tab(|edit| edit.drag_to(at));
+						state.edit_tab(|edit| edit.line.drag_to(at));
 					}
 				} else if let Some(path) = &state.resizing {
 					// drag a pane divider
@@ -3786,8 +3834,8 @@ impl ApplicationHandler<UserEvent> for App {
 							(true, MouseButton::Middle) => {
 								if let Some(at) = state.tab_edit_offset(x) {
 									state.edit_tab(|edit| {
-										edit.caret = at;
-										edit.anchor = at;
+										edit.line.caret = at;
+										edit.line.anchor = at;
 									});
 								}
 								state.tab_edit_paste_primary();
@@ -3848,7 +3896,7 @@ impl ApplicationHandler<UserEvent> for App {
 							// a press in the name places the caret, as in any text box
 							let extend = state.mods.shift_key();
 							if let Some(at) = state.tab_edit_offset(x) {
-								state.edit_tab(|edit| edit.press(at, now, extend));
+								state.edit_tab(|edit| edit.line.press(at, now, extend));
 							}
 						} else if again {
 							state.begin_tab_edit(i);
@@ -4017,7 +4065,7 @@ impl ApplicationHandler<UserEvent> for App {
 			WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
 				state.resizing = None;
 				if let Some(edit) = state.tab_edit.as_mut() {
-					edit.dragging = false;
+					edit.line.dragging = false;
 				}
 				// armed link: open only if the release is still on the same one
 				if let Some((armed_id, url)) = state.link_arm.take() {
@@ -4089,34 +4137,33 @@ impl ApplicationHandler<UserEvent> for App {
 
 			WindowEvent::MouseWheel { delta, .. } => {
 				let (x, y) = state.mouse;
+				let mac = cfg!(target_os = "macos");
+				let shift = state.mods.shift_key();
+				let (across, up) = input::wheel_travel(input::unturn_wheel(delta, shift, mac), state.text.cell_h, mac);
 				// The tab bar takes the wheel first, and turns its own page. With
 				// more tabs than fit, this is the only way to reach one past the
 				// edge with the mouse alone.
 				let bar_y = state.menubar_h();
 				if state.tab_bar_visible() && y >= bar_y && y < bar_y + state.tab_bar_h() {
-					let up = match delta {
-						MouseScrollDelta::LineDelta(_, dy) => dy > 0.0,
-						MouseScrollDelta::PixelDelta(pos) => pos.y > 0.0,
-					};
-					state.scroll_tab_strip(if up { 1.0 } else { -1.0 });
+					let steps = state.wheel_sum.add(WheelOver::TabStrip, if across.abs() > up.abs() { across } else { up });
+					state.scroll_tab_strip(steps);
+					return;
+				}
+				// a tilt wheel, or a touchpad going sideways
+				if up == 0.0 {
 					return;
 				}
 				let id = state.tabs.cur().pane_at(x, y).unwrap_or(state.tabs.cur().focused);
-				let cell_h = state.text.cell_h;
 				// A mouse-tracking app (muffer, tmux, vim with mouse on, ...) wants
 				// the wheel as button 64/65 reports rather than scrolling back here.
 				// Report one notch per line, then stop.
-				let shift = state.mods.shift_key();
-				let (up, notches) = match delta {
-					MouseScrollDelta::LineDelta(_, y) => (y > 0.0, (y.abs().round() as u32).max(1)),
-					MouseScrollDelta::PixelDelta(pos) => ((pos.y as f32) > 0.0, ((pos.y.abs() as f32 / cell_h).round() as u32).max(1)),
-				};
 				if let Some(p) = state.tabs.cur().panes.get(&id) {
 					// No cell under the pointer means it's over the minimap column
 					// rather than the text, so fall through and scroll the buffer.
 					if let Some((col, row)) = (input::wheel_route(p.mode, shift) == WheelRoute::Report).then(|| p.screen_cell_at(x, y, &state.text)).flatten() {
-						let btn = if up { input::MouseBtn::WheelUp } else { input::MouseBtn::WheelDown };
-						for _ in 0..notches.min(8) {
+						let steps = state.wheel_sum.add(WheelOver::Report(id), up);
+						let btn = if steps > 0 { input::MouseBtn::WheelUp } else { input::MouseBtn::WheelDown };
+						for _ in 0..steps.abs().min(8) {
 							if let Some(seq) = input::mouse_report(p.mode, btn, true, false, col, row, state.mods) {
 								p.write_input(seq);
 							}
@@ -4125,31 +4172,27 @@ impl ApplicationHandler<UserEvent> for App {
 						return;
 					}
 				}
-				// smooth scrollback uses WHEEL_LINES; full-screen apps get their
-				// own (tunable) lines-per-notch via ALT_SCROLL_LINES
-				let (lines, alt_lines) = match delta {
-					MouseScrollDelta::LineDelta(_, y) => {
-						let cfg = config::settings();
-						(y * cfg.wheel_lines, y * cfg.alt_scroll_lines)
-					}
-					MouseScrollDelta::PixelDelta(pos) => {
-						let lines = pos.y as f32 / cell_h;
-						(lines, lines)
-					}
-				};
+				let notched = matches!(delta, MouseScrollDelta::LineDelta(..));
 				if let Some(p) = state.tabs.cur_mut().panes.get_mut(&id) {
 					let mode = p.mode;
 					if input::wheel_route(mode, shift) == WheelRoute::CursorKeys {
 						// full-screen apps (less, nano, ...) have no scrollback of
 						// their own; the wheel drives their cursor-key scrolling
-						let n = alt_lines.abs().round() as i32;
-						if n > 0 {
-							let letter = if alt_lines > 0.0 { b'A' } else { b'B' };
+						let steps = state.wheel_sum.add(WheelOver::CursorKeys(id), if notched { up * config::settings().alt_scroll_lines } else { up });
+						if steps != 0 {
+							let letter = if steps > 0 { b'A' } else { b'B' };
 							let seq = input::cursor_seq(letter, mode.contains(TermMode::APP_CURSOR));
-							p.write_input(seq.repeat(n as usize));
+							p.write_input(seq.repeat(steps.unsigned_abs() as usize));
 						}
 					} else {
-						p.scroll.wheel(lines);
+						state.wheel_sum = WheelSum::default();
+						if notched {
+							p.scroll.wheel(up * config::settings().wheel_lines);
+						} else if mac {
+							p.scroll.track(up);
+						} else {
+							p.scroll.wheel(up);
+						}
 						// user-driven scroll, so the bar comes up. Output-driven
 						// scrolling doesn't, since it never stops.
 						p.poke_scrollbar();
@@ -4170,7 +4213,11 @@ impl ApplicationHandler<UserEvent> for App {
 				}
 				// A character handed to the window instead of typed at it arrives
 				// with no key named; fill the key in so the rest of this reads it.
-				let key = input::name_typed(key);
+				let mac = cfg!(target_os = "macos");
+				let as_alt = config::settings().option_as_alt.held(state.mods, state.alt_sides);
+				// Option types in a tab rename. A menu takes letters with nothing held.
+				let latin = state.menu.is_some() || input::chord_held(state.mods, mac, as_alt && state.tab_edit.is_none());
+				let key = input::name_typed(key, state.mods, latin);
 				// see IGNORE_KEYS_WHILE_UNFOCUSED. A copy types nothing, so it can't be
 				// the bare arrow that gate is for, and a flag lagging the WM must not
 				// eat it while right-click Copy works.
@@ -4317,6 +4364,14 @@ impl ApplicationHandler<UserEvent> for App {
 						state.dirty = true;
 						return;
 					}
+					Some(Hotkey::Find) => {
+						state.open_find();
+						return;
+					}
+					Some(hotkey @ (Hotkey::FindNext | Hotkey::FindPrevious)) => {
+						state.find_again(hotkey == Hotkey::FindPrevious);
+						return;
+					}
 					Some(Hotkey::Quit) => {
 						state.request_quit();
 						return;
@@ -4342,12 +4397,11 @@ impl ApplicationHandler<UserEvent> for App {
 					}
 					None => {}
 				}
-				if !input::reaches_shell(state.mods, cfg!(target_os = "macos")) {
+				if !input::reaches_shell(state.mods, mac) {
 					return;
 				}
 				let focused = state.tabs.cur().focused;
 				let app_cursor = state.tabs.cur().panes.get(&focused).is_some_and(|p| p.mode.contains(TermMode::APP_CURSOR));
-				let as_alt = config::settings().option_as_alt.held(state.mods, state.alt_sides);
 				if let Some(bytes) = input::encode(&key, state.mods, app_cursor, as_alt) {
 					// a held pane has no shell left to type at, so any key that
 					// would have gone to one closes it instead
@@ -4392,6 +4446,8 @@ impl ApplicationHandler<UserEvent> for App {
 	}
 
 	fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+		// it can be open at the end, and its context can't outlive the terminal's
+		self.find = None;
 		// don't lose a resize done just before quitting
 		if let Some(state) = self.state.as_mut() {
 			state.flush_window_size(true);
@@ -4418,6 +4474,12 @@ impl ApplicationHandler<UserEvent> for App {
 		if let Some(state) = self.state.as_mut() {
 			state.tell_peers_if_due();
 			state.report_focus();
+			if !state.popup_open() {
+				state.focus_ask.settle();
+			} else if state.focus_ask.gone(Instant::now()) {
+				state.close_popups();
+			}
+			state.drop_stale_drag();
 		}
 		#[cfg(target_os = "macos")]
 		if let Some(state) = self.state.as_ref() {
@@ -4555,6 +4617,8 @@ impl ApplicationHandler<UserEvent> for App {
 			}
 			self.notice_dirty = false;
 		}
+		self.show_find(event_loop);
+		self.draw_find();
 		let dlg_wake = self.dialog.as_ref().and_then(super::dialog::DialogWin::wake_at);
 
 		// put the terminal back under the dialog a few times after focus (see the
@@ -4570,6 +4634,11 @@ impl ApplicationHandler<UserEvent> for App {
 		}
 		let raise_wake = (self.raise_reassert > 0).then_some(self.raise_next);
 
+		// On X11 a lost device waits below for the dialogs to close. That's soon for one that blocks the terminal, but Find can stay up for hours.
+		if self.state.as_ref().is_some_and(|state| state.gl && state.gpu.as_ref().is_some_and(|gpu| gpu.gfx.lost())) {
+			self.find = None;
+		}
+		let dialog_up = self.dialog_up();
 		let Some(state) = self.state.as_mut() else {
 			return;
 		};
@@ -4620,7 +4689,7 @@ impl ApplicationHandler<UserEvent> for App {
 		}
 		if state.vt_heal.due(Instant::now()) {
 			vramdbg("vt return, second pass -> heal_gpu");
-			state.heal_gpu(self.dialog.is_some() || self.notice.is_some());
+			state.heal_gpu(dialog_up);
 		}
 		// "resources restored" comes down on its own after a few seconds
 		if state.conserve.wake().is_some_and(|at| Instant::now() >= at) {
@@ -4721,7 +4790,6 @@ impl ApplicationHandler<UserEvent> for App {
 		// on screen, and not before: output into a hidden one waits for the
 		// reveal. One left alone for long enough lets it go, unless a dialog is
 		// up (on X11 the dialog's context can't outlive the terminal's).
-		let dialog_up = self.dialog.is_some() || self.notice.is_some();
 		// A lost device, or a surface that has to be made again, fails every
 		// frame from then on. The device is let go as in an idle release, and
 		// built again below at once unless the window is hidden. On the GL path
@@ -4863,6 +4931,8 @@ impl ApplicationHandler<UserEvent> for App {
 		// copy-output: while a capture is armed, make sure the loop wakes at its
 		// settle deadline to run the capture check even when otherwise idle.
 		let flow = wake_by(flow, state.capture_wake());
+		// and to ask again where the focus is while a hotkey has the keyboard
+		let flow = wake_by(flow, state.focus_ask.wake());
 		// keep frames coming while a dialog field edit animates
 		let flow = wake_by(flow, dlg_wake);
 		// keep the loop waking while dialog-raise retries are pending
@@ -4878,7 +4948,7 @@ impl ApplicationHandler<UserEvent> for App {
 		let flow = wake_by(flow, ((state.dirty || state.marks_moved) && !hidden && state.gpu.is_some()).then(Instant::now));
 		// a frame or a device the GPU refused is tried again on its backoff
 		let refused = if state.gpu.is_some() { state.frame_retry.at.filter(|_| !hidden) } else { state.idle.rebuild_wake(hidden) };
-		let refused = [self.dialog.as_ref(), self.notice.as_ref()].into_iter().flatten().filter_map(|d| d.refused.at).chain(refused).min();
+		let refused = [self.dialog.as_ref(), self.notice.as_ref(), self.find.as_ref()].into_iter().flatten().filter_map(|d| d.refused.at).chain(refused).min();
 		let flow = wake_by(flow, refused);
 		// wake a parked cursor at its scheduled resume time, even when idle
 		let flow = wake_by(flow, cursor_wake);

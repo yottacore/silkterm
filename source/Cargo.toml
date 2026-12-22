@@ -86,6 +86,8 @@ shcl = "3.0.0-beta1"
 knobs = { path = "../knobs" }
 toolkit = { path = "../toolkit" }
 copypasta = "0.10"
+# Find's search. env_logger already links it, with these features and more.
+regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # X11 per-pixel transparency: wgpu's GLES surface can't bind the window's ARGB
 # visual, so create a transparent GL context with glutin and run wgpu on it

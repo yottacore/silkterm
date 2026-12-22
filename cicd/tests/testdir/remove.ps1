@@ -42,12 +42,12 @@ function fCase([string]$Name, [string]$Body, [string]$Given = '') {
 	$base = Join-Path $work $Name
 	$null = New-Item -ItemType Directory -Path $base
 	$file = Join-Path $work "$Name.ps1"
-	Set-Content -LiteralPath $file -Value ". '$helper'`nfTestDir_Use`n`$dir = `$env:SILKTERM_TEST_DIR`n$Body"
+	Set-Content -LiteralPath $file -Value ". '$($helper -replace "'", "''")'`nfTestDir_Use`n`$dir = `$env:SILKTERM_TEST_DIR`n$Body"
 	##	Warnings come back as plain lines on stdout, the same on both shells.
 	##	Windows PowerShell 5.1 wraps a warning at the window width, which splits
 	##	a long one across lines.
 	$run = Join-Path $work "$Name-run.ps1"
-	Set-Content -LiteralPath $run -Value "& '$file' 3>&1 | ForEach-Object { if (`$_ -is [System.Management.Automation.WarningRecord]) { [Console]::Out.WriteLine('WARNING: ' + `$_.Message) } else { `$_ } }`nexit `$LASTEXITCODE"
+	Set-Content -LiteralPath $run -Value "& '$($file -replace "'", "''")' 3>&1 | ForEach-Object { if (`$_ -is [System.Management.Automation.WarningRecord]) { [Console]::Out.WriteLine('WARNING: ' + `$_.Message) } else { `$_ } }`nexit `$LASTEXITCODE"
 	$saved = @{ SILKTERM_TEST_DIR = $env:SILKTERM_TEST_DIR; TEMP = $env:TEMP; TMP = $env:TMP; TMPDIR = $env:TMPDIR; HOST_TEMP = $env:HOST_TEMP }
 	##	Windows PowerShell 5.1 turns a native command's stderr into an error, which Stop would throw.
 	$ErrorActionPreference = 'Continue'
@@ -105,7 +105,7 @@ if ($swapped.Count -ne 1 -or $aside.Count -ne 1) { fShow $case }
 $outside = Join-Path $work 'outside'
 $null = New-Item -ItemType Directory -Path $outside
 Set-Content -LiteralPath (Join-Path $outside 'file') -Value x
-$case = fCase 'inner' "`$null = New-Item -ItemType $link -Path (Join-Path `$dir 'link') -Target '$outside'`nfTestDir_End 0`nexit 0"
+$case = fCase 'inner' "`$null = New-Item -ItemType $link -Path (Join-Path `$dir 'link') -Target '$($outside -replace "'", "''")'`nfTestDir_End 0`nexit 0"
 fCheck 'a link inside is removed as a link' ($case.Left.Count -eq 0)
 fCheck 'and what it points to stays' (Test-Path -LiteralPath (Join-Path $outside 'file'))
 if ($case.Left.Count) { fShow $case }

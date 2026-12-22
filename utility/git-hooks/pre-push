@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # shellcheck disable=2254  ## no-gate-paths holds patterns, so they match as globs
 # Local merge gate: before any push that updates main, run cicd.bash
 # --merge-gate, every check of the default run, against the commit being
@@ -16,7 +16,7 @@
 ##	SPDX-License-Identifier: MIT
 set -eu
 
-[ "${SKIP_GATE:-0}" = "1" ] && exit 0
+[[ "${SKIP_GATE:-0}" == "1" ]] && exit 0
 
 # stdin: "<local_ref> <local_sha> <remote_ref> <remote_sha>" per ref being pushed.
 gated=0
@@ -48,7 +48,7 @@ fNeedsGate() {
 			*) case "${1}" in ${pat}) needs=0 ;; esac ;;
 		esac
 	done
-	[ "${needs}" = 1 ]
+	[[ "${needs}" == 1 ]]
 }
 # fDocsOnly: true when main is already there and every path the push changes is
 # in no-gate-paths, as the pushed commit has it.
@@ -57,7 +57,7 @@ fDocsOnly() {
 	git cat-file -e "${mainRemote}^{commit}" 2>/dev/null || return 1
 	skipList="$(git show "${mainLocal}:utility/git-hooks/no-gate-paths" 2>/dev/null)" || return 1
 	changed="$(git diff --name-only --no-renames "${mainRemote}" "${mainLocal}")" || return 1
-	[ -n "${changed}" ] || return 1
+	[[ -n "${changed}" ]] || return 1
 	set -f; oldIfs="${IFS}"; IFS='
 '
 	rc=0
@@ -68,12 +68,12 @@ fDocsOnly() {
 	return "${rc}"
 }
 docsOnly=0
-if [ "${gated}" = "1" ] && fDocsOnly; then docsOnly=1; fi
+if [[ "${gated}" == "1" ]] && fDocsOnly; then docsOnly=1; fi
 
 # Release guard: a push to main must raise the version, since releases are cut from
 # main. It runs before the slower gate, so a forgotten Cargo.toml bump is blocked
 # early.
-if [ -n "${mainLocal}" ] && [ "${docsOnly}" = "0" ]; then
+if [[ -n "${mainLocal}" ]] && [[ "${docsOnly}" == "0" ]]; then
 	manifest=source/Cargo.toml
 	fReadVer() { git show "${1}:${manifest}" 2>/dev/null | sed -n 's/^version *= *"\(.*\)".*/\1/p' | head -1; }
 	# fVerGt A B: exit 0 iff A > B by semver precedence (numeric core fields;
@@ -108,12 +108,12 @@ if [ -n "${mainLocal}" ] && [ "${docsOnly}" = "0" ]; then
 		'
 	}
 	newv=$(fReadVer "${mainLocal}")
-	[ -n "${newv}" ] || { echo "pre-push: cannot read version from ${manifest} on the pushed commit" >&2; exit 1; }
+	[[ -n "${newv}" ]] || { echo "pre-push: cannot read version from ${manifest} on the pushed commit" >&2; exit 1; }
 	# zero remote sha = main doesn't exist yet (first push), nothing to compare
 	case "${mainRemote}" in
 		*[!0]*)
 			oldv=$(fReadVer "${mainRemote}")
-			if [ -n "${oldv}" ] && ! fVerGt "${newv}" "${oldv}"; then
+			if [[ -n "${oldv}" ]] && ! fVerGt "${newv}" "${oldv}"; then
 				echo "pre-push: version ${newv} must be greater than ${oldv} on main - bump ${manifest} (and the README Release badge) before releasing. (SKIP_GATE=1 or --no-verify to override)" >&2
 				exit 1
 			fi
@@ -132,12 +132,12 @@ top="$(git rev-parse --show-toplevel)"
 # Private content scrub, on every push, when this machine has the private tree.
 # A clone without it pushes as before.
 scrub="${top}/../private/hooks/scrub.bash"
-if [ -x "${scrub}" ]; then
+if [[ -x "${scrub}" ]]; then
 	"${scrub}" "${top}" || { echo "pre-push: content scrub failed" >&2; exit 1; }
 fi
 
-[ "${gated}" = "1" ] || exit 0
-if [ "${docsOnly}" = "1" ]; then
+[[ "${gated}" == "1" ]] || exit 0
+if [[ "${docsOnly}" == "1" ]]; then
 	echo "pre-push: only paths in utility/git-hooks/no-gate-paths changed, so no merge gate" >&2
 	exit 0
 fi
@@ -148,18 +148,20 @@ echo "pre-push: gating push to main (cicd.bash --merge-gate; --no-verify skips)"
 # on the tree while main got the version without it. A detached worktree is the
 # cheap way to test the commit. Cargo's output goes to the usual place, so only
 # this crate is rebuilt, not its dependencies.
-gatedir="$(mktemp -d "${TMPDIR:-/tmp}/silk-gate.XXXXXX")"
+# shellcheck source=cicd/utility/include/rundir.bash
+source "$(dirname -- "${BASH_SOURCE[0]}")/../../cicd/utility/include/rundir.bash"
+gatedir=""; fRunDir_Temp gatedir
 tree="${gatedir}/tree"
 fCleanup() {
 	git -C "${top}" worktree remove --force "${tree}" >/dev/null 2>&1 || :
-	rm -rf "${gatedir}"
+	fSafeRm "${gatedir}" || :
 }
-trap fCleanup EXIT INT TERM
+trap fCleanup EXIT
 git -C "${top}" worktree add --detach -q "${tree}" "${mainLocal}" \
 	|| { echo "pre-push: cannot check out ${mainLocal} to gate it" >&2; exit 1; }
 # With docker here the run builds in the container, into a target dir of its
 # own, as a run from the checkout does.
-if [ -z "${CARGO_TARGET_DIR:-}" ]; then
+if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
 	CARGO_TARGET_DIR="${top}/target"
 	if command -v "${SILK_DOCKER:-docker}" >/dev/null 2>&1; then CARGO_TARGET_DIR="${top}/target/container"; fi
 fi
@@ -169,3 +171,4 @@ export CARGO_TARGET_DIR
 ##	History:
 ##		- 20261028: --merge-gate, and docs and art go without it.
 ##		- 20260711: Created.
+##		- 20261222: Bash, and its folder goes through the safe removal guard.

@@ -904,7 +904,7 @@ rows:
 		setting: window.remember_per_monitor
 		gate: RememberSize
 		help: "Remember a separate size for each monitor. A window moved to another monitor changes to that monitor's size."
-		warning: "When screens sleep and wake, this can fight the window manager, and the window may come back at an unexpected size or place."
+		warning: "Experimental: It won't crash or lose data, but it may not always work as expected on every platform, desktop, and compositor, or after screens sleep and wake."
 
 	Columns:
 		label: Columns
@@ -1272,6 +1272,24 @@ rows:
 		aliases: "clipboard"
 		kind: hotkey
 		setting: keys.paste
+
+	HotkeyFind:
+		label: "Find"
+		aliases: "search"
+		kind: hotkey
+		setting: keys.find
+
+	HotkeyFindNext:
+		label: "Find next"
+		aliases: "search"
+		kind: hotkey
+		setting: keys.find_next
+
+	HotkeyFindPrevious:
+		label: "Find previous"
+		aliases: "search"
+		kind: hotkey
+		setting: keys.find_previous
 
 	KeysView:
 		kind: heading

@@ -103,7 +103,7 @@ $Root = Join-Path $Work 'root'
 $seen = Join-Path $Work 'seen.txt'
 $helper = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../_testdir.ps1')).Path
 $stub = { param([string]$Extra)
-	"param([string]`$Shell)`n. '$helper'`n$Extra`nfTestDir_Use`nAdd-Content -LiteralPath '$seen' -Value ([System.IO.Path]::GetTempPath() + '|' + `$env:TEMP + '|' + `$env:TMP)`nfTestDir_End 0`nexit 0"
+	"param([string]`$Shell)`n. '$($helper -replace "'", "''")'`n$Extra`nfTestDir_Use`nAdd-Content -LiteralPath '$($seen -replace "'", "''")' -Value ([System.IO.Path]::GetTempPath() + '|' + `$env:TEMP + '|' + `$env:TMP)`nfTestDir_End 0`nexit 0"
 }
 foreach ($rel in 'cicd/tests/release/verify-sign.ps1', 'cicd/tests/install/tempdir.ps1', 'cicd/tests/install/windows.ps1') {
 	$path = Join-Path $Root $rel

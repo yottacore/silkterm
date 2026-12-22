@@ -239,6 +239,13 @@ pub fn dialog_handle() -> [u8; 3] {
 pub fn dialog_focus() -> [u8; 3] {
 	dlg().focus_out
 }
+/// Behind selected text in a field.
+pub fn dialog_selection() -> [u8; 3] {
+	selection_bg(&dlg())
+}
+fn selection_bg(colors: &Dlg) -> [u8; 3] {
+	mix3(colors.field_bg, colors.focus_out, 0.45)
+}
 
 // The Scrolling tab's time constants are all shown as 1..100 but stored as
 // milliseconds. Logarithmic, since a time constant is felt by ratio, and a
@@ -432,6 +439,9 @@ macro_rules! keys_of {
 			| Key::HotkeyQuit
 			| Key::HotkeyCopy
 			| Key::HotkeyPaste
+			| Key::HotkeyFind
+			| Key::HotkeyFindNext
+			| Key::HotkeyFindPrevious
 			| Key::HotkeyFontBigger
 			| Key::HotkeyFontSmaller
 			| Key::HotkeyFontReset
@@ -712,6 +722,7 @@ pub struct View {
 // In-progress field edit: the row, its text, the caret (a byte index into
 // `buf`, always on a char boundary), and an optional selection anchor. The
 // selection spans anchor..caret in either direction; None = no selection.
+#[derive(Debug)]
 struct EditState {
 	row: usize,
 	buf: String,
@@ -930,6 +941,18 @@ fn shell_field_of(row: usize) -> Option<(usize, bool)> {
 }
 fn shell_field_row(entry: usize, command: bool) -> usize {
 	SHELL_ROW_BASE - (entry * 2 + usize::from(command))
+}
+
+// The most bytes a free-text box takes, or None for a hex, number, or picker
+// box. A command may be a long path.
+fn text_cap(specs: &[Spec], row: usize) -> Option<usize> {
+	if pick_field_of(row).is_some() {
+		return None;
+	}
+	if row >= PSEUDO_ROW {
+		return Some(if shell_field_of(row).is_some_and(|(_, command)| command) { 512 } else { 64 });
+	}
+	matches!(specs[row].kind, Kind::Text).then_some(256)
 }
 
 // Open field context menu: anchor point, keyboard-highlighted item, and whether
@@ -3380,7 +3403,7 @@ impl SettingsDialog {
 		};
 		if let Some((title, detail)) = say {
 			self.commit_edit();
-			self.prompt = Some(Prompt { job: PromptJob::Notice, title, focus: PromptFocus::Ok, warn: Some(detail) });
+			self.prompt = Some(Prompt { job: PromptJob::Notice, title, focus: PromptFocus::Ok, warn: Some(detail), resume: None });
 		}
 	}
 
@@ -4464,10 +4487,8 @@ impl SettingsDialog {
 			edit.cur += c.len_utf8();
 			return true;
 		}
-		// a theme name, a shell's title or its command line: any ordinary
-		// character, within a sane length (a command may be a long path)
-		if edit.row >= PSEUDO_ROW {
-			let cap = if shell_field_of(edit.row).is_some_and(|(_, cmd)| cmd) { 512 } else { 64 };
+		// free text takes any ordinary character, within a sane length
+		if let Some(cap) = text_cap(self.specs, edit.row) {
 			if c.is_control() || edit.buf.len() - sel_len >= cap {
 				return false;
 			}
@@ -4483,7 +4504,6 @@ impl SettingsDialog {
 					// '#' only makes sense up front
 					&& (c != '#' || landing == 0)
 			}
-			Kind::Text => !c.is_control() && edit.buf.len() - sel_len < 256,
 			// numeric slider field: digits always; one '.' only for float sliders
 			Kind::Slider { int, .. } => {
 				// what stays of the buffer, either side of the selection
@@ -4501,9 +4521,28 @@ impl SettingsDialog {
 		edit.cur += c.len_utf8();
 		true
 	}
-	/// Paste: run the text through the same per-field validation, one char at a
-	/// time (invalid chars are dropped, length caps still apply).
+	/// Paste. A hex or number box takes the characters it can use, one at a time.
+	/// Free text goes in whole or not at all, since part of a path is a wrong path.
 	pub fn insert_str(&mut self, text: &str) {
+		let Some(edit) = &mut self.edit else {
+			return;
+		};
+		if let Some(cap) = text_cap(self.specs, edit.row) {
+			let flat = crate::textedit::one_line(text);
+			if flat.is_empty() {
+				return;
+			}
+			let kept = edit.buf.len() - edit.sel_range().map_or(0, |(a, b)| b - a);
+			if kept + flat.len() > cap {
+				self.refuse_paste();
+				return;
+			}
+			edit.remove_selection();
+			edit.buf.insert_str(edit.cur, &flat);
+			edit.cur += flat.len();
+			self.reparse_edit();
+			return;
+		}
 		let mut changed = false;
 		for c in text.chars() {
 			changed |= self.insert_char(c);
@@ -4511,6 +4550,16 @@ impl SettingsDialog {
 		if changed {
 			self.reparse_edit();
 		}
+	}
+	fn refuse_paste(&mut self) {
+		// the name box is a prompt itself, so it says why in its own line
+		if let Some(prompt) = self.prompt.as_mut() {
+			prompt.warn = Some("The pasted text is too long for a name".into());
+			return;
+		}
+		let resume = self.edit.take();
+		self.emenu = None;
+		self.prompt = Some(Prompt { job: PromptJob::Notice, title: "The pasted text is too long for this box".into(), focus: PromptFocus::Ok, warn: Some("Nothing was pasted".into()), resume });
 	}
 	pub fn select_all(&mut self) {
 		// Ctrl+A on a focused-but-closed field opens it first - but not through an
@@ -4812,7 +4861,7 @@ impl SettingsDialog {
 			let x2 = (left + edge(b, measure)).clamp(lo, hi);
 			if x2 > x1 {
 				// the text draws after the rects, so it stays legible on top
-				out.push(RectInstance { pos: [x1, field.y + 2.0], size: [x2 - x1, field.h - 4.0], color: config::srgb_f32(mix3(colors.field_bg, colors.focus_out, 0.45)), ..Default::default() });
+				out.push(RectInstance { pos: [x1, field.y + 2.0], size: [x2 - x1, field.h - 4.0], color: config::srgb_f32(selection_bg(colors)), ..Default::default() });
 			}
 		}
 		let x = (left + caret_x).clamp(lo, hi - 1.5);
@@ -9548,6 +9597,145 @@ mod tests {
 		assert_eq!(d.edit.as_ref().unwrap().buf, "1.25");
 	}
 
+	// "bash\n--login" used to paste as "bash--login".
+	// Test ID: dgyxm
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_pasted_line_break_or_tab_is_a_space() {
+		let (mut d, _) = mk_text_edit("");
+		d.insert_str("a\nb\r\nc\td\u{7}e\n");
+		assert_eq!(d.edit.as_ref().unwrap().buf, "a b c de ");
+		assert_eq!(d.edited.wallpaper_raw, "a b c de");
+		// nothing left to paste, so the selection stays
+		d.select_all();
+		d.insert_str("\u{7}");
+		assert_eq!(d.selected_text().as_deref(), Some("a b c de "));
+	}
+
+	// The part that fit used to go in and apply live, such as half of a path.
+	// Test ID: dgyxn
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_paste_too_long_for_its_box_is_refused_whole() {
+		let (mut d, i) = mk_text_edit("/a.png");
+		d.insert_str(&"x".repeat(257));
+		assert_eq!(d.edited.wallpaper_raw, "/a.png");
+		assert_eq!(d.prompt.as_ref().expect("a notice").job, super::PromptJob::Notice);
+		d.key_enter();
+		assert!(d.prompt.is_none());
+		// up to the cap goes in, counting what stays of the text around it
+		d.open_edit(i, true);
+		d.insert_str(&"x".repeat(250));
+		d.insert_str(&"y".repeat(7));
+		assert_eq!(d.edited.wallpaper_raw, "x".repeat(250));
+		d.key_enter();
+		d.open_edit(i, false);
+		d.insert_str(&"y".repeat(6));
+		assert_eq!(d.edited.wallpaper_raw.len(), 256);
+		assert!(d.prompt.is_none());
+
+		// a shell's name and command, each with its own cap
+		let mut d = mk_dialog(4000.0);
+		d.edited.shells = vec![shell_entry("Old", "/bin/sh")];
+		for (command, cap) in [(false, 64), (true, 512)] {
+			let now = |d: &SettingsDialog| if command { d.edited.shells[0].command.clone() } else { d.edited.shells[0].title.clone() };
+			let was = now(&d);
+			d.open_edit(super::shell_field_row(0, command), true);
+			d.insert_str(&"x".repeat(cap + 1));
+			assert_eq!(now(&d), was);
+			assert!(d.prompt.is_some());
+			d.key_enter();
+			d.open_edit(super::shell_field_row(0, command), true);
+			d.insert_str(&"x".repeat(cap));
+			assert_eq!(now(&d).len(), cap);
+			assert!(d.prompt.is_none());
+		}
+	}
+
+	// The cap is in bytes, so a wide character can't be split at it, and the search box has no way around it.
+	// Test ID: dgyy0
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_paste_is_measured_in_bytes_in_every_free_text_box() {
+		let (mut d, i) = mk_text_edit("");
+		d.insert_str(&"\u{e9}".repeat(127));
+		d.insert_str("\u{65e5}");
+		assert_eq!(d.edited.wallpaper_raw.len(), 254, "3 bytes don't fit in the 2 left");
+		d.key_enter();
+		d.open_edit(i, false);
+		d.insert_str("\u{e9}");
+		assert_eq!(d.edited.wallpaper_raw, "\u{e9}".repeat(128));
+
+		let mut d = mk_dialog(4000.0);
+		d.focus = Some(super::Focus::Search);
+		d.open_edit(super::SEARCH_ROW, true);
+		d.insert_str("scrim\n");
+		d.insert_str(&"x".repeat(64));
+		assert!(d.prompt.is_some());
+		d.key_enter();
+		assert!(d.prompt.is_none() && d.searching());
+
+		// a copied line often ends in a line break, which isn't part of the command
+		let mut d = mk_dialog(4000.0);
+		d.edited.shells = vec![shell_entry("Old", "/bin/sh")];
+		d.open_edit(super::shell_field_row(0, true), true);
+		d.insert_str("bash\n--login\n");
+		assert_eq!(d.edited.shells[0].command, "bash --login");
+	}
+
+	// The box used to come back closed but still looking focused, so a second paste did nothing and a typed letter replaced the whole path.
+	// Test ID: dgyy7
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_refused_paste_leaves_the_box_open_where_it_was() {
+		let long = "x".repeat(600);
+		let mut m = |s: &str| s.chars().count() as f32;
+		for how in ["enter", "space", "escape", "click"] {
+			let (mut d, i) = mk_text_edit("/a/b.png");
+			let edit = d.edit.as_mut().unwrap();
+			(edit.sel, edit.cur) = (Some(1), 3);
+			for _ in 0..2 {
+				d.insert_str(&long);
+				assert!(d.prompt.is_some(), "{how}: every refused paste says so");
+				d.char_input('z');
+				match how {
+					"enter" => _ = d.key_enter(),
+					"space" => _ = d.key_space(),
+					"escape" => _ = d.key_escape(),
+					_ => {
+						let ok = d.prompt_btn_rect(super::PromptFocus::Ok);
+						let (x, y) = (ok.x + ok.w / 2.0, ok.y + ok.h / 2.0);
+						d.mouse_down(x, y, &mut m);
+						d.mouse_move(x - 30.0, y, &mut m);
+						d.mouse_up(x - 30.0, y);
+					}
+				}
+				assert!(d.prompt.is_none(), "{how}");
+				let edit = d.edit.as_ref().expect("the box is open again");
+				assert_eq!((edit.row, edit.buf.as_str(), edit.sel, edit.cur), (i, "/a/b.png", Some(1), 3), "{how}");
+			}
+			d.char_input('q');
+			assert_eq!(d.edited.wallpaper_raw, "/qb.png", "{how}: only the selection is replaced");
+		}
+
+		// the search box and a shell's cell come back the same way
+		let mut d = mk_dialog(4000.0);
+		d.focus = Some(super::Focus::Search);
+		d.open_edit(super::SEARCH_ROW, true);
+		d.insert_str("scrim");
+		d.insert_str(&long);
+		d.key_enter();
+		d.char_input('s');
+		assert_eq!(d.edit.as_ref().unwrap().buf, "scrims");
+		let mut d = mk_dialog(4000.0);
+		d.edited.shells = vec![shell_entry("Old", "/bin/sh")];
+		d.open_edit(super::shell_field_row(0, true), false);
+		d.insert_str(&long);
+		d.key_enter();
+		d.char_input('x');
+		assert_eq!(d.edited.shells[0].command, "/bin/shx");
+	}
+
 	// Test ID: da108
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -10992,7 +11180,7 @@ mod tests {
 		assert_eq!(tab_titles()[marked[2]], "Program");
 		let at = |key: Key| d.specs.iter().find(|s| s.key == key).unwrap().warning;
 		assert!(at(Key::Transparency).contains("compositor"));
-		assert!(at(Key::RememberPerMonitor).contains("window manager"));
+		assert!(at(Key::RememberPerMonitor).starts_with("Experimental: It won't crash or lose data"));
 		assert!(at(Key::IdleRelease).contains("driver"));
 		// the memory half is Windows' alone
 		assert_eq!(at(Key::Transparency).contains("memory"), cfg!(windows), "{}", at(Key::Transparency));

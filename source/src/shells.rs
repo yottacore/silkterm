@@ -288,24 +288,9 @@ fn same_command_with(a: &str, b: &str, resolve: &dyn Fn(&str) -> Option<PathBuf>
 	}
 }
 
-/// An argv back as one command line, quoted the way this module's own tables
-/// write one, so `friendly` can be called for a pane launched from the CLI,
-/// where the shell arrives already split.
+/// An argv back as one command line, quoted the way this module's own tables write one, so `friendly` can be called for a pane launched from the CLI, where the shell arrives already split.
 pub fn command_line(argv: &[String]) -> String {
-	let mut line = String::new();
-	for (at, arg) in argv.iter().enumerate() {
-		if at > 0 {
-			line.push(' ');
-		}
-		if arg.contains(' ') {
-			line.push('"');
-			line.push_str(arg);
-			line.push('"');
-		} else {
-			line.push_str(arg);
-		}
-	}
-	line
+	argv.iter().map(|arg| crate::cli::shell_quote(arg)).collect::<Vec<_>>().join(" ")
 }
 
 /// What a tab calls the shell it's running. The stored list comes first, since
@@ -527,12 +512,9 @@ fn alias_is_install_prompt(data: &[u8]) -> bool {
 	package.starts_with("Microsoft.DesktopAppInstaller") && program.ends_with("redirector.exe")
 }
 
-// Wrap a path for a command line only when it has to be. Inside double quotes a
-// backslash before an ordinary character stays put (see cli::shell_split), so a
-// Windows path survives this unharmed.
+// A path as the program word of a command line.
 fn quoted(path: &Path) -> String {
-	let text = path.to_string_lossy();
-	if text.contains(' ') { format!("\"{text}\"") } else { text.into_owned() }
+	crate::cli::shell_quote(&path.to_string_lossy())
 }
 
 // The flag that starts a shell without reading its startup files, and the words
@@ -648,7 +630,7 @@ fn detect_with(login: Option<String>, which: &dyn Fn(&str) -> Option<PathBuf>, e
 	if let Some(login) = login {
 		let base = base_name(&login);
 		let (at, twin_at) = login_groups(&base);
-		add(Found::new(&pretty(&base), launch(&login, &base), "").in_group(at.0, at.1), &mut finds);
+		add(Found::new(&pretty(&base), launch(&quoted(Path::new(&login)), &base), "").in_group(at.0, at.1), &mut finds);
 		if !finds.is_empty() {
 			twin = no_startup_file(&base).map(|(flag, note)| (flag, note, twin_at));
 		}
@@ -819,16 +801,19 @@ fn login_groups(base: &str) -> ((Group, u32), (Group, u32)) {
 // cmd.exe). If even that is unset, the table below leads instead.
 #[cfg(unix)]
 fn login_shell() -> Option<String> {
-	let shell = std::env::var("SHELL").ok()?;
-	(!shell.trim().is_empty()).then_some(shell)
+	login_path(&std::env::var("SHELL").ok()?)
 }
 
 #[cfg(not(unix))]
 fn login_shell() -> Option<String> {
-	// ComSpec names the command processor, and its startup-file twin is worth
-	// having for the same reason a login shell's is.
-	let comspec = std::env::var("ComSpec").ok()?;
-	(!comspec.trim().is_empty()).then_some(quoted(Path::new(&comspec)))
+	// ComSpec names the command processor, and its startup-file twin is worth having for the same reason a login shell's is.
+	login_path(&std::env::var("ComSpec").ok()?)
+}
+
+// The variable's path without stray blanks at either end, which would be quoted as part of the name.
+fn login_path(value: &str) -> Option<String> {
+	let path = value.trim();
+	(!path.is_empty()).then(|| path.to_string())
 }
 
 // Shells that live at a known place rather than on PATH, plus anything that
@@ -846,7 +831,7 @@ fn platform_extras() -> Vec<Found> {
 		.map(|line| {
 			let base = base_name(line);
 			let (group, seq) = known_group(&base);
-			Found::new(&pretty(&base), line.to_string(), "").in_group(group, seq)
+			Found::new(&pretty(&base), quoted(Path::new(line)), "").in_group(group, seq)
 		})
 		.collect()
 }
@@ -1590,6 +1575,90 @@ mod tests {
 		let quoted = quoted(Path::new(r"C:\Program Files\Git\bin\bash.exe"));
 		let argv = crate::cli::shell_split(&quoted).expect("splits");
 		assert_eq!(argv, vec![r"C:\Program Files\Git\bin\bash.exe"]);
+	}
+
+	// Anything the splitter reads as more than a letter, in every order.
+	// Test ID: dgyz7
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_command_line_splits_back_into_its_words() {
+		let mut words = vec![String::new()];
+		let mut from = 0;
+		for _ in 0..4 {
+			let upto = words.len();
+			for at in from..upto {
+				for c in ['a', ' ', '\t', '\'', '"', '\\', '$'] {
+					words.push(format!("{}{c}", words[at]));
+				}
+			}
+			from = upto;
+		}
+		words.extend([r"C:\Users\O'Brien\scoop\shims\pwsh.exe", r"\\nas\my tools\nu.exe", r"\\nas\O'Brien's tools\nu.exe", r"C:\some dir\"].map(String::from));
+		for word in words {
+			let argv = vec![word.clone(), word, "-x".to_string()];
+			let line = command_line(&argv);
+			assert_eq!(crate::cli::shell_split(&line).expect("splits"), argv, "{line}");
+		}
+	}
+
+	// Test ID: dgyz8
+	#[cfg(unix)]
+	#[test]
+	fn a_shell_under_an_awkward_folder_is_offered_and_runs() {
+		const LOGIN: &str = "/silk-test/o'brien/bin/zsh";
+		const PATHS: &[&str] = &[LOGIN, "/silk-test/o'brien/bin/nu", "/silk-test/say \"hi\"/pwsh", "/silk-test/my o'dir/fish", "/silk-test/it's/bin/bash"];
+		let extras = || vec![Found::new("Bash", quoted(Path::new("/silk-test/it's/bin/bash")), "")];
+		let found = detect_with(Some(LOGIN.into()), &on_path(PATHS), extras, &|_| None);
+		let mut programs: Vec<String> = found.iter().filter(|hit| hit.active).map(|hit| crate::config::command_argv(&hit.command).expect("splits").remove(0)).collect();
+		programs.sort_unstable();
+		let mut want = PATHS.to_vec();
+		want.sort_unstable();
+		assert_eq!(programs, want);
+		assert_eq!(found[0].title, "Zsh", "the login shell leads");
+	}
+
+	// Test ID: dgz7m
+	#[cfg(unix)]
+	#[test]
+	fn a_blank_after_the_login_shell_is_not_part_of_its_name() {
+		for value in ["/silk-test/bin/fish", "/silk-test/bin/fish ", " /silk-test/bin/fish\n"] {
+			let found = detect_with(login_path(value), &on_path(&["/silk-test/bin/zsh", "/silk-test/bin/fish"]), Vec::new, &|_| None);
+			assert_eq!((found[0].title.as_str(), found[0].command.as_str()), ("Fish", "/silk-test/bin/fish"), "{value:?}");
+		}
+		assert_eq!(login_path(" "), None);
+	}
+
+	// A list saved before paths were quoted for an apostrophe, or typed by hand. The scan finds the same programs and writes them its own way.
+	// Test ID: dgyzg
+	#[test]
+	fn a_shell_saved_in_another_spelling_stays_one_entry() {
+		#[rustfmt::skip]
+		let saved = [
+			(r#""C:\Program Files\PowerShell\7\pwsh.exe""#, r"C:\Program Files\PowerShell\7\pwsh.exe", ""),
+			(r#""C:\Program Files\PowerShell\7\pwsh.exe" -NoProfile"#, r"C:\Program Files\PowerShell\7\pwsh.exe", " -NoProfile"),
+			(r"C:\Windows\system32\cmd.exe", r"C:\Windows\system32\cmd.exe", ""),
+			(r#""C:\Users\O'Brien\scoop\shims\nu.exe""#, r"C:\Users\O'Brien\scoop\shims\nu.exe", ""),
+			(r"C:\Users\O\'Brien\python.exe", r"C:\Users\O'Brien\python.exe", ""),
+			(r"\\nas\tools\elvish.exe", r"\\nas\tools\elvish.exe", ""),
+			(r#""\\\\nas\my tools\xonsh.exe""#, r"\\nas\my tools\xonsh.exe", ""),
+			("/bin/bash", "/bin/bash", ""),
+			("/bin/bash --norc", "/bin/bash", " --norc"),
+			("\"/opt/my apps/fish\"", "/opt/my apps/fish", ""),
+			(r"/opt/my\ apps/ksh", "/opt/my apps/ksh", ""),
+			("\"/opt/it's/zsh\"", "/opt/it's/zsh", ""),
+		];
+		let stored: Vec<_> = saved.iter().enumerate().map(|(at, (command, ..))| entry(&format!("s{at}"), command, at != 2)).collect();
+		let found: Vec<_> = saved.iter().rev().map(|(_, path, flags)| Found::new("Again", format!("{}{flags}", quoted(Path::new(path))), "")).collect();
+		let resolve = |prog: &str| saved.iter().any(|(_, path, _)| *path == prog).then(|| PathBuf::from(prog));
+		let out = merged(&stored, &found, &resolve);
+		let kept = |list: &[ShellEntry]| list.iter().map(|entry| (entry.slug.clone(), entry.command.clone(), entry.active)).collect::<Vec<_>>();
+		assert_eq!(kept(&out), kept(&stored), "same entries, same order, same switches");
+		assert!(out.iter().all(|entry| entry.last_seen == NOW), "each one was found");
+
+		// and a list the scan filled itself folds onto itself
+		let fresh = merged(&[], &found, &resolve);
+		assert_eq!(fresh.len(), found.len());
+		assert_eq!(kept(&merged(&fresh, &found, &resolve)), kept(&fresh));
 	}
 
 	// Every path in `paths` is installed, and a bare name is looked up in that

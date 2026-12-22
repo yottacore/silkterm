@@ -9,6 +9,7 @@
 //! - Lightness comes from how bright the background gets. A photo's brightness
 //!   varies per cell, so white text readable over a dark sky vanishes into a
 //!   cloud. The text is placed the contrast floor away from the field's bright end.
+//!   Over a field that's dark all over it eases off a little from the theme's own.
 //! - Hue comes from the image's dominant hue, rotated to its complement, at low
 //!   chroma. The cursor takes a further third of the circle, the way every
 //!   built-in theme's cursor sits against its foreground.
@@ -53,6 +54,24 @@ const MIN_CHROMA: f32 = 0.02;
 // How far round the cursor sits from the text. A third of the circle, which is
 // what SilkTerm's and Pastel's cursors already are.
 const CURSOR_ROTATE: f32 = 120.0;
+
+// How far the text eases toward the background when the field is close to it all
+// over, in Oklab L. Full brightness glares on black. Dark text on paper is hard
+// enough to see already, so it gets much less.
+const EASE_DARK: f32 = 0.055;
+const EASE_LIGHT: f32 = 0.02;
+
+// Light text is never eased below this, about #c0c0c0. The usual terminal gray is dimmer.
+const EASED_MIN: f32 = 0.81;
+
+// Where the easing starts and where it's all in. Read at the field's far end, so
+// one bright strip is enough to stop it.
+const DARK_FIELD: (f32, f32) = (0.36, 0.20);
+const LIGHT_FIELD: (f32, f32) = (0.75, 0.90);
+
+// The same for going back to the theme's own hue and chroma. On black there's no
+// picture left to harmonize with.
+const BLACK_FIELD: (f32, f32) = (0.25, 0.15);
 
 /// How many evenly spaced quantiles of each channel a summary keeps.
 pub const SPREAD: usize = 16;
@@ -197,6 +216,11 @@ fn gray_lightness(luma: f32) -> f32 {
 	luma.max(0.0).cbrt()
 }
 
+// 0 at the first end, 1 at the second, whichever way round they are.
+fn ramp((from, to): (f32, f32), x: f32) -> f32 {
+	((x - from) / (to - from)).clamp(0.0, 1.0)
+}
+
 // Oklab a/b from a hue in degrees and a chroma.
 fn ab(hue: f32, chroma: f32) -> (f32, f32) {
 	let rad = hue.to_radians();
@@ -307,18 +331,24 @@ pub fn derive(sum: &Summary, settings: &Settings) -> Derived {
 	// Which side the text sits on is the theme's, never the image's. A light
 	// theme that flipped to light text because a photo was dark would stop being
 	// the theme that was chosen.
-	let (fg_l, fg_c) = (to_oklab(fg).0, hue_chroma(fg).1);
+	let (fg_l, (fg_h, fg_c)) = (to_oklab(fg).0, hue_chroma(fg));
 	let light_text = fg_l >= to_oklab(bg).0;
 
-	// Away from the field's near end, and never dimmer than the theme asked for, so
-	// the wallpaper can only add separation. With the floor off this leaves the
-	// theme's own lightness alone.
-	let target = if light_text { (hi + floor).max(fg_l) } else { (lo - floor).min(fg_l) }.clamp(0.0, 1.0);
+	// The theme's own lightness, eased a little over a field that's dark or light all over, unless the field's near end needs more room than that.
+	let eased = if light_text { (fg_l - EASE_DARK * ramp(DARK_FIELD, hi)).max(EASED_MIN.min(fg_l)) } else { fg_l + EASE_LIGHT * ramp(LIGHT_FIELD, lo) };
+	let target = if light_text { (hi + floor).max(eased) } else { (lo - floor).min(eased) }.clamp(0.0, 1.0);
 
-	// Hue from the image's complement, chroma held to a tint. An image with no
-	// hue in it keeps the theme's.
+	// Hue from the image's complement, chroma held to a tint. An image with no hue in it keeps the theme's, and so does a field that's about black, where the theme has one.
+	let hue = if sum.chroma >= MIN_CHROMA { (sum.hue + 180.0).rem_euclid(360.0) } else { fg_h };
+	let own = if light_text && fg_c >= MIN_CHROMA { ramp(BLACK_FIELD, hi) } else { 0.0 };
 	let chroma = fg_c.min(MAX_CHROMA);
-	let hue = if sum.chroma >= MIN_CHROMA { (sum.hue + 180.0).rem_euclid(360.0) } else { hue_chroma(fg).0 };
+	let (hue, chroma) = if own > 0.0 {
+		let (tint, theme) = (ab(hue, chroma), ab(fg_h, fg_c));
+		let (a, b) = (tint.0 + (theme.0 - tint.0) * own, tint.1 + (theme.1 - tint.1) * own);
+		(b.atan2(a).to_degrees().rem_euclid(360.0), a.hypot(b))
+	} else {
+		(hue, chroma)
+	};
 	let out_fg = at_lightness(target, hue, chroma);
 
 	// The cursor is a plate with the glyph's own color on top, so the text has to
@@ -440,10 +470,7 @@ mod tests {
 		assert!(lightness(light.fg) < 0.5, "{:?}", light.fg);
 	}
 
-	// The lightness half: a brighter picture pushes the text further away, measured
-	// against the bright end. The theme here has a mid-gray foreground on purpose,
-	// since a bundled one sits high enough that the "never dimmer than the theme"
-	// floor would swallow the range being measured.
+	// The lightness half: a brighter picture pushes the text further away, measured against the bright end. The theme here has a mid-gray foreground on purpose. A bundled one is bright to begin with, and the text would stay about there for most of the range being measured.
 	// Test ID: dcwvn
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -458,16 +485,14 @@ mod tests {
 		}
 	}
 
-	// A dark image must not make the text dimmer than the theme's own. Without
-	// the floor at the theme's foreground, a near-black wallpaper would give
-	// mid-gray text and read as the wallpaper spoiling the theme.
+	// A dark image eases the text off by EASE_DARK and no more. Without that limit a near-black wallpaper would give mid-gray text and read as the wallpaper spoiling the theme.
 	// Test ID: dcwvp
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
-	fn a_dark_image_never_dims_the_text_below_the_themes_own() {
+	fn a_dark_image_dims_the_text_no_further_than_the_easing() {
 		let s = settings(SILK_BG, SILK_FG, SILK_CURSOR);
 		let out = derive(&summarize(&plain([2, 2, 2], 32, 32), 0.1), &s);
-		assert!(lightness(out.fg) >= lightness(SILK_FG) - 0.01, "{:?} is dimmer than {SILK_FG:?}", out.fg);
+		assert!(lightness(out.fg) >= lightness(SILK_FG) - EASE_DARK - 0.01, "{:?} is too far under {SILK_FG:?}", out.fg);
 	}
 
 	// The hue half. A blue picture has to give warm text, whatever the theme's
@@ -698,11 +723,11 @@ mod tests {
 		let sum = summarize(&image::RgbaImage::new(0, 0), 0.5);
 		assert_eq!(sum.alpha, 1.0);
 		let out = derive(&sum, &settings(SILK_BG, SILK_FG, SILK_CURSOR));
-		assert!(lightness(out.fg) >= lightness(SILK_FG) - 0.01);
+		assert!(lightness(out.fg) >= lightness(SILK_FG) - EASE_DARK - 0.01);
 	}
 
 	// A transparent image lets the background through, so the field is the
-	// background and the text should sit where the theme put it.
+	// background and the text should sit where a black one puts it.
 	// Test ID: dcww2
 	#[test]
 	#[cfg_attr(miri, ignore = "too slow under Miri")]
@@ -713,6 +738,123 @@ mod tests {
 		assert!(sum.luma_hi < 1e-6, "premultiplied to nothing: {sum:?}");
 		let s = settings(SILK_BG, SILK_FG, SILK_CURSOR);
 		let out = derive(&sum, &s);
-		assert!((lightness(out.fg) - lightness(SILK_FG)).abs() < 0.02, "{:?}", out.fg);
+		assert!((lightness(out.fg) - (lightness(SILK_FG) - EASE_DARK)).abs() < 0.02, "{:?}", out.fg);
+	}
+
+	// A picture that leaves a field of exactly this gray, with nothing blended in.
+	fn field_of(gray: u8) -> Summary {
+		let luma = config::to_linear(gray);
+		Summary { luma_hi: luma, luma_lo: luma, luma_mean: luma, spread: [[luma; 3]; SPREAD], alpha: 1.0, hue: 250.0, chroma: 0.0, opacity: 1.0 }
+	}
+
+	fn silk_light() -> Settings {
+		settings([0xf6, 0xf5, 0xf0], [0x08, 0x0d, 0x23], [0x50, 0x75, 0xbc])
+	}
+
+	// The picture's hue is orange here, so green text can only be the theme's.
+	// Test ID: dgytq
+	#[test]
+	fn on_black_the_text_is_the_themes_color_a_little_dimmer() {
+		let sum = Summary { hue: 60.0, chroma: 0.05, ..field_of(0) };
+		let out = derive(&sum, &settings(SILK_BG, SILK_FG, SILK_CURSOR)).fg;
+		let l = lightness(out);
+		assert!(l < lightness(SILK_FG) - 0.04, "{out:?} should be dimmer than {SILK_FG:?}");
+		assert!(l > lightness([0xc0; 3]), "{out:?} should be brighter than a plain light gray");
+		let ((hue, chroma), (want_hue, want_chroma)) = (hue_chroma(out), hue_chroma(SILK_FG));
+		assert!((hue - want_hue).abs() < 5.0 && (chroma - want_chroma).abs() < 0.02, "{out:?} isn't the theme's green");
+		// a gray theme has no hue to go back to, so its cursor stays with the picture's
+		let gray = settings(SILK_BG, [0xe0; 3], SILK_CURSOR);
+		let near = hue_chroma(derive(&sum, &gray).cursor).0;
+		assert!(near.min(360.0 - near) < 10.0, "the cursor's hue is {near}");
+	}
+
+	// Test ID: dgytr
+	#[test]
+	fn a_bright_patch_in_a_dark_picture_stops_the_easing() {
+		let s = settings(SILK_BG, SILK_FG, SILK_CURSOR);
+		let patchy = Summary { luma_hi: config::to_linear(0x48), ..field_of(0) };
+		assert!((lightness(derive(&patchy, &s).fg) - lightness(SILK_FG)).abs() < 0.01);
+		// and a theme that's dim to begin with isn't taken lower
+		let dim = settings(SILK_BG, [0xaa; 3], SILK_CURSOR);
+		assert!((lightness(derive(&field_of(0), &dim).fg) - lightness([0xaa; 3])).abs() < 0.01);
+	}
+
+	// Test ID: dgyts
+	#[test]
+	fn dark_text_on_paper_eases_much_less_than_light_text_on_black() {
+		let (dark, light) = (settings(SILK_BG, SILK_FG, SILK_CURSOR), silk_light());
+		let dimmed = lightness(SILK_FG) - lightness(derive(&field_of(0), &dark).fg);
+		let lifted = lightness(derive(&field_of(0xf5), &light).fg) - lightness(light.fg);
+		assert!(lifted > 0.01, "{lifted}");
+		assert!(lifted < dimmed * 0.5, "light eased {lifted}, dark {dimmed}");
+	}
+
+	// Test ID: dgytt
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn the_easing_never_costs_the_floor_or_jumps() {
+		for s in [settings(SILK_BG, SILK_FG, SILK_CURSOR), settings([0x1d, 0x20, 0x28], [0xec, 0xdf, 0xc4], [0x55, 0x66, 0xa8]), silk_light()] {
+			let mut last: Option<f32> = None;
+			for gray in 0..=255u8 {
+				let sum = field_of(gray);
+				let l = lightness(derive(&sum, &s).fg);
+				let gap = (l - gray_lightness(field_luma(&sum, sum.luma_hi, s.bg, mix(&s, &sum)))).abs();
+				assert!(gap >= s.min_contrast() - 0.01 || !(0.1..=0.99).contains(&l), "bg {:?} field {gray}: gap {gap}", s.bg);
+				// about black, a single byte is a big step in lightness
+				if let Some(was) = last.filter(|was| was.min(l) > 0.1) {
+					assert!((l - was).abs() < 0.03, "bg {:?} field {gray}: {was} to {l}", s.bg);
+				}
+				last = Some(l);
+			}
+		}
+	}
+
+	// Test ID: dgyv6
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn no_theme_eases_past_its_limit_or_loses_its_cursor_text() {
+		for (name, theme) in crate::theme::THEMES {
+			for palette in [&theme.dark, &theme.light] {
+				let mut s = settings(palette.bg, palette.fg, palette.cursor);
+				let (own, light_text) = (lightness(s.fg), lightness(s.fg) >= lightness(s.bg));
+				for floor in [0.0, 0.3, 0.45] {
+					s.text_min_contrast = floor;
+					for gray in 0..=255u8 {
+						let sum = Summary { hue: 60.0, chroma: 0.05, ..field_of(gray) };
+						let out = derive(&sum, &s);
+						let l = lightness(out.fg);
+						if light_text {
+							assert!(l >= (own - EASE_DARK).max(EASED_MIN.min(own)) - 0.01, "{name} field {gray}: {l} from {own}");
+						} else {
+							assert!(l <= own + EASE_LIGHT + 0.01, "{name} field {gray}: {l} from {own}");
+						}
+						let alpha = if light_text { crate::pane::CURSOR_ALPHA } else { crate::pane::CURSOR_ALPHA_LIGHT };
+						let gap = (l - plate_over(out.cursor, field_luma(&sum, sum.luma_hi, s.bg, mix(&s, &sum)), alpha)).abs();
+						let cornered = out.cursor == [0; 3] || out.cursor == [255; 3];
+						assert!(gap >= s.min_contrast() - 0.015 || cornered, "{name} field {gray} floor {floor}: the cursor's text is {gap} off it");
+					}
+				}
+			}
+		}
+	}
+
+	// The other easing tests hand over a summary. This one goes through the pixels.
+	// Test ID: dgyv7
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_speck_of_light_leaves_the_easing_on_and_a_patch_ends_it() {
+		let s = settings(SILK_BG, SILK_FG, SILK_CURSOR);
+		let lit_rows = |rows: u32| {
+			let mut img = plain([4, 4, 6], 300, 200);
+			for (_, y, px) in img.enumerate_pixels_mut() {
+				if y < rows {
+					*px = image::Rgba([200, 200, 200, 255]);
+				}
+			}
+			lightness(derive(&summarize(&img, 1.0), &s).fg)
+		};
+		let own = lightness(SILK_FG);
+		assert!(lit_rows(0) < own - 0.04 && lit_rows(5) < own - 0.04);
+		assert!(lit_rows(20) > own - 0.01);
 	}
 }
