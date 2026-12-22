@@ -103,6 +103,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Need to stamp this one out once and for all.
 	- Notes:
 		- Pre-next-cut.
+		- 20261221: JC: The bug looks the same as before - many repeated lines of "Jump to bottom" (etc), that disappear as smooth scrolling settles. It only manifests when scrolling up from the bottom (when the msg doesn't already appear) - and not when already mid-content, with the resting display already showing the "Jump to bottom" message.
 
 - Touchpad scroll is way too sensitive on macOS
 	- ID: 2026122118102801
@@ -2310,8 +2311,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Closed: 20261117-112921
 	- Closed reason: Done
 
-- **Stop here to work on releasing rc.1**.
-
 - Shift+drag of a pane whose shell exits during the drag leaves a blank pane and an orphan
 	- ID: 2026111713374909
 	- Type: Bug
@@ -2320,7 +2319,7 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Opened: 20261117-133749
 	- Opened by: CC
 	- Target OS: All
-	- Target version: rc.2
+	- Target version: rc.1
 	- Incorrect behavior: A tab has panes A and B. Shift+press on A starts a drag, and A's shell exits. Dropping on B swaps a pane that no longer exists into the layout. B still draws at its old place but is never resized again, can't be split, and closing it leaves a blank area for good. On macOS, Command+] during a Shift+drag switches tabs, and the drop then swaps across 2 tabs.
 	- Expected behavior: A drag whose pane closed, or whose tab changed, is dropped.
 	- Reproduced: No. The layout damage was traced, and the effects on screen were read from the code.
@@ -2331,6 +2330,216 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code review 20261117 item 10.
 		- Detail: `detail_backlog.md`, under this ID.
+
+- With a non-Latin keyboard layout, Ctrl+letter sends nothing, so Ctrl+C doesn't stop a program
+	- ID: 2026111713374913
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: With a Russian layout, Ctrl+C gives the letter с, and nothing is sent to the shell. It's the same for Ctrl+D, Ctrl+Z, readline's Ctrl+A, E and R, and the Ctrl+Shift+C, V and T hotkeys. Greek, Hebrew, and Arabic layouts act the same.
+	- Expected behavior: Ctrl with a non-ASCII letter falls back to the key's Latin position, as VTE, Windows Terminal, and kitty do.
+	- Reproduced: No. It was traced on the macOS path, and the X11 and Windows paths were read from winit.
+	- Possible cause: Nothing reads `physical_key`. `encode_key` matches only ASCII letters.
+	- Origin: c6eaa043, 20260628. The 20260914 round turned down only Ctrl with a digit or `?`. Plausible.
+	- Sweep: `keys.rs` `Bindings::hotkey`, `input::hotkey_in`, the dialog and tab rename edit keys and the menu accelerators all key on `logical_key`.
+	- Notes:
+		- Code review 20261117 item 14.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- macOS: with XQuartz installed, every launch takes the Remote profile
+	- ID: 2026111713374916
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: macOS
+	- Target version: rc.1
+	- Incorrect behavior: XQuartz sets DISPLAY to a launchd socket path for every app. The remote check reads everything before the first `:` as a host, so every session gets the Remote profile, with no wallpaper and the plain look, and nothing says why.
+	- Expected behavior: DISPLAY is ignored on macOS, and a path-form DISPLAY reads as local everywhere.
+	- Reproduced: No, but it was traced. XQuartz's DISPLAY form is documented, but it wasn't tried here.
+	- Possible cause: `forwarded_display` runs on every non-Windows platform and treats a socket path as a host.
+	- Origin: 91ce68f0, 20260904, broadened by Code review 20260914 item F41. Confirmed by trace.
+	- Sweep: `profile.rs` ~189 is the only DISPLAY reader.
+	- Related IDs: Code review 20260914 F41, test dc6ff
+	- Notes:
+		- Code review 20261117 item 17.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Windows: a shell whose path has an apostrophe is left out of the shell list
+	- ID: 2026111713374917
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: With a profile folder like `C:\Users\O'Brien`, pwsh from scoop, a per-user Python, nu, and others are found, then dropped. The command is stored unquoted, the splitter reads `'` as an opening quote to the end of the line, and the result doesn't name any program.
+	- Expected behavior: Every found shell is listed and runs, whatever its path contains.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: `quoted()` wraps only on a space, while `shell_split` also gives meaning to quotes and backslashes. An unclosed quote isn't an error.
+	- Origin: 37bd34a0, 20260818. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: `shells::command_line` uses the same space-only rule. `wsl.exe -d` names and the tab tip are safe.
+	- Notes:
+		- Code review 20261117 item 18.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- A sideways scroll is sent to mouse programs as a wheel-down, and pages the tab strip one way only
+	- ID: 2026112016030012
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A touchpad's sideways part, or a tilt wheel, arrives as its own event with no up or down. It's sent to tmux, vim and other mouse programs as a notch down, so a scroll up that drifts sideways mixes in downs. Over the tab strip, either direction pages the same way.
+	- Expected behavior: A sideways step isn't sent as up or down. The tab strip pages by its direction, or ignores it.
+	- Reproduced: No. Traced, with winit 0.30.13's event shapes.
+	- Possible cause: The wheel code treats any step that isn't up as down, with at least 1 notch.
+	- Origin: 7d69b5ae, 20260703. Not seen by an earlier round. Confirmed by trace.
+	- Notes:
+		- Code review 20261120 item 12.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Small wheel and touchpad steps aren't added up, so mouse programs get too many reports and less gets none
+	- ID: 2026112016030013
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Each wheel event sends at least one whole notch to a mouse program. A hi-res wheel sends about 8 per detent, and a trackpad swipe sends dozens. In less or man, which get arrow keys for the wheel, each small step rounds to 0 and nothing scrolls. The backlog's mouse reporting item says one event per line.
+	- Expected behavior: Steps add up per window. Whole lines go out and the rest is kept, as the scrollback path already does.
+	- Reproduced: No. Traced through the wheel handler.
+	- Possible cause: The report and arrow key routes round each event on its own.
+	- Origin: 7d69b5ae, 20260703, and c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The wheel report, the arrow key route and the tab strip.
+	- Notes:
+		- Code review 20261120 item 13.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- install.bash fails where BusyBox wget is the only downloader
+	- ID: 2026121610101784
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261216-101017
+	- Opened by: CC
+	- Target OS: Linux
+	- Version and build: installer 1.3.4
+	- Target version: rc.1
+	- Steps to reproduce: As root on Alpine, or anything else with BusyBox and no curl, run `bash install.bash --yes`.
+	- Incorrect behavior: It stops with "couldn't read the release list", says to check the network, and prints BusyBox's usage text.
+	- Expected behavior: It installs with BusyBox wget, or says plainly that it needs curl or GNU wget.
+	- Reproduced: 20261216, as root in the `bash:3.2` image, which is Alpine with BusyBox and no curl. tuksnap's copy fails the same way, and it installed fine once curl was added.
+	- Possible cause: The wget calls pass `--content-on-error`, `--https-only`, and `--show-progress`, which only GNU wget has.
+	- Estimated effort: Low
+	- Sweep: Every project whose installer was copied from this one. tuksnap has it as 2026121610071000.
+
+- Paste into a Settings field drops line breaks and quietly cuts the text at the length cap
+	- ID: 2026111713374928
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: "bash\n--login" pastes as "bash--login". A 300-byte wallpaper path is cut at 256 bytes and applied live without any message. The same happens at 512 bytes for a shell command and 64 for a name. The tab rename box turns line breaks into spaces.
+	- Expected behavior: Line breaks and tabs paste as spaces, as in the tab rename box, and a paste that doesn't fit is refused whole.
+	- Reproduced: No, but it was traced through the code.
+	- Possible cause: Each pasted char goes through the per-key filter, and chars past the cap are dropped one by one.
+	- Origin: 5e596158, 20260717, caps from 36d99d5f, 20260819. Not seen by an earlier round. Confirmed by trace.
+	- Sweep: The prompt name, shell name, and command caps.
+	- Notes:
+		- Code review 20261117 item 29.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Paste decides on bracketed paste from the mode seen at the last frame
+	- ID: 2026111713374930
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: A prompt that has just turned on bracketed paste gets a multi-line paste unbracketed if no frame has been built since, so each line runs as it arrives. This lasts about a frame, or longer during an output flood. The other way, a program that just turned it off gets literal `ESC[200~`.
+	- Expected behavior: Paste reads the mode when it pastes, as focus reports already do.
+	- Reproduced: No. It was only read from the code.
+	- Possible cause: `Pane::paste` reads `self.mode`, which only `build` refreshes.
+	- Origin: 8e5ea4e0, 20260701. Its twin `report_focus` was fixed in 3d7e0902, 20261013. Not seen by an earlier round. Plausible.
+	- Sweep: App cursor keys and mouse reports use the same cache, where being late is harmless.
+	- Notes:
+		- Code review 20261117 item 31.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Windows: install.ps1 can leave the install without a binary when the last move fails
+	- ID: 2026111713374943
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: Windows
+	- Target version: rc.1
+	- Incorrect behavior: An old copy that isn't running is deleted first. If the move of the new one then fails, for example while antivirus has it locked, the staged file is removed too. The Start menu shortcut and PATH point at a missing exe until the next run.
+	- Expected behavior: The old file is renamed aside first and put back if the move fails.
+	- Reproduced: No. It was only read from the code.
+	- Possible cause: The old file is destroyed before the new one is in place, without a rollback.
+	- Origin: 07613789, 20260924. Not seen by an earlier round. Plausible.
+	- Sweep: install.bash uses an atomic `mv -f`. n8runterm.ps1 copies to a temp name and moves it.
+	- Related IDs: The closed "can't upgrade over a running copy" item
+	- Notes:
+		- Code review 20261117 item 44.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- Scripts outside cicd/ remove temp folders without the safe removal guard
+	- ID: 2026111713374949
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261117-133749
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: The pre-push and pre-commit hooks, termbench, sizebench, and the wine build script remove their folders with a bare `rm -rf`, and their folders don't follow the temp layout. ci-mac.bash never removes its log folder. There isn't any live danger, since `rm -rf` doesn't follow links.
+	- Expected behavior: Every script uses the guard and the temp layout.
+	- Reproduced: No, but a search confirmed it.
+	- Possible cause: The sweep in 2026102807494121 was limited to `cicd/`, and dehwp reads only bash files there.
+	- Origin: a8fe9f7f, 20261006, and the bench and wine scripts as first written. The rule is from the 20261024 CICD directives. Confirmed by search.
+	- Sweep: `utility/git-hooks/pre-push` ~155, `utility/git-hooks/pre-commit` ~34, `utility/include/termbench-run.bash` ~70, `utility/include/sizebench-run.bash` ~61, `utility/run-windows-build-via-wine.bash` ~177, `cicd/ci-mac.bash` ~32.
+	- Related IDs: 2026102807494121
+	- Notes:
+		- Code review 20261117 item 50.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- An open menu stays up when the window loses focus, and typing after coming back picks rows
+	- ID: 2026112016030023
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261120-160300
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Incorrect behavior: Open the right-click menu, switch away and back, and the menu is still there. Typing `pwd` pastes, `vim` splits the pane, and the first click back closes the menu or picks a row.
+	- Expected behavior: A menu closes when the window loses focus, as a tab rename already does, and as GTK, Qt and Windows menus do.
+	- Reproduced: No. Traced through the focus handler.
+	- Origin: 85d77f64, 20260830. Not seen by an earlier round. Confirmed by trace.
+	- Notes:
+		- Code review 20261120 item 23.
+		- Detail: `detail_backlog.md`, under this ID.
+
+- **Stop here to work on releasing rc.1**.
 
 - A removed shell comes back, and a new shell line can be switched off by itself
 	- ID: 2026111713374911
@@ -2371,25 +2580,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261117 item 13.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- With a non-Latin keyboard layout, Ctrl+letter sends nothing, so Ctrl+C doesn't stop a program
-	- ID: 2026111713374913
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: With a Russian layout, Ctrl+C gives the letter с, and nothing is sent to the shell. It's the same for Ctrl+D, Ctrl+Z, readline's Ctrl+A, E and R, and the Ctrl+Shift+C, V and T hotkeys. Greek, Hebrew, and Arabic layouts act the same.
-	- Expected behavior: Ctrl with a non-ASCII letter falls back to the key's Latin position, as VTE, Windows Terminal, and kitty do.
-	- Reproduced: No. It was traced on the macOS path, and the X11 and Windows paths were read from winit.
-	- Possible cause: Nothing reads `physical_key`. `encode_key` matches only ASCII letters.
-	- Origin: c6eaa043, 20260628. The 20260914 round turned down only Ctrl with a digit or `?`. Plausible.
-	- Sweep: `keys.rs` `Bindings::hotkey`, `input::hotkey_in`, the dialog and tab rename edit keys and the menu accelerators all key on `logical_key`.
-	- Notes:
-		- Code review 20261117 item 14.
-		- Detail: `detail_backlog.md`, under this ID.
-
 - A row that starts with a right-to-left word is drawn mirrored against its cells
 	- ID: 2026111713374914
 	- Type: Bug
@@ -2426,45 +2616,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Sweep: `new_about`, `new_notice`, `new_ask` and `new_settings` all go through `DialogWin::make`.
 	- Notes:
 		- Code review 20261117 item 16.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- macOS: with XQuartz installed, every launch takes the Remote profile
-	- ID: 2026111713374916
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: macOS
-	- Target version: rc.2
-	- Incorrect behavior: XQuartz sets DISPLAY to a launchd socket path for every app. The remote check reads everything before the first `:` as a host, so every session gets the Remote profile, with no wallpaper and the plain look, and nothing says why.
-	- Expected behavior: DISPLAY is ignored on macOS, and a path-form DISPLAY reads as local everywhere.
-	- Reproduced: No, but it was traced. XQuartz's DISPLAY form is documented, but it wasn't tried here.
-	- Possible cause: `forwarded_display` runs on every non-Windows platform and treats a socket path as a host.
-	- Origin: 91ce68f0, 20260904, broadened by Code review 20260914 item F41. Confirmed by trace.
-	- Sweep: `profile.rs` ~189 is the only DISPLAY reader.
-	- Related IDs: Code review 20260914 F41, test dc6ff
-	- Notes:
-		- Code review 20261117 item 17.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Windows: a shell whose path has an apostrophe is left out of the shell list
-	- ID: 2026111713374917
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.2
-	- Incorrect behavior: With a profile folder like `C:\Users\O'Brien`, pwsh from scoop, a per-user Python, nu, and others are found, then dropped. The command is stored unquoted, the splitter reads `'` as an opening quote to the end of the line, and the result doesn't name any program.
-	- Expected behavior: Every found shell is listed and runs, whatever its path contains.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: `quoted()` wraps only on a space, while `shell_split` also gives meaning to quotes and backslashes. An unclosed quote isn't an error.
-	- Origin: 37bd34a0, 20260818. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: `shells::command_line` uses the same space-only rule. `wsl.exe -d` names and the tab tip are safe.
-	- Notes:
-		- Code review 20261117 item 18.
 		- Detail: `detail_backlog.md`, under this ID.
 
 - The pre-push merge gate skips the content scrub
@@ -2645,43 +2796,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261120 item 11.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- A sideways scroll is sent to mouse programs as a wheel-down, and pages the tab strip one way only
-	- ID: 2026112016030012
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: A touchpad's sideways part, or a tilt wheel, arrives as its own event with no up or down. It's sent to tmux, vim and other mouse programs as a notch down, so a scroll up that drifts sideways mixes in downs. Over the tab strip, either direction pages the same way.
-	- Expected behavior: A sideways step isn't sent as up or down. The tab strip pages by its direction, or ignores it.
-	- Reproduced: No. Traced, with winit 0.30.13's event shapes.
-	- Possible cause: The wheel code treats any step that isn't up as down, with at least 1 notch.
-	- Origin: 7d69b5ae, 20260703. Not seen by an earlier round. Confirmed by trace.
-	- Notes:
-		- Code review 20261120 item 12.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Small wheel and touchpad steps aren't added up, so mouse programs get too many reports and less gets none
-	- ID: 2026112016030013
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: Each wheel event sends at least one whole notch to a mouse program. A hi-res wheel sends about 8 per detent, and a trackpad swipe sends dozens. In less or man, which get arrow keys for the wheel, each small step rounds to 0 and nothing scrolls. The backlog's mouse reporting item says one event per line.
-	- Expected behavior: Steps add up per window. Whole lines go out and the rest is kept, as the scrollback path already does.
-	- Reproduced: No. Traced through the wheel handler.
-	- Possible cause: The report and arrow key routes round each event on its own.
-	- Origin: 7d69b5ae, 20260703, and c6eaa043, 20260628. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The wheel report, the arrow key route and the tab strip.
-	- Notes:
-		- Code review 20261120 item 13.
-		- Detail: `detail_backlog.md`, under this ID.
-
 - A tab can name a shell other than the one running in it
 	- ID: 2026112016030014
 	- Type: Bug
@@ -2757,24 +2871,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Code review 20261209 item 7.
 		- Detail: `detail_backlog.md`, under this ID.
-
-- install.bash fails where BusyBox wget is the only downloader
-	- ID: 2026121610101784
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261216-101017
-	- Opened by: CC
-	- Target OS: Linux
-	- Version and build: installer 1.3.4
-	- Target version: rc.2
-	- Steps to reproduce: As root on Alpine, or anything else with BusyBox and no curl, run `bash install.bash --yes`.
-	- Incorrect behavior: It stops with "couldn't read the release list", says to check the network, and prints BusyBox's usage text.
-	- Expected behavior: It installs with BusyBox wget, or says plainly that it needs curl or GNU wget.
-	- Reproduced: 20261216, as root in the `bash:3.2` image, which is Alpine with BusyBox and no curl. tuksnap's copy fails the same way, and it installed fine once curl was added.
-	- Possible cause: The wget calls pass `--content-on-error`, `--https-only`, and `--show-progress`, which only GNU wget has.
-	- Estimated effort: Low
-	- Sweep: Every project whose installer was copied from this one. tuksnap has it as 2026121610071000.
 
 - Settings dialog: give every control an accessible name and role, so a screen reader can read the dialog.
 	- ID: 2026112819424434
@@ -3000,25 +3096,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261117 item 28.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- Paste into a Settings field drops line breaks and quietly cuts the text at the length cap
-	- ID: 2026111713374928
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: "bash\n--login" pastes as "bash--login". A 300-byte wallpaper path is cut at 256 bytes and applied live without any message. The same happens at 512 bytes for a shell command and 64 for a name. The tab rename box turns line breaks into spaces.
-	- Expected behavior: Line breaks and tabs paste as spaces, as in the tab rename box, and a paste that doesn't fit is refused whole.
-	- Reproduced: No, but it was traced through the code.
-	- Possible cause: Each pasted char goes through the per-key filter, and chars past the cap are dropped one by one.
-	- Origin: 5e596158, 20260717, caps from 36d99d5f, 20260819. Not seen by an earlier round. Confirmed by trace.
-	- Sweep: The prompt name, shell name, and command caps.
-	- Notes:
-		- Code review 20261117 item 29.
-		- Detail: `detail_backlog.md`, under this ID.
-
 - Settings: a long dropdown runs off the window, and the wheel slides an open one over other parts
 	- ID: 2026111713374929
 	- Type: Bug
@@ -3036,25 +3113,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Sweep: `em_rect` is already clamped.
 	- Notes:
 		- Code review 20261117 item 30.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Paste decides on bracketed paste from the mode seen at the last frame
-	- ID: 2026111713374930
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: A prompt that has just turned on bracketed paste gets a multi-line paste unbracketed if no frame has been built since, so each line runs as it arrives. This lasts about a frame, or longer during an output flood. The other way, a program that just turned it off gets literal `ESC[200~`.
-	- Expected behavior: Paste reads the mode when it pastes, as focus reports already do.
-	- Reproduced: No. It was only read from the code.
-	- Possible cause: `Pane::paste` reads `self.mode`, which only `build` refreshes.
-	- Origin: 8e5ea4e0, 20260701. Its twin `report_focus` was fixed in 3d7e0902, 20261013. Not seen by an earlier round. Plausible.
-	- Sweep: App cursor keys and mouse reports use the same cache, where being late is harmless.
-	- Notes:
-		- Code review 20261117 item 31.
 		- Detail: `detail_backlog.md`, under this ID.
 
 - Each reply to a terminal query costs a window event and a wakeup, and unread replies pile up without a limit
@@ -3249,26 +3307,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 		- Code review 20261117 item 43.
 		- Detail: `detail_backlog.md`, under this ID.
 
-- Windows: install.ps1 can leave the install without a binary when the last move fails
-	- ID: 2026111713374943
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: Windows
-	- Target version: rc.2
-	- Incorrect behavior: An old copy that isn't running is deleted first. If the move of the new one then fails, for example while antivirus has it locked, the staged file is removed too. The Start menu shortcut and PATH point at a missing exe until the next run.
-	- Expected behavior: The old file is renamed aside first and put back if the move fails.
-	- Reproduced: No. It was only read from the code.
-	- Possible cause: The old file is destroyed before the new one is in place, without a rollback.
-	- Origin: 07613789, 20260924. Not seen by an earlier round. Plausible.
-	- Sweep: install.bash uses an atomic `mv -f`. n8runterm.ps1 copies to a temp name and moves it.
-	- Related IDs: The closed "can't upgrade over a running copy" item
-	- Notes:
-		- Code review 20261117 item 44.
-		- Detail: `detail_backlog.md`, under this ID.
-
 - `runterm` stops under bash 3.2 when run with no arguments
 	- ID: 2026111713374944
 	- Type: Bug
@@ -3324,26 +3362,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Sweep: termbench-run.bash and gui-headless.bash already refuse a display that's taken or check whose it is.
 	- Notes:
 		- Code review 20261117 item 47.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- Scripts outside cicd/ remove temp folders without the safe removal guard
-	- ID: 2026111713374949
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261117-133749
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: The pre-push and pre-commit hooks, termbench, sizebench, and the wine build script remove their folders with a bare `rm -rf`, and their folders don't follow the temp layout. ci-mac.bash never removes its log folder. There isn't any live danger, since `rm -rf` doesn't follow links.
-	- Expected behavior: Every script uses the guard and the temp layout.
-	- Reproduced: No, but a search confirmed it.
-	- Possible cause: The sweep in 2026102807494121 was limited to `cicd/`, and dehwp reads only bash files there.
-	- Origin: a8fe9f7f, 20261006, and the bench and wine scripts as first written. The rule is from the 20261024 CICD directives. Confirmed by search.
-	- Sweep: `utility/git-hooks/pre-push` ~155, `utility/git-hooks/pre-commit` ~34, `utility/include/termbench-run.bash` ~70, `utility/include/sizebench-run.bash` ~61, `utility/run-windows-build-via-wine.bash` ~177, `cicd/ci-mac.bash` ~32.
-	- Related IDs: 2026102807494121
-	- Notes:
-		- Code review 20261117 item 50.
 		- Detail: `detail_backlog.md`, under this ID.
 
 - With a scrollback of 150,000 lines or more, a scroll deep in history never comes to rest
@@ -3475,23 +3493,6 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Related IDs: Test dfhga
 	- Notes:
 		- Code review 20261120 item 22.
-		- Detail: `detail_backlog.md`, under this ID.
-
-- An open menu stays up when the window loses focus, and typing after coming back picks rows
-	- ID: 2026112016030023
-	- Type: Bug
-	- Status: Queued
-	- Severity: Low
-	- Opened: 20261120-160300
-	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.2
-	- Incorrect behavior: Open the right-click menu, switch away and back, and the menu is still there. Typing `pwd` pastes, `vim` splits the pane, and the first click back closes the menu or picks a row.
-	- Expected behavior: A menu closes when the window loses focus, as a tab rename already does, and as GTK, Qt and Windows menus do.
-	- Reproduced: No. Traced through the focus handler.
-	- Origin: 85d77f64, 20260830. Not seen by an earlier round. Confirmed by trace.
-	- Notes:
-		- Code review 20261120 item 23.
 		- Detail: `detail_backlog.md`, under this ID.
 
 - The menu from the Menu key offers Open link for whatever link is under the mouse
