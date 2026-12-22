@@ -129,6 +129,23 @@ Going forward, new issues in the new template at the bottom of this file will go
 	- Notes:
 		- Pre-next-cut.
 
+- Automatic text color: dimmer regular text on dark backgrounds
+	- ID: 2026122118173000
+	- Type: Enhancement
+	- Status: Queued
+	- Priority: Avg
+	- Opened: 20261221-181730
+	- Opened by: JC
+	- Target version: rc.1
+	- Requirements:
+		- If the background, after adjustments, is very uniformly dark, use a dimmer regular text color.
+		- The dimmest regular text color on a black background, in auto-mode, should be somewhere between the "standard" light gray text of most dark-mode terminals, and the brightest currently used.
+		- On a black background, use a slightly dimmer version of the pastel green of the non-auto default.
+		- For light backgrounds, don't ease up as much - dark text on a light-ish background is already somewhat hard to see, so keep it on the dark side - don't lighten it as much as you dimmed dark-mode text.
+		- Is the current regular text a bold font? If so, use regular weight not bold.
+	- Notes:
+		- Pre-next-cut.
+
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
 	- Type: Bug
