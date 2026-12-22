@@ -1520,7 +1520,7 @@ impl SettingsDialog {
 			quad.pos = [self.to_px(quad.pos[0]), self.to_px(quad.pos[1])];
 			quad.size = [self.to_px(quad.size[0]), self.to_px(quad.size[1])];
 			match quad.mode() {
-				QuadMode::Triangle => {}
+				QuadMode::Triangle | QuadMode::Separator => {}
 				QuadMode::Solid | QuadMode::CloseMark | QuadMode::Rounded | QuadMode::PickSquare | QuadMode::HueStrip | QuadMode::Curl | QuadMode::Dashes => quad.params[1] = self.to_px(quad.params[1]),
 			}
 		}

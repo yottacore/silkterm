@@ -17,6 +17,7 @@ use glyphon::cosmic_text::{LineEnding, Scroll as TextScroll};
 use glyphon::{AttrsList, Buffer, BufferLine, Color as GColor, CustomGlyph, Shaping, Style, TextArea, TextBounds, Weight};
 use winit::event_loop::EventLoopProxy;
 
+use crate::cellshapes;
 use crate::config;
 use crate::gfx::RectInstance;
 use crate::minimap::{self, Minimap};
@@ -525,7 +526,9 @@ fn strip_cell(cell: &Cell, colors: &Colors, settings: &config::Settings, readabl
 	if flags.contains(Flags::DIM) {
 		fg = [fg[0] / 2 + fg[0] / 4, fg[1] / 2 + fg[1] / 4, fg[2] / 2 + fg[2] / 4];
 	}
-	fg = readable.get(fg, cell_bg, settings.min_contrast());
+	if !cellshapes::keeps_color(cell.c) {
+		fg = readable.get(fg, cell_bg, settings.min_contrast());
+	}
 	let rules = cell_rules(cell, fg, cell_bg, colors, settings, readable);
 	StripCell { c: cell.c, fg, rules, bg: (cell_bg != settings.bg).then_some(cell_bg), bold: flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE)), italic: flags.contains(Flags::ITALIC), wide: if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 } }
 }
@@ -877,7 +880,7 @@ fn strip_line(ctx: &mut TextCtx, fg: [u8; 3], row: &[StripCell]) -> BufferLine {
 		if cell.wide == 0 {
 			continue; // wide-char spacer
 		}
-		if !cell.c.is_ascii() && !ctx.covered_at(cell.c, cell.wide) {
+		if !cell.c.is_ascii() && (cellshapes::drawn(cell.c) || !ctx.covered_at(cell.c, cell.wide)) {
 			for _ in 0..cell.wide {
 				text.push(' ');
 			}
@@ -2152,7 +2155,9 @@ impl Pane {
 				// where there is one. The bell flash rides on top of the result, so
 				// a flash can brighten but never undoes the lift.
 				let behind = if selected { config::SELECTION_BG } else { cell_bg };
-				fg = self.readable.get(fg, behind, settings.min_contrast());
+				if !cellshapes::keeps_color(cell.c) {
+					fg = self.readable.get(fg, behind, settings.min_contrast());
+				}
 				let mut cell_lines = cell_rules(cell, fg, behind, colors, &settings, &mut self.readable);
 				if bell > 0.0 {
 					fg = bell_brighten(fg, bell); // visual-bell flash
@@ -2197,7 +2202,11 @@ impl Pane {
 				// ordinary single advance.
 				let w = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
 				push_cell_rules(cell_lines, (&mut unders, &mut strikes), screen_row, y, column, usize::from(w));
-				if !cell.c.is_ascii() && !ctx.covered_at(cell.c, w) {
+				if !cell.c.is_ascii() && cellshapes::drawn(cell.c) {
+					let clip = region_rect_clip.filter(|_| screen_row >= top_split_row && screen_row < split_row);
+					cellshapes::push(cell.c, config::srgb_f32(fg), [content_x + column as f32 * cell_w, y], [cell_w, cell_h], clip, &mut bg);
+					run.push(' ');
+				} else if !cell.c.is_ascii() && !ctx.covered_at(cell.c, w) {
 					for _ in 0..w {
 						run.push(' ');
 					}
@@ -2305,6 +2314,9 @@ impl Pane {
 					push_cell_rules(cell.rules, (&mut unders, &mut strikes), j as i32, y, c, usize::from(cell.wide));
 					if let Some(col) = cell.bg {
 						bg.push(RectInstance { pos: [content_x + c as f32 * cell_w, rect_top], size: [cell_w, rect_bot - rect_top], color: config::srgb_f32(col), ..Default::default() });
+					}
+					if cellshapes::drawn(cell.c) {
+						cellshapes::push(cell.c, config::srgb_f32(cell.fg), [content_x + c as f32 * cell_w, y], [cell_w, cell_h], Some((clip_t, clip_b)), &mut bg);
 					}
 				}
 				for span in unders.iter().chain(&strikes) {
