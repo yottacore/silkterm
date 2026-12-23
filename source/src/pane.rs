@@ -4357,7 +4357,7 @@ fn repainted_edge(cur: &[u64], last: &[u64], region: &std::ops::Range<usize>, st
 	0
 }
 
-// The columns of an overlay that sits still over scrolling text: stretches that read the same in 2 frames of one screen row, with enough ink in them that the text sliding under (`text`, what the scroll alone would have in one of the 2) doesn't account for. Lines of a listing often match in places, so ink that `text` has too counts for nothing, and at the ends of a stretch it isn't part of the overlay. The second cell of a wide character goes with the first, so no stretch starts on one.
+// The columns of an overlay that sits still over scrolling text: stretches that read the same in 2 frames of one screen row, with enough ink in them that the text sliding under (`text`, what the scroll alone would have in one of the 2) doesn't account for. Lines of a listing often match in places, so ink that `text` has too doesn't count, and at the ends of a stretch it isn't part of the overlay. The second cell of a wide character goes with the first, so no stretch starts on one.
 fn overlay_cols(now: &[StripCell], was: &[StripCell], text: &[StripCell]) -> Vec<std::ops::Range<usize>> {
 	const INK_MIN: usize = 4;
 	let inked = |cell: &StripCell| cell.c != ' ' || cell.bg.is_some() || cell.wide == 0;
@@ -4384,7 +4384,7 @@ fn overlay_cols(now: &[StripCell], was: &[StripCell], text: &[StripCell]) -> Vec
 	found
 }
 
-// The rows a step hands the strip, out of last frame's cells. The rows are moved out rather than cloned, since `last_cells` is replaced whole after the step and snapshot_rows recycles emptied slots. An overlay already on a row is wiped off, or it'd show a second time in the reveal. It's told from the text by the first line past the held rows, since an overlay's own rows can read alike. Nothing for a stale or resized snapshot, so that step goes without its fill.
+// The rows a step hands the strip, out of last frame's cells. The rows are moved out rather than cloned, since `last_cells` is replaced whole after the step and snapshot_rows recycles emptied slots. An overlay already on a row is wiped off, or it'd show a second time in the reveal. It's told from the text by the first line past the held rows, since an overlay's own rows can read alike. Returns nothing for a stale or resized snapshot, so the strip isn't filled on that step.
 fn take_rows(last_cells: &mut [Vec<StripCell>], cells: &[Vec<StripCell>], range: std::ops::Range<usize>, step: i32, held: (usize, usize)) -> Vec<Vec<StripCell>> {
 	if last_cells.len() != cells.len() || last_cells.first().map(Vec::len) != cells.first().map(Vec::len) {
 		return Vec::new();
@@ -4546,7 +4546,7 @@ impl StepRows<'_> {
 		(0..over).take_while(|&n| covered(n)).count()
 	}
 
-	// Rows of an overlay at the edge new rows come in at, which would slide in from past the edge along with them. Such a row changes with the text under it, so it takes the cells to tell, and the old row must not have gone where the scroll took the rest.
+	// Rows of an overlay at the edge new rows come in at, which would slide in from past the edge along with them. Such a row changes with the text under it, so only its cells can tell, and the old row must not have gone where the scroll took the rest.
 	fn stayed_edge(&self, region: &std::ops::Range<usize>, step: i32) -> usize {
 		let n = self.cur.len();
 		if [self.last.len(), self.cells.len(), self.was.len()] != [n; 3] || region.end > n {

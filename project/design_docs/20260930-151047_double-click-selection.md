@@ -45,7 +45,7 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 
 - A path with a space in a folder name stays whole. A line number after a file name, such as `:120:5`, is left off. A trailing period, comma, or bracket is dropped.
 
-- A relative path, a file name with a dot in it, and a host with no scheme are taken as words, and lose one trailing period too. A plain word keeps its period.
+- A relative path, a file name with a dot in it, and a host with no scheme are taken as words, but they lose one trailing period too. A plain word keeps its period.
 
 - A triple-click takes the whole line, including the rows it wrapped onto. A fourth click goes back to one.
 
@@ -99,7 +99,7 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 	- Another path or URL, so `cp /etc/hosts /tmp/x` gives one path or the other. `./x`, `../x`, `$HOME/x`, `nas:/x`, and a slash on its own count as new too. A relative path such as `src/x` can't be told from the rest of a folder name, so it's still taken in.
 	- Another sentence. After a period, the separator has to be in the first word, as in `/music/Dr. Dre/a.mp3`. A backslash can be further off, since it's rare in a sentence. So `/srv/St. John Smith/a` is cut at `St`.
 
-- A path right after a quote or a backtick ends where that mark closes, so spaces and periods in between are part of the name. `'/srv/St. John Smith/a'` and `"/srv/my dir"` are taken whole. Only a line number or a sentence's punctuation at the end is left off. When the same quotes also have another path, an option such as `--norc`, or a colon and a space in them, the rules above apply instead.
+- A path right after a quote or a backtick ends where that mark closes, so spaces and periods in between are part of the name. `'/srv/St. John Smith/a'` and `"/srv/my dir"` are taken whole. Only a line number or a sentence's punctuation at the end is left off. The rules above apply instead when the same quotes also have another path in them, an option such as `--norc`, or a colon and a space.
 
 - A path also ends at a file extension, which is what leaves a `:120:5` line number behind.
 

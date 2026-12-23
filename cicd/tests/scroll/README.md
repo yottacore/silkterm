@@ -60,6 +60,6 @@ A scene that has too little trace, or that never scrolled, is a **skip** for an 
 
 `tmuxclear` uses the same bracketing on the alt screen, where tmux keeps the outer terminal. Its marks are region scrolls of 3 and 5 rows, told apart by the trace's `sh`. Each clear goes over a screen filled in place, so only the clear can scroll. Each step waits for a frame at rest that was drawn after it, since on a busy box a clear can happen while the bursts still slide, or in one frame with the next fill. A wait that runs out is a skip.
 
-`pilllate` puts its pill up in a write of its own, after the first scroll. Drawn in the same write as the scroll, it's held from the first step, and the scene would pass on a build that smears it. Its notches come faster than a slide settles, since a slide that starts fresh finds the pill as well.
+`pilllate` puts its pill up in a write of its own, after the first scroll. If it were drawn in the same write as the scroll, it would be held from the first step, and the scene would pass on a build that smears it. Its notches come faster than a slide settles, since a slide that starts fresh finds the pill as well.
 
 `aptbar` prints past the scrollback's depth before its loop, because a full scrollback stops growing and the output ease then runs off the engine's own count. A pinned scene whose opening burst eased and whose loop didn't is a failure rather than a skip.

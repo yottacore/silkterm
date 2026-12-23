@@ -59,7 +59,7 @@
 
 ## Text from git goes into PS1, which bash expands at every prompt. A branch named '$(cmd)' is legal, and would run.
 ## Root sees a '$' in a name as '#', since '\$' is the prompt's own uid escape; that is display only.
-## A backslash takes 4, since bash goes over PS1 twice. With 2, one before a '$' used up that one's escape, and the command ran.
+## A backslash takes 4, since bash goes over PS1 twice.
 ## Values come back through the variable named in $1, since a $( ) would cost a process.
 function fX9ps1Git_PromptSafe() {
 	local val="${2//[[:cntrl:]]/}"
@@ -99,12 +99,36 @@ function fX9ps1Git_ConfigValue() {
 	done <<< "${3}"
 }
 
+## Is $1 a plain path on this computer? It says what's allowed rather than what isn't, since Windows has more ways to name a server than anyone can list. A server could answer 'git status' with another config than the one checked here.
+## So a path has to be relative, or start with one slash, a drive letter and a slash, or a tilde. A name in it can't have any character that Windows doesn't allow.
+function fX9ps1Git_IsLocalPath() {
+	local path="${1}"  letters="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"  || return 1  ## Not A-Z, which has more in it in some locales
+	case "${path}" in [${letters}]:[/\\]*) path="${path:2}" ;; esac
+	case "${path}" in ""|[/\\]|*[/\\][/\\]*|*[[:cntrl:]:?*\"\<\>\|]*) return 1 ;; esac
+	return 0
+}
+
+## Reads the path in file $2, after the text in $3, into the variable named by $1. Fails if it isn't a local one. Like git, it takes the whole file, without the line breaks at the end.
+function fX9ps1Git_ReadPath() {
+	local text=""  || return 1
+	[[ -f "${2}" ]] || return 1
+	## It only succeeds on a file that's too long, or has a null in it
+	if { IFS= read -r -d '' -n 4096 text < "${2}"; } 2>/dev/null; then return 1; fi
+	while [[ "${text}" == *[$'\r\n'] ]]; do text="${text%?}"; done
+	[[ "${text}" == "${3:-}"* ]] || return 1
+	text="${text#"${3:-}"}"
+	fX9ps1Git_IsLocalPath "${text}" || return 1
+	printf -v "${1}" '%s' "${text}"
+}
+
 ## Goes to the top of the work tree, and makes that the work tree whatever core.worktree says. Runs in the $( ) that git then takes over, so none of it stays in the shell.
-## 'git status' goes to core.worktree before it reads the config, and 'git config' doesn't. An include can depend on the folder, so without this one could see a command the other didn't.
+## 'git status' goes to core.worktree before it reads the config, and 'git config' doesn't. An include can depend on the folder, so without this, one could see a command that the other didn't. It can depend on the environment too, so both get the same one.
+## With anything in $1, it prints the folder git should take for the repository.
 function fX9ps1Git_GoToTop() {
-	local last=""  line=""  || return 1
-	## Only 'git config' heeds GIT_CONFIG. The others keep a partial clone from fetching what it lacks, with a command its config can name. Git before 2.45 only heeds the last one.
-	unset GIT_CONFIG && export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none || return 1
+	local last=""  line=""  gitDir=""  common=""  || return 1
+	## Only 'git config' heeds GIT_CONFIG. The next 2 keep a partial clone from fetching what it lacks, with a command its config can name.
+	## The trace shows which repository git took. The C locale keeps it in English. In any other one, a Mac's git leaves a filter out of the list when its name isn't valid text, and runs it anyway.
+	unset GIT_CONFIG GIT_TRACE GIT_TRACE2 && export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TRACE_SETUP=1 LC_ALL=C || return 1
 	if [[ -n "${GIT_DIR:-}" ]]; then
 		case "${GIT_DIR}" in /*|[A-Za-z]:*) ;; *) GIT_DIR="${PWD}/${GIT_DIR}" ;; esac
 		CDPATH="" builtin cd -P "${GIT_WORK_TREE:-.}" >/dev/null 2>&1 || return 1
@@ -119,60 +143,105 @@ function fX9ps1Git_GoToTop() {
 			if [[ "${PWD}" == "${last}" ]]; then return 1; fi
 		done
 	fi
-	## A bare repository has no files to show, but a work tree added to one does.
+	## A bare repository doesn't have files to show, but a work tree added to one does.
 	if ((isBare)); then
 		if [[ -f .git ]]; then IFS= read -r line < .git || true; fi
 		if [[ "${line}" != *[/\\]worktrees[/\\]* ]]; then return 1; fi
 	fi
 	export GIT_WORK_TREE="${PWD}"
+	## Of the folders the user picked, only the start can name a server.
+	for last in "${PWD}" "${GIT_DIR:-}" "${GIT_COMMON_DIR:-}"; do
+		if [[ -n "${last}" ]]; then fX9ps1Git_IsLocalPath "${last:0:3}x" || return 1; fi
+	done
+	gitDir="${GIT_DIR:-.git}"
+	if [[ -f "${gitDir}" ]]; then
+		fX9ps1Git_ReadPath line "${gitDir}" "gitdir: " || return 1
+		case "${line}" in [/\\]*|[A-Za-z]:*) gitDir="${line}" ;; *) gitDir="${gitDir%"${gitDir##*/}"}${line}" ;; esac
+	fi
+	## Git is told where the config is, so it doesn't look for a commondir itself. It could find one that was missed here, since Git for Windows and this bash don't read every path the same.
+	common="${GIT_COMMON_DIR:-}"
+	if [[ -z "${common}" ]]; then
+		common="${gitDir}"
+		if [[ -e "${gitDir}/commondir" || -L "${gitDir}/commondir" ]]; then
+			fX9ps1Git_ReadPath line "${gitDir}/commondir" || return 1
+			case "${line}" in [/\\]*|[A-Za-z]:*) common="${line}" ;; *) common="${gitDir}/${line}" ;; esac
+		fi
+		export GIT_COMMON_DIR="${common}"
+	fi
+	if [[ -z "${1:-}" ]]; then return 0; fi
+	case "${gitDir}" in [/\\]*|[A-Za-z]:*) ;; *) gitDir="${PWD}/${gitDir}" ;; esac
+	printf '%s\n' "${gitDir//$'\n'/?}"
 }
 
 ## Fills the caller's gitConfig with the settings the prompt reads, and gitArgs with options that keep 'git status' from running
-## any command the repository's own config names. A downloaded one can name plenty. Fails if there's one that can't be turned off.
+## any command the repository's own config names. Fails if there's one that can't be turned off.
 function fX9ps1Git_ReadConfig() {
-	local keys='^(filter\.|include|lfs\.(storage$|extension\.)|core\.bare$|branch\..*\.remote$|remote\..*\.url$)'  tab=$'\t'  line=""  scope=""  name=""  var=""  || return 1
-	local -i status=0  hasLfs=0  skipLfs=0  || return 1
+	local keys='^(filter\.|include|lfs\.(storage$|extension\.)|core\.bare$|branch\..*\.remote$|remote\..*\.url$)'  tab=$'\t'  nl=$'\n'  line=""  scope=""  name=""  var=""  wantDir=""  || return 1
+	local plain="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/+-"  || return 1
+	local -i status=0  hasLfs=0  skipLfs=0  gotAll=0  || return 1
 	gitArgs=(--no-optional-locks -c core.fsmonitor=false -c status.renames=false)  ## A search for renames can read files a partial clone doesn't have.
 	if [[ -z "${__x9ps1Git_NoScopes:-}" ]]; then
-		gitConfig="$(fX9ps1Git_GoToTop || exit 128; exec git config --show-scope --get-regexp "${keys}" 2>/dev/null)" || status=$?
+		gitConfig="$(fX9ps1Git_GoToTop say || exit 128; exec git config --show-scope --get-regexp "${keys}" 2>&1)" || status=$?
 		if ((status == 129)); then __x9ps1Git_NoScopes=1; fi
 	fi
 	## Git before 2.26 can't say whose setting it is, so there every filter counts as the repository's.
 	if [[ -n "${__x9ps1Git_NoScopes:-}" ]]; then
 		status=0
-		gitConfig="$(fX9ps1Git_GoToTop || exit 128; exec git config --get-regexp "${keys}" 2>/dev/null)" || status=$?
+		gitConfig="$(fX9ps1Git_GoToTop say || exit 128; exec git config --get-regexp "${keys}" 2>&1)" || status=$?
 	fi
 	if ((status > 1)); then return 1; fi
-	case "${gitConfig}" in *filter.*|*lfs.*|*include*|*"core.bare true"*) ;; *) return 0 ;; esac
-	## Each setting starts a line, whatever its value has in it. So a line break in a value can add a line here, but can't hide one.
+	## Git goes up to a parent repository when it doesn't accept this one, and the parent wasn't checked. So the first line is the folder it should have taken, and the trace has the one it took.
+	wantDir="${gitConfig%%"${nl}"*}"
+	gitConfig="${gitConfig#*"${nl}"}"
+	line="${gitConfig#*" setup: git_dir: "}"
+	line="${line%%"${nl}"*}"
+	if [[ "${line}" == ".git" ]]; then [[ "${wantDir}" == */.git ]] || return 1
+	else                               [[ "${line}" -ef "${wantDir}" ]] || return 1
+	fi
+	## The settings start after the trace
+	gitConfig="${gitConfig#*" setup: prefix: "}"
+	case "${gitConfig}" in *"${nl}"*) gitConfig="${gitConfig#*"${nl}"}" ;; *) gitConfig="" ;; esac
+	case "${gitConfig}" in *filter.*|*lfs.*|*include*|*"core.bare "[!f]*|*core.bare|*"core.bare${nl}"*) ;; *) return 0 ;; esac
+	## Each setting starts a line, whatever its value has in it. A line that doesn't start as one of the settings asked for means no git part.
+	## With no room for a temp file, bash skips the loop and goes on. So a last line is added here, and the loop has to get to it, with nothing after it.
 	while IFS= read -r line; do
-		## A scope has no dot, and a key always does.
-		scope="${line%%"${tab}"*}"
-		case "${scope}" in
-			*.*)  scope="" ;;
-			*)    line="${line#*"${tab}"}" ;;
-		esac
-		if [[ "${line}" == lfs.* ]]; then skipLfs=1; continue; fi
-		name=""
-		if [[ "${line}" == filter.* ]]; then
-			## Only the name is used, never the value.
-			name="${line#filter.}"
-			name="${name%% *}"
-			var="${name##*.}"
-			name="${name%".${var}"}"
-			if [[ "${name}" == "lfs" ]]; then hasLfs=1; continue; fi
-		fi
-		case "${scope}" in system|global|command) continue ;; esac
+		if ((gotAll)); then return 1; fi
+		scope=""
 		case "${line}" in
-			## On Windows that's a path on a server, which could answer git status with something else than it did here.
-			include*".path "[/\\][/\\]*)  return 1 ;;
-			"core.bare true")             isBare=1 ;;
-			filter.*)
-				if [[ -z "${name}" || "${name}" == "${var}" || "${name}" == *[!A-Za-z0-9._/+-]* ]]; then return 1; fi
-				gitArgs+=(-c "filter.${name}.clean=" -c "filter.${name}.process=" -c "filter.${name}.required=false") ;;
+			"end")        gotAll=1; continue ;;
+			"warning: "*)  continue ;;  ## Such as for a global config it can't open. No setting starts like that.
+			"system${tab}"*|"global${tab}"*|"command${tab}"*|"local${tab}"*|"worktree${tab}"*)
+				scope="${line%%"${tab}"*}"
+				line="${line#*"${tab}"}" ;;
+			*)  if [[ -z "${__x9ps1Git_NoScopes:-}" ]]; then return 1; fi ;;
 		esac
-	done <<< "${gitConfig}"
-	## Git LFS runs any extension the config names, so it gets its standard commands with the config out of its sight. Then it can't know of an extension or a storage folder set up on purpose either, and would store a second copy of the file, so it's off for those.
+		case "${line}" in
+			lfs.storage|"lfs.storage "*|lfs.extension.*)  skipLfs=1 ;;
+			filter.*)
+				## Only the name is used, never the value. Taking lfs off the front of it ignores nocasematch, where a == doesn't, and a filter called LFS isn't Git LFS.
+				name="${line#filter.}"
+				name="${name%% *}"
+				var="${name##*.}"
+				name="${name%".${var}"}"
+				if [[ -n "${name}" && -z "${name#lfs}" ]]; then hasLfs=1; continue; fi
+				case "${scope}" in system|global|command) continue ;; esac
+				if [[ -z "${name}" || "${name}" == "${var}" || "${name}" == *[!${plain}]* ]]; then return 1; fi
+				## About 50 filters, since too many won't fit in one command
+				if ((${#gitArgs[@]} > 300)); then return 1; fi
+				gitArgs+=(-c "filter.${name}.clean=" -c "filter.${name}.process=" -c "filter.${name}.required=false") ;;
+			"include.path "*|includeif.*".path "*)
+				case "${scope}" in system|global|command) continue ;; esac
+				## A condition can have '.path ' in it too, so everything after the first one gets checked.
+				fX9ps1Git_IsLocalPath "${line#*.path }" || return 1 ;;
+			core.bare|"core.bare "*)
+				case "${scope}" in system|global|command) continue ;; esac
+				case "${line#core.bare }" in [Ff]alse|FALSE|[Nn]o|NO|[Oo]ff|OFF|0|"") ;; *) isBare=1 ;; esac ;;
+			branch.*".remote "*|remote.*".url "*)  ;;
+			*)  return 1 ;;
+		esac
+	done <<< "${gitConfig}${nl}end"
+	if ((! gotAll)); then return 1; fi
+	## Git LFS runs any extension the config names, so it gets its standard commands and doesn't see the config. Then it can't know of an extension or a storage folder set up on purpose either, and would store a second copy of the file, so it's turned off for those.
 	if ((skipLfs)); then
 		gitArgs+=(-c filter.lfs.clean= -c filter.lfs.process= -c filter.lfs.required=false)
 	elif ((hasLfs)); then
@@ -497,7 +566,7 @@ function fX9ps1Git_Build() {
 
 	local -a tmpArray=()
 	if fX9ps1Git_WantsBlocks; then
-		## The block colors, and white or black text on them, are fixed, since a theme's own can be too close to each other. These, the branch's 2, and the default host's go together, around the path's blue.
+		## The block colors, and white or black text on them, are fixed, since a theme's own colors can be too close to each other. These, the branch's 2, and the default host's were picked to go with the path's blue.
 		## They have to match in 3 places: x9ps1-git, SilkTerm's copy of it, and the prompt in SilkTerm's shell_integration.ps1. Only the colors given to a host by name can differ.
 		local -r white="38;5;231"
 		## A host's own color is one of the theme's, and so is its text. A 256-color one is taken to be light.
@@ -576,4 +645,4 @@ set +eE
 ##		- 20260917 JC: Git part shows with any remote or none, reads the porcelain status, and shows ahead/behind counts.
 ##		- 20261006 JC: Can be sourced, then PROMPT_COMMAND calls fX9ps1Git_SetPs1. Outside a git working tree it starts no process, and inside one only two git calls.
 ##		- 20261007 JC: On macOS the arrow before the second line is U+279C, since no Mac font has U+1F846.
-##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. No command a repository's config names is run any more, such as core.fsmonitor or a filter. Hosts can have a 256-color color.
+##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. Commands a repository's config names are turned off, such as core.fsmonitor or a filter. Hosts can have a 256-color color.

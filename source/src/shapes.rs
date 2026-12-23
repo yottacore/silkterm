@@ -238,7 +238,7 @@ fn closing_quote(text: &[char], start: usize) -> Option<usize> {
 	None
 }
 
-// Does another path start at `at`, inside this one? The `/` in `Best of 'Queen'/a` follows a closing quote, so it starts nothing.
+// Does another path start at `at`, inside this one? The `/` in `Best of 'Queen'/a` follows a closing quote, so it doesn't start one.
 fn path_starts(text: &[char], at: usize) -> bool {
 	let closed = is_quote(text[at - 1]) && text[at - 2].is_alphanumeric();
 	!closed && anchor(text, at).is_some()
@@ -306,7 +306,7 @@ fn ends_at_extension(run: &[char]) -> Option<usize> {
 	None
 }
 
-// Sentence punctuation clings to the end of a path as readily as to a URL, and a path inside brackets or quotes picks up the closer.
+// A path loses the sentence punctuation at its end, as a URL does, and the closing bracket or quote of a pair it's inside.
 fn trim_tail(text: &[char], start: usize, mut end: usize) -> usize {
 	while end > start {
 		let c = text[end - 1];
