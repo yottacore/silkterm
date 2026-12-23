@@ -45,6 +45,8 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 
 - A path with a space in a folder name stays whole. A line number after a file name, such as `:120:5`, is left off. A trailing period, comma, or bracket is dropped.
 
+- A relative path, a file name with a dot in it, and a host with no scheme are taken as words, but they lose one trailing period too. A plain word keeps its period.
+
 - A triple-click takes the whole line, including the rows it wrapped onto. A fourth click goes back to one.
 
 - A drag held past the top or bottom of the pane scrolls and keeps selecting. It starts slow and speeds up the further out and the longer it is held, up to a cap.
@@ -91,9 +93,19 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 
 - A remote is the one pattern that doesn't end at a file extension. A prompt writes the branch after the repository as `repo.git:dev`, and that whole field is what a reader sees as one thing. If the match stopped at `.git`, a double-click on the branch would select the brackets instead.
 
-- There are 2 rules for where a path ends, and both were picked for what they rule out. A space is crossed only when a path separator comes up within the next 40 characters, so a folder name with spaces stays whole, but a path followed by a sentence doesn't take in the sentence. The match also stops at a file extension, which is what leaves a `:120:5` line number behind.
+- A path ends at a space, unless the space is inside a folder name. It counts as inside one when a path separator comes up within the next 40 characters and belongs to the same name. That keeps `C:\Program Files\app.exe` whole without taking in the sentence after a path.
+
+- The separator doesn't count when something new starts before it:
+	- Another path or URL, so `cp /etc/hosts /tmp/x` gives one path or the other. `./x`, `../x`, `$HOME/x`, `nas:/x`, and a slash on its own count as new too. A relative path such as `src/x` can't be told from the rest of a folder name, so it's still taken in.
+	- Another sentence. After a period, the separator has to be in the first word, as in `/music/Dr. Dre/a.mp3`. A backslash can be further off, since it's rare in a sentence. So `/srv/St. John Smith/a` is cut at `St`.
+
+- A path right after a quote or a backtick ends where that mark closes, so spaces and periods in between are part of the name. `'/srv/St. John Smith/a'` and `"/srv/my dir"` are taken whole. Only a line number or a sentence's punctuation at the end is left off. The rules above apply instead when the same quotes also have another path in them, an option such as `--norc`, or a colon and a space.
+
+- A path also ends at a file extension, which is what leaves a `:120:5` line number behind.
 
 - A trailing period, comma, or bracket is dropped the same way it is for a link. Paths and links use the same trimming idea but not the same code, because a path can have characters a URL can't.
+
+- A `..` at the end of a path is the parent folder and stays. Three or more dots are an ellipsis, and are dropped.
 
 ### Pairs and words
 
@@ -106,6 +118,10 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 - A bracket's partner is searched at most 200 rows away, once, at the click. An unmatched bracket is selected on its own.
 
 - Outside any pair, the engine's semantic word selection runs, with `selection.word_separators` as its escape characters. The default leaves out `:`, so a drive path and a URL select whole.
+
+- A word loses one trailing period when it has a path separator in it, or a dot inside it. That covers `src/main.rs.`, `notes.txt.`, and `www.example.com.`. Plain words, `..`, `foo/...`, and abbreviations such as `e.g.` and `Ph.D.` stay as they are. A file name without a dot, such as `Makefile.`, can't be told from a plain word, so it keeps the period.
+
+- A path or file name that is alone inside a pair loses its period the same way. A phrase inside a pair keeps it.
 
 - A control character, a tab included, draws as a one-cell space, so a word selection on tab-indented output lines up with what is on screen.
 

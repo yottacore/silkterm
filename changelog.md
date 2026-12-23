@@ -76,7 +76,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Fixed: In Settings, a paste lost its line breaks, and one too long for its box was cut short. Line breaks are spaces now, and a paste that doesn't fit is refused with a message.
 
-- Fixed: With the git-aware prompt, changing to the folder of a downloaded repository could run a command set in that repository's `core.fsmonitor`.
+- Fixed: With the git-aware prompt, changing to the folder of a downloaded repository could run a command named in that repository's own config, such as `core.fsmonitor`, a filter, or a partial clone's remote.
+
+- Fixed: Scrolling back with the mouse wheel in a full-screen program could smear a message that shows up at the bottom, such as "Jump to bottom", until the scroll settled.
+
+- Fixed: Double-clicking a path, file name, or web address at the end of a sentence could take the period too.
+
+- Fixed: Double-clicking a path with another path after it, such as in `cp /etc/hosts /tmp/x`, selected both.
+
+- Fixed: Double-clicking a path in backticks took the closing backtick, and a quoted path was cut at a space in its last part.
 
 - Settings marks remembering the window size per monitor as experimental.
 

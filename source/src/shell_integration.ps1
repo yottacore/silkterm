@@ -21,7 +21,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 	# Everything below builds the prompt. It's worked out once, at load, since
 	# none of it changes while the session runs, and the prompt is drawn after
 	# every command.
-	$global:__SilkTermHasGit = [bool](Get-Command git -CommandType Application -ErrorAction SilentlyContinue)
+	$global:__SilkTermGit = (Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 	$global:__SilkTermRemotes = @{}
 	# The console goes to UTF-8 so that a branch name with a non-ASCII character
 	# in it decodes, and so nothing downstream has to guess. The prompt itself
@@ -68,37 +68,227 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		$out + (__SilkTermPaint "0;$last" $global:__SilkTermGlyphs.Join)
 	}
 
-	# The working tree this directory is in, or $null. Walking up for a .git
-	# entry costs a few file tests, but asking git costs a process, on every
-	# prompt, in every directory that isn't a repository.
+	# The folder a path leads to once its links are followed, as git sees it. .NET
+	# works out a .. from the text alone, so from a link, ../.git would be beside
+	# the link. Windows does that too, so this is only for the other systems.
+	function global:__SilkTermRealPath {
+		param([string]$Path)
+		$real = '/'
+		$left = New-Object Collections.Generic.List[string]
+		$left.AddRange($Path.Split([char]'/'))
+		for ($hops = 0; $left.Count -and $hops -lt 1000; $hops++) {
+			$name = $left[0]
+			$left.RemoveAt(0)
+			if ($name -cmatch '\A\.?\z') { continue }
+			if ($name -cmatch '\A\.\.\z') { $real = [IO.Path]::GetFullPath([IO.Path]::Combine($real, '..')); continue }
+			$next = [IO.Path]::Combine($real, $name)
+			$target = ([IO.DirectoryInfo]$next).LinkTarget
+			if (-not $target) { $real = $next; continue }
+			if ($target[0] -eq '/') { $real = '/' }
+			$left.InsertRange(0, $target.Split([char]'/'))
+		}
+		$real
+	}
+
+	# The top of the working tree this directory is in, or $null. Walking up for
+	# a .git entry costs a few file tests, but asking git costs a process, on
+	# every prompt, in every directory that isn't a repository.
 	function global:__SilkTermRepoRoot {
 		param([string]$Start)
-		$dir = $Start
+		$ErrorActionPreference = 'Continue'
+		$ceilings = "$env:GIT_CEILING_DIRECTORIES" -split [IO.Path]::PathSeparator
+		$dir = if ($IsWindows -eq $false) { __SilkTermRealPath $Start } else { $Start }
 		while ($dir) {
-			if (Test-Path -LiteralPath (Join-Path $dir '.git')) { return $dir }
+			$git = Join-Path $dir '.git'
+			if ((Test-Path -LiteralPath $git -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $git 'HEAD'))) { return $dir }
+			# Git doesn't look above a bare repository, and the inside of a .git
+			# folder counts as one.
+			if ((Test-Path -LiteralPath (Join-Path $dir 'HEAD')) -and (Test-Path -LiteralPath (Join-Path $dir 'objects')) -and (Test-Path -LiteralPath (Join-Path $dir 'refs'))) { return $null }
+			# Git goes up from where a link leads, so there only git can say.
+			if ((Get-Item -LiteralPath $dir -Force -ErrorAction Ignore).LinkType) { return (& git rev-parse --show-toplevel 2>$null) -as [string] }
 			$parent = Split-Path -Parent $dir
-			if (-not $parent -or $parent -eq $dir) { return $null }
+			if (-not $parent -or $parent -eq $dir -or $ceilings -contains $parent) { return $null }
 			$dir = $parent
 		}
 		return $null
 	}
 
+	# Is this a plain path on this computer? It says what's allowed rather than
+	# what isn't, since Windows has more ways to name a server than anyone can
+	# list. A server could answer git status with another config than the one
+	# checked here. So a path has to be relative, or start with one slash, a drive
+	# letter and a slash, or a tilde. A name in it can't have any character that
+	# Windows doesn't allow.
+	function global:__SilkTermIsLocal {
+		param([string]$Path)
+		$Path -cmatch '^(?:[A-Za-z]:(?=[/\\]))?[/\\]?(?:[^/\\:?*"<>|\x00-\x1f\x7f]+(?:[/\\]|\z))+\z'
+	}
+
+	# One of git's own small files, or nothing. A pipe has no length, and reading one
+	# could wait forever. A byte-order mark stays in, since git doesn't skip it.
+	function global:__SilkTermReadSmall {
+		param([string]$File)
+		$item = Get-Item -LiteralPath $File -Force -ErrorAction Ignore
+		if (-not $item -or $item.LinkType -eq 'SymbolicLink' -or $item.Length -lt 1 -or $item.Length -gt 4096) { return '' }
+		try { [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($File)) } catch { '' }
+	}
+
+	# The path in a file, after $Lead, or $null if it isn't a local one. Like git,
+	# it takes the whole file, without the line breaks at the end.
+	function global:__SilkTermReadPath {
+		param([string]$File, [string]$Lead = '')
+		$text = (__SilkTermReadSmall $File) -replace '[\r\n]+\z', ''
+		if (-not $text.StartsWith($Lead, [StringComparison]::Ordinal)) { return }
+		$text = $text.Substring($Lead.Length)
+		if (__SilkTermIsLocal $text) { $text }
+	}
+
+	# The folder the repository's config is in, or $null if a path on the way there
+	# isn't on this computer. Git is told which folder it is, so it doesn't look
+	# for a commondir itself and find one that was missed here.
+	function global:__SilkTermCommonDir {
+		param([string]$Root)
+		# Of the folders the user picked, only the start can name a server.
+		foreach ($dir in $Root, $env:GIT_DIR, $env:GIT_COMMON_DIR) {
+			if ($dir -and -not (__SilkTermIsLocal ($dir -replace '^([\s\S]{1,3})[\s\S]*', '$1x'))) { return }
+		}
+		$gitDir = [IO.Path]::Combine($Root, $(if ($env:GIT_DIR) { $env:GIT_DIR } else { '.git' }))
+		# Test-Path takes a few ms each
+		if ([IO.File]::Exists($gitDir)) {
+			$named = __SilkTermReadPath $gitDir 'gitdir: '
+			if (-not $named) { return }
+			$gitDir = [IO.Path]::Combine((Split-Path -Parent $gitDir), $named)
+		}
+		$common = $gitDir
+		$file = [IO.Path]::Combine($gitDir, 'commondir')
+		if ($env:GIT_COMMON_DIR) { $common = [IO.Path]::Combine($Root, $env:GIT_COMMON_DIR) }
+		elseif ([IO.File]::Exists($file)) {
+			$named = __SilkTermReadPath $file
+			if (-not $named) { return }
+			$common = [IO.Path]::Combine($gitDir, $named)
+		}
+		$common
+	}
+
+	# Runs git at the top of the work tree, and returns its exit code, output, and
+	# errors. PowerShell's own way to run it takes a carriage return for the end of
+	# a line, so part of a name in a config could pass for a setting.
+	function global:__SilkTermRunGit {
+		param([string]$Root, [string]$Options)
+		$start = New-Object Diagnostics.ProcessStartInfo $global:__SilkTermGit, $Options
+		$start.WorkingDirectory = $Root
+		$start.UseShellExecute = $false
+		$start.RedirectStandardOutput = $true
+		$start.RedirectStandardError = $true
+		$start.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+		try { $run = [Diagnostics.Process]::Start($start) } catch { return -1 }
+		$errors = $run.StandardError.ReadToEndAsync()
+		$text = $run.StandardOutput.ReadToEnd()
+		$run.WaitForExit()
+		$run.ExitCode, $text, $errors.Result
+		$run.Dispose()
+	}
+
+	# Options that keep git status from running any command the repository's own
+	# config names, just from a cd into it. Returns nothing if there's one that
+	# can't be turned off.
+	function global:__SilkTermGitSafe {
+		param([string]$Root)
+		$keys = '"^(filter\.|include|lfs\.(storage$|extension\.)|core\.bare$)"'
+		$code, $scan, $trace = __SilkTermRunGit $Root "config -z --show-scope --get-regexp $keys"
+		# Git before 2.26 can't say whose setting it is, so there every filter counts
+		# as the repository's.
+		$step = 2
+		if ($code -eq 129) {
+			$step = 1
+			$code, $scan, $trace = __SilkTermRunGit $Root "config -z --get-regexp $keys"
+		}
+		if ($code -notin 0, 1) { return }
+		$git = [IO.Path]::Combine($Root, '.git')
+		# Git goes up to a parent repository when it doesn't accept this one, and the
+		# parent wasn't checked. Its trace shows which one it took. It never goes up
+		# from a .git file.
+		if (-not $env:GIT_DIR -and -not [IO.File]::Exists($git) -and ($trace -csplit ' setup: git_dir: ', 2)[1] -cnotmatch '\A\.git\r?\n') { return }
+		$names = New-Object Collections.Generic.HashSet[string]
+		$lfs = $false
+		$skipLfs = $false
+		# There's a null after each scope and each setting, and a line break between a
+		# name and its value. Anything that isn't one of the settings asked for, from
+		# start to end, means no git part.
+		$fields = "$scan".Split([char]0)
+		for ($i = $step - 1; $i -lt $fields.Count - 1; $i += $step) {
+			$scope = if ($step -eq 2) { $fields[$i - 1] } else { 'local' }
+			$item = $fields[$i]
+			if ($scope -cnotmatch '\A(?:system|global|command|local|worktree)\z') { return }
+			$trusted = $scope -cnotmatch '\A(?:local|worktree)\z'
+			if ($item -cmatch '\Alfs\.') { $skipLfs = $true }
+			elseif ($item -cmatch '\Afilter\.lfs\.[a-z0-9-]+(?:\n|\z)') { $lfs = $true }
+			elseif ($trusted) { continue }
+			# Only the name is used, never the value. Windows limits how long a command
+			# can be, so there's a limit of 50 names, and of 100 letters in each.
+			elseif ($item -cmatch '\Afilter\.([A-Za-z0-9._/+-]{1,100})\.[a-z0-9-]+(?:\n|\z)') {
+				$null = $names.Add($Matches[1])
+				if ($names.Count -gt 50) { return }
+			}
+			elseif ($item -cmatch '\Ainclude(?:if\.[^\n]*)?\.path\n([\s\S]*)\z') { if (-not (__SilkTermIsLocal $Matches[1])) { return } }
+			elseif ($item -cmatch '\Acore\.bare\n(?i:false|no|off|0|)\z') { continue }
+			elseif ($item -cmatch '\Acore\.bare(?:\n|\z)') {
+				# A bare repository doesn't have files to show, but a work tree added to
+				# one does.
+				if (-not [IO.File]::Exists($git) -or "$(Get-Content -LiteralPath $git -TotalCount 1)" -notmatch '[/\\]worktrees[/\\]') { return }
+			}
+			else { return }
+		}
+		# A search for renames can read files a partial clone doesn't have.
+		$options = '--no-optional-locks -c core.fsmonitor=false -c status.renames=false'
+		foreach ($name in $names) { $options += " -c filter.$name.clean= -c filter.$name.process= -c filter.$name.required=false" }
+		# Git LFS runs any extension the config names, so it gets its standard
+		# commands and doesn't see the config. Then it can't know of an extension or a
+		# storage folder set up on purpose either, and would store a second copy of
+		# the file, so it's turned off for those.
+		if ($lfs -or $skipLfs) {
+			$clean, $process = if ($skipLfs) { '', '' } else { 'GIT_CONFIG=/dev/null git-lfs clean -- %f', 'GIT_CONFIG=/dev/null git-lfs filter-process' }
+			$options += " -c `"filter.lfs.clean=$clean`" -c `"filter.lfs.process=$process`" -c filter.lfs.required=false"
+		}
+		$options
+	}
+
 	# Branch, clean, and in step with the upstream, from one call. The v2 format
 	# gives all 3. The branch header lines start with #, and any other line is a
 	# change, such as a modified file or an untracked one.
-	# A downloaded repository can name a command in core.fsmonitor, which a plain
-	# git status would run just from a cd into it.
 	function global:__SilkTermGitState {
 		param([string]$Root)
 		$prev = $ErrorActionPreference
 		$ErrorActionPreference = 'Continue'
-		$lines = & git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>$null
-		$ErrorActionPreference = $prev
+		# A partial clone fetches what it lacks with a command its config can name.
+		# GIT_NO_LAZY_FETCH and GIT_ALLOW_PROTOCOL turn that off. A submodule has a
+		# config of its own, so git doesn't look inside for edits. Only git config
+		# heeds GIT_CONFIG, so it would list another file's settings. The trace shows
+		# which repository git took. In any locale but C, a Mac's git leaves a filter
+		# out of the list when its name isn't valid text, and git status still runs it.
+		# Both calls start at the top, with that as the work tree whatever
+		# core.worktree says. Git status goes there before it reads the config and
+		# git config doesn't, and an include can depend on the folder or on the
+		# environment. Without this, one could see a command that the other didn't.
+		$keep = $env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL, $env:GIT_COMMON_DIR, $env:GIT_WORK_TREE, $env:GIT_TRACE_SETUP, $env:LC_ALL
+		try {
+			$env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL, $env:GIT_WORK_TREE, $env:GIT_TRACE_SETUP, $env:LC_ALL = $null, '1', 'none', $Root, '1', 'C'
+			$common = __SilkTermCommonDir $Root
+			if (-not $common) { return $null }
+			$env:GIT_COMMON_DIR = $common
+			$safe = __SilkTermGitSafe $Root
+			if (-not $safe) { return $null }
+			$lines = (__SilkTermRunGit $Root "$safe status --porcelain=v2 --branch --ignore-submodules=dirty")[1]
+		}
+		finally {
+			$env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL, $env:GIT_COMMON_DIR, $env:GIT_WORK_TREE, $env:GIT_TRACE_SETUP, $env:LC_ALL = $keep
+			$ErrorActionPreference = $prev
+		}
 		if (-not $lines) { return $null }
 		$branch = ''
 		$ab = $null
 		$clean = $true
-		foreach ($line in $lines) {
+		foreach ($line in $lines.TrimEnd().Split([char]10)) {
 			if ($line.StartsWith('# branch.head ')) { $branch = ($line -split ' ', 3)[2] }
 			elseif ($line.StartsWith('# branch.ab ')) { $ab = ($line -split ' ', 3)[2] }
 			elseif (-not $line.StartsWith('#')) { $clean = $false }
@@ -153,7 +343,7 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		}
 		$v = $PSVersionTable.PSVersion
 		$git = $null
-		if ($global:__SilkTermHasGit -and $PWD.Provider.Name -eq 'FileSystem') {
+		if ($global:__SilkTermGit -and $PWD.Provider.Name -eq 'FileSystem') {
 			$root = __SilkTermRepoRoot $PWD.ProviderPath
 			if ($root) { $git = __SilkTermGitState $root }
 		}
@@ -165,22 +355,28 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		# SilkTerm sets this in its own panes, and draws the arrows itself. This
 		# profile loads in other terminals too, where the font may not have them.
 		if ($env:X9PS1_STYLE -eq 'powerline') {
+			# The block colors, and white or black text on them, are fixed, since a
+			# theme's own colors can be too close to each other. They have to match here,
+			# in x9ps1-git, and in SilkTerm's copy of it. Only a color given to a host by
+			# name can differ.
+			$white, $black = '38;5;231', '38;5;16'
 			# The host's color is the background here. White is the default, so
-			# that one is blue.
-			$hostBg = 44
-			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') { $hostBg = [int]$Matches[1] + 10 }
-			$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
+			# that one is teal, to go with the rest.
+			$hostBg, $hostFg = '48;2;44;100;104', $white
+			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') {
+				$hostBg = [int]$Matches[1] + 10
+				$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
+			}
 			$blocks = @(
-				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
+				, @('48;2;66;70;80', $white, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
 				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
-				# a fixed soft blue, since a theme's own blue can be too light for the text
-				, @('48;2;64;98;146', 97, $dir)
+				, @('48;2;56;88;134', $white, $dir)
 			)
 			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
-			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }
+			if ($git.Remote) { $blocks += , @('48;2;104;82;138', $white, $git.Remote) }
 			$marks = foreach ($ok in $git.Clean, $git.Synced) { if ($ok) { $global:__SilkTermGlyphs.Yes } else { $global:__SilkTermGlyphs.No } }
 			$text = "$($git.Branch) $(-join $marks) $counts".TrimEnd()
-			$blocks += , @($(if ($git.Clean) { 42 } else { 41 }), $(if ($git.Clean) { 30 } else { 97 }), $text)
+			$blocks += , @($(if ($git.Clean) { '48;2;122;184;130' } else { '48;2;160;62;62' }), $(if ($git.Clean) { $black } else { $white }), $text)
 			return (__SilkTermBlocks $blocks) + "`n" + (__SilkTermPaint '2;37' $dec) + ' '
 		}
 		# The version, because 2 PowerShells look alike at a prompt.

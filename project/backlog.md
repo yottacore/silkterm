@@ -75,141 +75,121 @@ Round target: rc.1
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
-- The Muffer "Jump to bottom" mouse wheel scroll bug is back
-	- ID: 2026122118102800
-	- Type: Bug
-	- Status: Queued
-	- Severity: Critical
-	- Opened: 20261221-181028
-	- Opened by: JC
-	- Related IDs: 2026101415085143
-	- Target version: rc.1
-	- Incorrect behavior: The Muffer "Jump to bottom" mouse wheel scroll bug is back.
-	- Requirements:
-		- Need to stamp this one out once and for all.
-	- Notes:
-		- Pre-next-cut.
-		- 20261221: JC: The bug looks the same as before - many repeated lines of "Jump to bottom" (etc), that disappear as smooth scrolling settles. It only manifests when scrolling up from the bottom (when the msg doesn't already appear) - and not when already mid-content, with the resting display already showing the "Jump to bottom" message.
-	- Reproduced: Yes, 20261221. A replay of wheel gestures, with the pill first drawn a moment after the scroll, showed up to 9 copies at once. The new scroll scene showed the pill's row in the moving text on every sliding frame of the build before the fix.
-	- Actual cause:
-		- A slide decided which rows to hold still on its first step. On the first notch up from the bottom, muffer scrolls before it draws the message. So there was nothing to hold yet, and every later step slid the message's row and left a copy of it behind.
-		- With the message already up, the first step saw it, which is why it was fine mid-content.
-		- It came back because the August fix only looked at the first step, and the September one only at scrolls the engine recorded. The tests for both drew the message in the same write as the scroll.
-	- Actual fix: Both kinds of scroll now use the same rules, checked on every frame with new content, scroll or not. The held rows can grow while a slide runs, and never shrink. The text rows they take over still slide out. They're always counted from the edge the region had when the slide began, and a row is only held when something covers it. A row that came along with the scroll, with a bit of it changed, is text and slides.
-	- Decisions:
-		- That muffer draws the message late is inferred from what was seen, and matches it. It wasn't recorded from a real session. If it's wrong, the message can still be caught late, on a later step.
-		- The fix also covers 3 smaller faults of the same kind. The message vanished until a scroll down settled, a late one rode the text until the next step, and turning round mid-slide could smear it.
-		- A message that first shows on a notch down still slides in with the new lines, once. Nothing tells it from new text by then, and muffer puts it up on the way back.
-		- A blank row at the edge that reads the same on the first step is still held, as before. It can't be told from a blank status row.
-		- 20261221: Both scroll paths compare cells now, so a badge of under 4 characters drawn over a line it leaves mostly readable slides with the text. It was held on the recorded path before. That's the same size that tells an overlay from text elsewhere, and a smaller one can't be told from a scrollbar.
-		- 20261221: A clock that changes 4 or more characters at once, or a scrollbar cell beside a blank line, can still be held when it's right at the edge. That added 1 or 2 rows at most over 60 notches, and it doesn't add up.
-	- Swept: Both scroll paths and the frames between them, each edge in both directions, and the paths mixed in one gesture. `repainted_edge`, `slide_bands`, `static_bands` and `vanished_range` keep their meaning, and are only called from the new shared rules. The output ease's own band (`output_band`) already grows on every step.
-	- Verified: The 3 replay tests fail with the old rules and pass with the new ones, and each new rule has a test that fails without it. About 1,900 random gestures had no stray, missing, or repeated line or message. The new scene fails on the build before the fix, and passes after it on X11 and Wayland. The other X11 scenes pass.
-	- Branch: dec21-1
-	- Test case: dgyhy (a late message is drawn once), dgyhz (notches down and turns), dgyj0 (no text line lost), dgyj1 to dgyj4 (each rule alone), dgyjy (a long slide doesn't hold more and more rows), dgykc (rows are counted from the slide's first edge), dgykd (text with a bit changed isn't an overlay), dgymb and dgymc (a window made taller or shorter mid-slide), and scroll scene dgyj5 (`pilllate`).
-	- Progress log:
-		- 20261221: The fix makes long slides worse in a program with a scrollbar or live counters. Rows that change as they scroll are held one after another, with no limit. In 60 notches the held rows went from 8 to 25 of 34, and most of the screen stops sliding. The build before kept them as they were. dgyjy fails on it. Finding F1.
-		- 20261221: Every scroll scene passes on Wayland. `pilllate` fails there on the build before the fix. The 2 rarer faults are in 2026122119434596 and 2026122119434618.
-		- 20261221: Finding F1 is fixed. Each step had looked on from the rows already held, and took any row that didn't match for an overlay, so every step could add one. Counting from the slide's first edge ends that, and comparing cells keeps scrollbars and counters sliding. In dgyjy the held rows now stay at the first step's count over a repainted scrollbar, and under a quarter of the region in the rest.
-		- 20261221: Verified: dgyjy fails before this change and passes after. dgykc and dgykd each fail with the part they guard broken. Over 320 random gestures on plain text, there wasn't any stray, missing, or repeated line or message. All 15 X11 scroll scenes pass, and pilllate, less, pill, nano, muffer and vim pass on Wayland.
-		- 20261221: The 2 rarer faults stay open, since this doesn't settle either. A third, older one is in 2026122120062256.
-		- 20261221: Resizing the window during a slide breaks it. Rows are now counted from the region the slide began with, and that isn't updated for the new height. In a taller window every row past the old bottom is held, and lines are drawn twice. In a 24-row window made taller, the held rows at the bottom went from 4 to 34, and the build before the fix kept 4. In a shorter one a late message isn't held, and rides the text as in the report above. It lasts until the slide ends. dgymb and dgymc fail on it. Finding F5.
-		- 20261221: Everything else checked passes. Long gestures over scrollbars and counters don't pile up held rows. A message of 4 or more characters stayed on its row in every notch up over plain text. The 9 Wayland scenes that were left pass too, so all 15 have now passed there.
-		- 20261221: The retry failed its check too, on a resize in the middle of a slide, so nothing from it was merged. The work is on wip/dec21-1-2026122118102800, and what's left is in 2026122120333443.
-	- Prereq IDs: 2026122120333443
-
-- Double-click cuts a quoted path at a period and a space in a folder name
-	- ID: 2026122123464004
+- Wide characters go missing or are drawn over the held rows while a full-screen program slides
+	- ID: 2026122222423872
 	- Type: Bug
 	- Status: Queued
 	- Severity: High
-	- Opened: 20261221-234640
+	- Opened: 20261222-224238
 	- Opened by: CC
-	- Related IDs: 2026122118102802
+	- Related IDs: 2026122119434618
+	- Target OS: Linux (seen), others not checked
 	- Target version: rc.1
-	- Progress log:
-		- 20261221: The work on 2026122118102802 and 3 small bugs beside it is on wip/dec21-1-2026122118102802 (6fc12979), not merged. It got 2 tries this round, and both failed their check.
-		- Try 1 (b7b193b1) cut paths with a period before a space in a folder name, such as /music/Dr. Dre/2001/a.mp3 (test dgyt2).
-		- Try 2 (28443ec4) fixed those, but '/srv/St. John Smith/a' in quotes is still cut at /srv/St, and it was picked whole before (test dgytg, failing). name_goes_on in shapes.rs uses the opening quote only when the closing quote comes before the separator.
-		- Next: skip the period check while the path's own quote is still open. All 20 shapes tests passed with that as a trial. Also look again at unquoted numbered folders, such as /docs/1. Getting started/a.md, which are cut by a recorded decision.
-	- Branch: wip/dec21-1-2026122118102802
-	- Caused by: 2026122118102802
+	- Steps to reproduce: In a full-screen program with fixed rows at the bottom, scroll by wheel through text that has Chinese characters in it.
+	- Incorrect behavior: While the text slides, some rows show a blank where their Chinese characters go. Others are drawn on top of the fixed rows under the text, such as the input line, without the rest of their row.
+	- Expected behavior: Wide characters move with their row, and stop at the edge of the text that slides.
+	- Reproduced: 20261222, in the build of dec22-2 and in one of dec22, with software rendering.
+	- Possible cause: Characters the main font lacks are drawn one by one. `glyph_areas` in `pane.rs` clips them to the whole pane rather than to the part that slides, and the rows on their way out seem to have none. Only read, not tested.
+	- Origin: Older than dec22, since dec22 does it too. Found by the checks on dec22-2 (F100). Confirmed.
 
-- Double-clicking a path takes in the path after it
-	- ID: 2026122123260640
+- The PowerShell git-aware prompt resets $LASTEXITCODE
+	- ID: 2026122217550286
 	- Type: Bug
 	- Status: Queued
 	- Severity: High
-	- Opened: 20261221-232606
+	- Opened: 20261222-175502
 	- Opened by: CC
-	- Related IDs: 2026122118102802
+	- Target OS: All
 	- Target version: rc.1
-	- Steps to reproduce: Print `cp /etc/hosts /tmp/x` and double-click "hosts".
-	- Incorrect behavior: `/etc/hosts /tmp/x` is selected. In `/etc/hosts and /etc/passwd` the whole text is.
-	- Expected behavior: Only `/etc/hosts` is selected.
-	- Reproduced: 20261221 on b23, by a unit-test probe of `span_at` for both lines.
-	- Possible cause: `separator_within_reach` in `shapes.rs` crosses a space when any separator follows within 40 characters, even one that starts a path of its own. The check for that is only made after a period today.
-	- Origin: Finding F12, seen while fixing 2026122118102802.
-	- Actual cause: A space was taken as part of a folder name whenever a separator came up within 40 characters, whatever that separator belonged to.
-	- Actual fix: The separator doesn't count when a path, a URL, or a lone slash starts before it. `name_goes_on` in `shapes.rs` decides this together with the period and the quotes.
-	- Swept: The one place that crosses a space. The word and pair rules never do. URLs stop at a space already.
-	- Decisions:
-		- 20261221: `./x`, `../x`, `$HOME/x`, and `nas:/x` count as a new path too, though a double-click doesn't know them as patterns. A folder such as `Big $ales` is now cut before the `$`. If that's wrong, the fix is to remove one line.
-		- 20261221: A relative path after a path, as in `cp /etc/hosts src/x`, is still taken in. It can't be told from a folder name with a space.
-		- 20261221: In `"/srv/my dir" /tmp/x` the space is still part of the name, since the closing quote comes first.
-	- Test case: dgyt6
-	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after. Old and new picks were compared over 169,000 lines of docs, code, and command output. The one name cut wrongly, a folder ending in a quote, was fixed and is in dgyt6.
-	- Branch: dec21-1-2026122118102802
-	- Commit: 28443ec4
-	- Prereq IDs: 2026122123464004
-	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+	- Steps to reproduce:
+		- In a git repository, with the prompt on, run a program that exits with 7.
+		- Type `$LASTEXITCODE`.
+	- Incorrect behavior: It says 0, since the prompt's own git calls set it. With `$PSNativeCommandUseErrorActionPreference` on, they also add entries to `$Error`.
+	- Expected behavior: The prompt leaves both as they were.
+	- Reproduced: 20261222, with PowerShell 7.6 on Linux, with the block from before and after the filter fix.
+	- Note: Saving the value around `__SilkTermGitState` and putting it back would do. The copy in shell-integration.md needs the same.
+	- Origin: The PowerShell prompt since it was added. Confirmed. Finding F74.
 
-- Holding a late overlay during a slide breaks when the window is resized mid-slide
-	- ID: 2026122120333443
+- Double-clicking a path cuts a file name after its version number
+	- ID: 2026122217053439
 	- Type: Bug
 	- Status: Queued
 	- Severity: High
-	- Opened: 20261221-203334
+	- Opened: 20261222-170534
 	- Opened by: CC
-	- Related IDs: 2026122118102800
+	- Related IDs: 2026122123464004
 	- Target version: rc.1
-	- Progress log:
-		- 20261221: The work so far on 2026122118102800 is on wip/dec21-1-2026122118102800 (3055150a), not merged. It got 2 tries this round, and both failed their check.
-		- Try 1 (56501828) added held rows on every step, so a long slide over changing rows stopped most of the screen from sliding (test dgyjy).
-		- Try 2 (95156b89) fixed that by counting held rows from the edge the region had when the slide began. A resize mid-slide clears the strip but leaves that edge at the old height, so too many rows are held in a taller window, and a late message rides the text in a shorter one (tests dgymb and dgymc, both failing).
-		- Next: when strip.dir is 0, take the edges from the held rows, (held.0, lines - held.1), in build as well as the replay. That passed all 15 replay tests when tried in the replay alone. Then check it in the real binary with a resize in the middle of a slide.
-	- Branch: wip/dec21-1-2026122118102800
-	- Caused by: 2026122118102800
+	- Steps to reproduce: Print `/srv/pkg_1.2.3_amd64.deb` and double-click "srv".
+	- Incorrect behavior: `/srv/pkg_1.2.3` is selected. `/srv/app-1.2-beta` gives `/srv/app-1.2`.
+	- Expected behavior: The whole file name is selected.
+	- Reproduced: 20261222 on b23, by a probe of `span_at` on dec22-1.
+	- Possible cause: `ends_at_extension` in `shapes.rs` takes the number after a dot for a file extension, and ends the path at any mark after it but a dot or a separator. It's there to leave off a line number such as `:12`.
+	- Origin: Finding F69, seen while planning 2026122123464004. Older than this round.
 
-- URL and file-path selection includes an ending '.'
-	- ID: 2026122118102802
+- Double-clicking a shell-quoted path with an apostrophe in it stops at the apostrophe
+	- ID: 2026122217251298
 	- Type: Bug
 	- Status: Queued
-	- Severity: High
-	- Opened: 20261221-181028
-	- Opened by: JC
-	- Target version: rc.1
-	- Expected behavior: URL and file-path selection doesn't include an ending '.'. Files and URLs usually don't end with that, and is more often a sentence period for a sentence that ends with a URL or path.
-	- Notes:
-		- Pre-next-cut.
-	- Reproduced: 20261221 on b23, by test. A rooted path and a URL with a scheme already lost the period. A relative path, a bare file name, and a host with no scheme kept it. A rooted path also ran on past a sentence's period when another path came within 40 characters.
-	- Actual cause:
-		- Only rooted paths, remotes, and URLs with a scheme are recognized as patterns. The rest is picked as a plain word, and a period isn't a word separator. Separately, the rule for spaces in folder names didn't look at a period before the space.
-	- Actual fix: A word with a path separator or an inner dot loses one trailing period, also when it's alone in a pair. A period and a space end a path, unless the next word goes on with the folder name. A last `..` now stays on a path.
-	- Swept: Links (hover, Ctrl+click, Copy link) already trim. Every copy route reads the same selection. A triple-click takes the line on purpose. Tab rename and dialog boxes select plain words in `textedit.rs` and are left alone.
-	- Test case: dgysq, dgysr, dgyss, dgyst, dgysv, dgyt2, dgytg
-	- Verified: 20261221 on b23. The first 5 tests failed with the `shapes.rs` changes turned off and pass with them on. dgyt2 failed on b7b193b1 and passes now.
-	- Branch: dec21-1-2026122118102802
-	- Decisions:
-		- 20261221: Plain words keep their period, and so does a file name without a dot, such as `Makefile.`, since it can't be told from a word.
-		- 20261221: A period and a space are inside a folder name when the first word after them runs up to a separator, as in `/music/Dr. Dre/a.mp3`. With more words in between, as in `/srv/St. John Smith/a`, a path with forward slashes is cut at the period, since a sentence is more likely. With backslashes it isn't. If that's wrong, the fix is to remove one condition.
-		- 20261221: A double-click then a drag from such a word extends by cell rather than by word, as it does for other paths.
-	- Commit: b7b193b1, 28443ec4
-	- Related IDs: 2026122123260640
-	- Note: 20261221: The first fix (b7b193b1) cut `/music/Dr. Dre/a.mp3` and `C:/Acme Inc. Tools/a.exe` at the period, finding F13. They are whole again.
-	- Note: 20261221: A path in quotes is still cut at a period and a space when more words follow, as in `'/srv/St. John Smith/a'`. It was whole before this fix. Finding F18, and dgytg fails on it.
-	- Prereq IDs: 2026122123464004
-	- 20261221: The retry failed its check too, on quoted paths, so nothing from it was merged. The work is on wip/dec21-1-2026122118102802, and what's left is in 2026122123464004.
+	- Severity: Avg
+	- Opened: 20261222-172512
+	- Opened by: CC
+	- Related IDs: 2026122123464004
+	- Target version: rc.2
+	- Steps to reproduce: Print `'/home/u/it'\''s here/a'` and double-click "home".
+	- Incorrect behavior: `/home/u/it` is selected. Before 2026122123464004 the whole name was, with the closing quote.
+	- Expected behavior: The whole name is selected, without the closing quote.
+	- Reproduced: 20261222 on b23, by a probe of `span_at` before and after 3916d80d.
+	- Possible cause: `closing_quote` in `shapes.rs` takes the first `'` of `'\''` as the closing one.
+	- Caused by: 2026122123464004
+	- Origin: Finding F71.
+
+- A double-click in quotes takes an icon number or a line number after a file name
+	- ID: 2026122217251276
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-172512
+	- Opened by: CC
+	- Related IDs: 2026122123464004
+	- Target version: rc.2
+	- Steps to reproduce: Print `"C:\Windows\System32\shell32.dll,3"` with its quotes and double-click "shell32".
+	- Incorrect behavior: `C:\Windows\System32\shell32.dll,3` is selected. `'/srv/a.py, line 12'` is taken with its line number too. Before 2026122123464004 only the file was.
+	- Expected behavior: Only the file is selected, as with `'/src/main.rs:12:5'`.
+	- Reproduced: 20261222 on b23, by a probe of `span_at` before and after 3916d80d.
+	- Possible cause: In quotes, `path_end` in `shapes.rs` ends a path at its file extension only when a `:` comes next.
+	- Caused by: 2026122123464004
+	- Origin: Finding F70.
+
+- A panel about a quarter of the window high slides the whole screen when it moves
+	- ID: 2026122216541277
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-165412
+	- Opened by: CC
+	- Related IDs: 2026122215551035, 2026122118102800
+	- Target version: rc.2
+	- Incorrect behavior: When a full-screen program moves a panel of about a quarter of the window's rows or more to another place, the whole screen jumps by as many rows and eases back. It does it with nothing sliding, too. In a 24-row window, 7 rows moved 10 down slid it by 10.
+	- Expected behavior: The panel shows in its new place at once.
+	- Reproduced: 20261222, in a replay, at rest and during a slide. A panel of 7 rows in a window of 24, or 9 in one of 34, slid at every place tried during a slide. 5 rows in a window of 24 didn't at rest. Not tried in a real window.
+	- Possible cause: `scroll_shift_signed` wants a quarter of the rows to line up, and two thirds of the changed rows past the shift to have moved. A panel that moves is most of what changed, so a tall one passes both. `rough_shift` now asks for a share of all the text, which would rule it out here too, but a real scroll in a short window or over many blank lines might not pass.
+	- Origin: e09bd2c8, 20260801. Finding F67. Confirmed.
+	- Note: The probe is `panel_sweep.rs` in `20261222_2026122216541277`, beside the other slide probes.
+
+- The scroll tests rewrite the box's live PowerShell profile
+	- ID: 2026122212540572
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261222-125405
+	- Opened by: CC
+	- Target version: rc.2
+	- Incorrect behavior: The scroll harness starts SilkTerm with a config of its own but with the box's own home and `XDG_CONFIG_HOME`. SilkTerm then updates its shell integration block in the live PowerShell profile, to the version in the build under test.
+	- Expected behavior: A test run leaves everything outside its own folder alone.
+	- Reproduced: 20261222, with a build started by hand the same way, with only `HOME` changed. The harness itself wasn't run, so for it this is from reading.
+	- Possible cause: `cicd/tests/scroll/run.bash` doesn't set `HOME` or the XDG folders, as the allocs, config-convert and delcfg tests do. `XDG_CONFIG_HOME` wins over `HOME`, so both are needed.
+	- Sweep: `cicd/tests/advscope/run.bash` and `cicd/utility/repro-check.bash` pass `--config` too, and don't set `XDG_CONFIG_HOME`.
+	- Origin: Plausible. Not seen by an earlier round. Finding F58.
 
 - The Wayland clipboard test's double-click check fails now and then
 	- ID: 2026122209131201
@@ -405,77 +385,6 @@ Round target: rc.1
 	- Decisions:
 		- 20261222: rc.2, since it was there before this work and isn't Critical or High, nor a crash or data loss. The same split as the last code review's items.
 
-- Double-clicking a path in backticks takes the closing backtick
-	- ID: 2026122123371454
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261221-233714
-	- Opened by: CC
-	- Related IDs: 2026122118102802
-	- Target version: rc.1
-	- Steps to reproduce: Print the path `/etc/hosts` with a backtick on each side, and double-click "hosts".
-	- Incorrect behavior: The closing backtick is selected with the path.
-	- Expected behavior: Only the path is selected, as with quotes.
-	- Reproduced: 20261221 on b23, by a probe of `span_at`. It was the same before 2026122118102802.
-	- Possible cause: `trim_tail` in `shapes.rs` drops a closing quote or bracket, and doesn't know the backtick.
-	- Origin: Finding F17, seen while fixing 2026122123260640.
-	- Prereq IDs: 2026122123464004
-	- 20261221: It's in the same functions as the unmerged work on wip/dec21-1-2026122118102802, so it goes after that.
-
-- A path with Chinese or Japanese letters alone in brackets keeps its sentence period
-	- ID: 2026122123315236
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261221-233152
-	- Opened by: CC
-	- Related IDs: 2026122118102802
-	- Target version: rc.1
-	- Steps to reproduce: Print a relative path whose folder name is in Chinese, with a period after it, all in brackets, such as `(src/<name>.)`. Double-click "src".
-	- Incorrect behavior: The path is selected with the period.
-	- Expected behavior: The period is left out, as it is outside the brackets.
-	- Reproduced: 20261221 on b23, by a unit-test probe of `pair_inside`.
-	- Possible cause: The second cell of a wide character reads as a space, so `pair_inside` in `pane.rs` takes the path for a phrase.
-	- Origin: Finding F15.
-	- Actual cause: The second cell of a wide character has a space in it, and the pair rule read it as one.
-	- Actual fix: That cell is marked as the second half of a character, and left out when the text is judged. The selection now takes both halves of a wide character at its end.
-	- Swept: The path rule and the word rule already skip that cell. The bracket rule only looks for brackets.
-	- Test case: dgyt7
-	- Verified: 20261221 on b23. dgyt7 failed before the fix and passes after.
-	- Branch: dec21-1-2026122118102802
-	- Commit: 28443ec4
-	- Prereq IDs: 2026122123464004
-	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
-
-- Double-clicking a folder followed by an ellipsis selects its parent folder
-	- ID: 2026122123312649
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261221-233126
-	- Opened by: CC
-	- Related IDs: 2026122118102802
-	- Target version: rc.1
-	- Steps to reproduce: Print `see /home/u/... for` and double-click "home".
-	- Incorrect behavior: `/home/u/..` is selected, which is a different folder. Before 2026122118102802 it was `/home/u/`.
-	- Expected behavior: `/home/u/` is selected. `/home/u/..` still keeps its last segment.
-	- Reproduced: 20261221 on b23, by a probe of `span_at` before and after b7b193b1.
-	- Possible cause: `trim_tail` in `shapes.rs` drops one dot of the 3, then takes the 2 left for the parent folder.
-	- Caused by: 2026122118102802
-	- Origin: Finding F14.
-	- Actual cause: `trim_tail` took the dots off one at a time, so the last 2 of 3 read as the parent folder.
-	- Actual fix: The dots at the end are counted together. Exactly 2 after a separator are the parent folder, and any other number is dropped.
-	- Swept: The trimming for links drops every dot. The word rule leaves `foo/...` alone on purpose.
-	- Decisions:
-		- 20261221: `/home/u/...` could also be `/home/u/..` and a sentence's period. It's taken as an ellipsis.
-	- Test case: dgyt6, dgysr
-	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after.
-	- Branch: dec21-1-2026122118102802
-	- Commit: 28443ec4
-	- Prereq IDs: 2026122123464004
-	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
-
 - Cell backgrounds stay up to 2 pixels off their text after a scroll down stops
 	- ID: 2026122122473716
 	- Type: Bug
@@ -509,57 +418,24 @@ Round target: rc.1
 	- Note: The fix goes in our winit branch.
 	- Note: Finding F10.
 
-- A strip row next to a wide character is a column too wide once an overlay is wiped off it
-	- ID: 2026122119434596
+- A repaint drawn in 2 frames keeps too many rows still during a slide
+	- ID: 2026122215551997
 	- Type: Bug
 	- Status: Queued
 	- Severity: Avg
-	- Opened: 20261221-194345
+	- Opened: 20261222-155519
 	- Opened by: CC
-	- Parent ID: 2026122118102800
-	- Target version: rc.1
-	- Incorrect behavior: When a message sits right after a wide character, such as Chinese or Japanese text, the row that slides out from under it shows the text past the message one column to the right. A message with 2 rows that read alike isn't wiped off its row either, so it shows once more for part of a slide.
-	- Expected behavior: The row slides out with its text where it was, and without the message.
-	- Reproduced: 20261221, by a probe of `take_rows`. A 36-column row came back 37 wide. The 2 alike rows showed up in random gestures.
-	- Possible cause: `overlay_cols` can start a stretch on the second cell of a wide character, and the wipe turns that cell into a blank of its own. It also skips ink that the row scrolling in has too, which is all of it when 2 rows of a message match.
-	- Origin: 56501828, 20261221. Finding F2. Confirmed.
-	- Prereq IDs: 2026122120333443
-	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
-
-- A message first drawn while a slide lags by nearly the whole region isn't held
-	- ID: 2026122119434618
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261221-194346
-	- Opened by: CC
-	- Parent ID: 2026122118102800
-	- Target version: rc.1
-	- Incorrect behavior: After a fast run of notches, with the slide about a full region behind, a message drawn in a write of its own isn't held still. It's off its row or missing until the next scroll or the end of the slide.
-	- Expected behavior: The message is drawn once, on its own row.
-	- Reproduced: 20261221, in random gestures over a 26-row region. With a message of 1 or 2 rows it took a lag of 24 rows or more, in about 1 gesture in 100.
-	- Possible cause: `hold_still` leaves out the rows the slide is still bringing in, which is every row at that lag.
-	- Origin: 56501828, 20261221. Finding F3. Confirmed.
-	- Prereq IDs: 2026122120333443
-	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
-
-- A message drawn in a repaint that isn't read as a scroll moves with a slide that's still running
-	- ID: 2026122120062256
-	- Type: Bug
-	- Status: Queued
-	- Severity: Avg
-	- Opened: 20261221-200622
-	- Opened by: CC
-	- Parent ID: 2026122118102800
-	- Target version: rc.1
-	- Incorrect behavior: When a program repaints its whole screen and much of the text changes as it moves, the repaint isn't read as a scroll. If an earlier slide is still running, a message first drawn in that repaint rides along with it, a row or more off its place, until the next notch or the end of the slide.
-	- Expected behavior: The message is drawn on its own row.
-	- Reproduced: 20261221, in random gestures over text with a scrollbar and live counters. The message was off its row in about 1 gesture in 10, and in about 1 in 60 with only the scrollbar. Never over plain text. The build before this fix's retry does the same.
-	- Possible cause: `scroll_shift_signed` needs most of the changed rows to have moved whole, and rows with a counter or the scrollbar's thumb on them don't count. With no shift found, nothing that holds rows still gets to see the message.
-	- Note: Not the same as 2026122119434618, which needs a slide that's behind by nearly the whole region.
-	- Origin: Not from 56501828. The detector is older. Finding F4. Confirmed.
-	- Prereq IDs: 2026122120333443
-	- 20261221: It's in code that is only on wip/dec21-1-2026122118102800, so it waits for 2026122120333443.
+	- Related IDs: 2026122213385827, 2026122118102800
+	- Target version: rc.2
+	- Incorrect behavior: When a program repaints its whole screen for each notch and the repaint is cut in 2 frames, rows of text stay still while the rest slides. With every repaint cut, 10 to 16 rows too many stayed still on average, in windows of 24 to 50 rows.
+	- Expected behavior: Only the fixed rows stay still, however many frames a repaint takes.
+	- Reproduced: 20261222, in a replay with every repaint cut at a random row, in nearly every gesture. Not tried in a real window, and how often a program's repaint is cut there isn't known.
+	- Possible cause: The part not drawn yet looks like rows that stayed still, or like an overlay, and held rows never shrink during a slide. With the rows measured only on a slide's first step, as before 2026122118102800, it was 7 to 10 rows. The commits for 2026122119434596, 2026122119434618, and 2026122120062256 didn't change how often it happens.
+	- Origin: Finding F65. Older than the 3 commits named above, and the first-step part of it is older than 2026122118102800. Confirmed.
+	- Decisions:
+		- 20261222: Left for rc.2. The rule tried ends the slide when 3 or more held rows scroll, and lets nothing slide for a quarter second after. It only halved the fault, from about 11 rows too many to 6, and about 3 of 4 gestures still had it. It could also end a good slide when a program's footer changes height.
+		- 20261222: The first half of a repaint can't be told from a program with a tall fixed footer. A better fix may be to not draw a frame while a program is still writing. How often a repaint is cut in a real window should be measured first.
+		- 20261222: The rule tried is in `held-rows-that-scroll.patch`, beside the probes in `20261222_2026122215551035`.
 
 - The rotate test's fork check fails on the host, at about one fork per file
 	- ID: 2026121612352933
@@ -1028,6 +904,38 @@ Round target: rc.1
 		- About 160 Linux-only code paths would be left out. One known gap is a window manager's fullscreen not being seen, since the X11 monitor code is Linux-only.
 		- The installers refuse BSD now, since there's no published build.
 		- Still to decide: a plain binary or a `.pkg`.
+
+- A panel moved over lines that differ only in their numbers can slide the screen during a slide
+	- ID: 2026122219452162
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261222-194521
+	- Opened by: CC
+	- Related IDs: 2026122215551035, 2026122216541277
+	- Target version: rc.2
+	- Incorrect behavior: While a wheel scroll is still easing, a program moves a small panel to another place over lines that are all the same but for a few digits, such as a numbered list. The whole area can jump by as many rows as the panel moved, then ease back.
+	- Expected behavior: The panel shows in its new place at once.
+	- Reproduced: 20261222, in a replay, with a panel of 5 rows in a window of 24, from 8 of 342 places. Not tried in a real window.
+	- Possible cause: `rough_shift` also counts a changed row as moved text when only a few digits differ from the line it's compared with, for counters. In a numbered list, any line passes that against any other.
+	- Origin: Finding F68. The rule came in with 2026122120062256. Confirmed.
+	- Note: Best looked at together with 2026122216541277, which is about when a moved panel counts as a scroll at all.
+
+- Text beside a message goes blank in a sliding row when the lines under it read alike
+	- ID: 2026122219452121
+	- Type: Bug
+	- Status: Queued
+	- Severity: Low
+	- Opened: 20261222-194521
+	- Opened by: CC
+	- Related IDs: 2026122119434596, 2026122118102800
+	- Target version: rc.2
+	- Incorrect behavior: When a message of 2 rows sits over lines that read the same as each other, the rows that slide out from under it are blank. The text to the left and right of the message is gone along with it, until the slide ends.
+	- Expected behavior: Only the message is taken off those rows, and the text beside it slides out with them.
+	- Reproduced: 20261222, by a probe of `take_rows` with a step of 1 and 2 equal lines under the message. The same rows with lines that differ keep their text. Not tried in a real window.
+	- Possible cause: `overlay_cols` takes what reads the same in 2 frames for the message, unless the first line past the held rows has it too. Text from equal lines also reads the same in both, and that first line is a different one.
+	- Origin: Finding F66. The rule came in with 2026122119434596. Confirmed.
+	- Note: Comparing with the line the row came from would tell the text apart, but that row can have the message on it too. A fix has to keep a message whose 2 rows read alike off the strip, as dgzpr checks.
 
 - With Caps Lock on, Alt and a letter sends the small letter on a non-Latin layout, and the capital on US
 	- ID: 2026122206514187
@@ -2517,6 +2425,56 @@ Round target: rc.1
 	- Acceptance signoff:
 	- Closed: 20260930-092805
 
+- The Muffer "Jump to bottom" mouse wheel scroll bug is back
+	- ID: 2026122118102800
+	- Type: Bug
+	- Status: Closed
+	- Severity: Critical
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Related IDs: 2026101415085143
+	- Target version: rc.1
+	- Incorrect behavior: The Muffer "Jump to bottom" mouse wheel scroll bug is back.
+	- Requirements:
+		- Need to stamp this one out once and for all.
+	- Notes:
+		- Pre-next-cut.
+		- 20261221: JC: The bug looks the same as before - many repeated lines of "Jump to bottom" (etc), that disappear as smooth scrolling settles. It only manifests when scrolling up from the bottom (when the msg doesn't already appear) - and not when already mid-content, with the resting display already showing the "Jump to bottom" message.
+	- Reproduced: Yes, 20261221. A replay of wheel gestures, with the pill first drawn a moment after the scroll, showed up to 9 copies at once. The new scroll scene showed the pill's row in the moving text on every sliding frame of the build before the fix.
+	- Actual cause:
+		- A slide decided which rows to hold still on its first step. On the first notch up from the bottom, muffer scrolls before it draws the message. So there was nothing to hold yet, and every later step slid the message's row and left a copy of it behind.
+		- With the message already up, the first step saw it, which is why it was fine mid-content.
+		- It came back because the August fix only looked at the first step, and the September one only at scrolls the engine recorded. The tests for both drew the message in the same write as the scroll.
+	- Actual fix: Both kinds of scroll now use the same rules, checked on every frame with new content, scroll or not. The held rows can grow while a slide runs, and never shrink. The text rows they take over still slide out. They're always counted from the edge the region had when the slide began, and a row is only held when something covers it. A row that came along with the scroll, with a bit of it changed, is text and slides.
+	- Decisions:
+		- That muffer draws the message late is inferred from what was seen, and matches it. It wasn't recorded from a real session. If it's wrong, the message can still be caught late, on a later step.
+		- The fix also covers 3 smaller faults of the same kind. The message vanished until a scroll down settled, a late one rode the text until the next step, and turning round mid-slide could smear it.
+		- A message that first shows on a notch down still slides in with the new lines, once. Nothing tells it from new text by then, and muffer puts it up on the way back.
+		- A blank row at the edge that reads the same on the first step is still held, as before. It can't be told from a blank status row.
+		- 20261221: Both scroll paths compare cells now, so a badge of under 4 characters drawn over a line it leaves mostly readable slides with the text. It was held on the recorded path before. That's the same size that tells an overlay from text elsewhere, and a smaller one can't be told from a scrollbar.
+		- 20261221: A clock that changes 4 or more characters at once, or a scrollbar cell beside a blank line, can still be held when it's right at the edge. That added 1 or 2 rows at most over 60 notches, and it doesn't add up.
+	- Swept: Both scroll paths and the frames between them, each edge in both directions, and the paths mixed in one gesture. `repainted_edge`, `slide_bands`, `static_bands` and `vanished_range` keep their meaning, and are only called from the new shared rules. The output ease's own band (`output_band`) already grows on every step.
+	- Verified: The 3 replay tests fail with the old rules and pass with the new ones, and each new rule has a test that fails without it. About 1,900 random gestures had no stray, missing, or repeated line or message. The new scene fails on the build before the fix, and passes after it on X11 and Wayland. The other X11 scenes pass.
+	- Branch: dec22
+	- Test case: dgyhy (a late message is drawn once), dgyhz (notches down and turns), dgyj0 (no text line lost), dgyj1 to dgyj4 (each rule alone), dgyjy (a long slide doesn't hold more and more rows), dgykc (rows are counted from the slide's first edge), dgykd (text with a bit changed isn't an overlay), dgymb, dgymc, and dgzk9 (a window resized mid-slide), dgzka (the first repaint for a new size), dgzkb (a slide never goes past its strip), and scroll scene dgyj5 (`pilllate`).
+	- Progress log:
+		- 20261221: The fix makes long slides worse in a program with a scrollbar or live counters. Rows that change as they scroll are held one after another, with no limit. In 60 notches the held rows went from 8 to 25 of 34, and most of the screen stops sliding. The build before kept them as they were. dgyjy fails on it. Finding F1.
+		- 20261221: Every scroll scene passes on Wayland. `pilllate` fails there on the build before the fix. The 2 rarer faults are in 2026122119434596 and 2026122119434618.
+		- 20261221: Finding F1 is fixed. Each step had looked on from the rows already held, and took any row that didn't match for an overlay, so every step could add one. Counting from the slide's first edge ends that, and comparing cells keeps scrollbars and counters sliding. In dgyjy the held rows now stay at the first step's count over a repainted scrollbar, and under a quarter of the region in the rest.
+		- 20261221: Verified: dgyjy fails before this change and passes after. dgykc and dgykd each fail with the part they guard broken. Over 320 random gestures on plain text, there wasn't any stray, missing, or repeated line or message. All 15 X11 scroll scenes pass, and pilllate, less, pill, nano, muffer and vim pass on Wayland.
+		- 20261221: The 2 rarer faults stay open, since this doesn't settle either. A third, older one is in 2026122120062256.
+		- 20261221: Resizing the window during a slide breaks it. Rows are now counted from the region the slide began with, and that isn't updated for the new height. In a taller window every row past the old bottom is held, and lines are drawn twice. In a 24-row window made taller, the held rows at the bottom went from 4 to 34, and the build before the fix kept 4. In a shorter one a late message isn't held, and rides the text as in the report above. It lasts until the slide ends. dgymb and dgymc fail on it. Finding F5.
+		- 20261221: Everything else checked passes. Long gestures over scrollbars and counters don't pile up held rows. A message of 4 or more characters stayed on its row in every notch up over plain text. The 9 Wayland scenes that were left pass too, so all 15 have now passed there.
+		- 20261221: The retry failed its check too, on a resize in the middle of a slide, so nothing from it was merged. The work is on wip/dec21-1-2026122118102800, and what's left is in 2026122120333443.
+		- 20261222: The resize is fixed too, in 2026122120333443. It ends the slide, so the edge the rows are counted from is never an old one. Finding F5.
+		- 20261222: The work on this item is done and checked. It stays open for 2026122215551997, which is left for rc.2. The other 6 rarer cases, 2026122119434596, 2026122119434618, 2026122120062256, 2026122213385827, 2026122214205996, and 2026122215551035, are Done.
+		- 20261222: With those 3 in, all 15 scroll scenes pass on X11 and on Wayland. In a real window resized over and over, none of 374 sliding frames went past the strip or held a wrong row.
+		- 20261222: Closed. 2026122215551997 was a child, and is only related now, since it's a rarer case left for rc.2.
+	- Prereq IDs: 2026122120333443
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: every scroll scene and replay test for the late message passes, and a real window resized over and over shows no wrong row
+	- Closed: 20261222-165715
+
 - Windows out of sight keep their GPU memory, and take it back whenever their shell prints
 	- ID: 2026120815261697
 	- Type: Bug
@@ -2658,6 +2616,154 @@ Round target: rc.1
 	- Test case: `a_hidden_window_that_cannot_draw_is_shown_anyway` (ddc9r), seen failing without the fix. The memory side doesn't have a unit test, since it needs a GPU.
 	- Closed: 20261001-155746
 	- Closed reason: Done
+
+- Double-click cuts a quoted path at a period and a space in a folder name
+	- ID: 2026122123464004
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-234640
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Progress log:
+		- 20261221: The work on 2026122118102802 and 3 small bugs beside it is on wip/dec21-1-2026122118102802 (6fc12979), not merged. It got 2 tries this round, and both failed their check.
+		- Try 1 (b7b193b1) cut paths with a period before a space in a folder name, such as /music/Dr. Dre/2001/a.mp3 (test dgyt2).
+		- Try 2 (28443ec4) fixed those, but '/srv/St. John Smith/a' in quotes is still cut at /srv/St, and it was picked whole before (test dgytg, failing). name_goes_on in shapes.rs uses the opening quote only when the closing quote comes before the separator.
+		- Next: skip the period check while the path's own quote is still open. All 20 shapes tests passed with that as a trial. Also look again at unquoted numbered folders, such as /docs/1. Getting started/a.md, which are cut by a recorded decision.
+		- 20261222: A path right after a quote or a backtick is now taken up to the mark that closes it, before the space rules are asked. The space rules only see paths that aren't in quotes.
+		- 20261222: Checked, and it passes. Over 670,000 lines of docs, logs, code, and git output, 1,653 differ from before. About 140 of the changed picks were read. The new pick was the better one, apart from quoted commands and sentences that start with a path, which Decisions covers, and the rare case in 2026122217251276. 2026122217251298 is rare too. dgzvj is new, and checks common text through every double-click rule.
+	- Reproduced: 20261222 on b23, by test, with the earlier work applied to dec22-1.
+	- Actual cause: One function asked about quotes, the next path, and the next sentence at each space. It used the opening quote only when the closing one came before the next separator, so any other quoted name went through the sentence rule.
+	- Actual fix: `closing_quote` in `shapes.rs` finds where the path's own quotes close, and the path is all of what's between them, less a line number and end punctuation. It doesn't apply when the quotes don't close, or when another path, a double space, a symbol, another quoted name, an option such as `--norc`, or a colon and a space come first. The older rules decide then.
+	- Swept: `path_end` is the only place that crosses a space, and `span_at` is only called for the double-click. Links have their own trimming, which stops at a quote or a backtick already.
+	- Decisions:
+		- 20261222: Quoted text that starts with a path is taken whole. So `"/usr/bin/env bash"` gives both words, where it gave the first before. It can't be told from `"/srv/my dir"`, and shells quote names because of their spaces. `"/bin/bash --norc"` still gives `/bin/bash`. If it's wrong, a quoted name with a space in its last part is cut again.
+		- 20261222: A colon and a space in the quotes turn the rule off, which wasn't in the plan. Without it, `'/bin/x: not found'` was taken with the message. It costs a quoted name such as `'/srv/Notes: 2026'`, which is cut at the colon as before. If it's wrong, the fix is to remove one condition.
+		- 20261222: `"/etc/hosts."` still loses its period, as 2026122118102802 asks.
+		- 20261222: `sh -c 'cat /etc/hosts' then a/b` still runs on, as before. The `'` there looks the same as in `Users' Guide/a`.
+		- 20261222: Numbered folders without quotes, such as `/docs/1. Getting started/a.md`, are still cut, as decided on 2026122118102802.
+	- Test case: dgytg, dgztz, dgzvj
+	- Verified: 20261222 on b23. Both tests failed before the fix and pass after. The quick gate passed. Over 22,048 made-up paths, no quoted one that was taken whole before is cut now. 1,560 lines with an unquoted one are, all from the recorded period and `$` rules.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Caused by: 2026122118102802
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+
+- Double-clicking a path takes in the path after it
+	- ID: 2026122123260640
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-232606
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print `cp /etc/hosts /tmp/x` and double-click "hosts".
+	- Incorrect behavior: `/etc/hosts /tmp/x` is selected. In `/etc/hosts and /etc/passwd` the whole text is.
+	- Expected behavior: Only `/etc/hosts` is selected.
+	- Reproduced: 20261221 on b23, by a unit-test probe of `span_at` for both lines.
+	- Possible cause: `separator_within_reach` in `shapes.rs` crosses a space when any separator follows within 40 characters, even one that starts a path of its own. The check for that is only made after a period today.
+	- Origin: Finding F12, seen while fixing 2026122118102802.
+	- Actual cause: A space was taken as part of a folder name whenever a separator came up within 40 characters, whatever that separator belonged to.
+	- Actual fix: The separator doesn't count when a path, a URL, or a lone slash starts before it. `name_goes_on` in `shapes.rs` decides this together with the period.
+	- Swept: The one place that crosses a space. The word and pair rules never do. URLs stop at a space already.
+	- Decisions:
+		- 20261221: `./x`, `../x`, `$HOME/x`, and `nas:/x` count as a new path too, though a double-click doesn't know them as patterns. A folder such as `Big $ales` is now cut before the `$`. If that's wrong, the fix is to remove one line.
+		- 20261221: A relative path after a path, as in `cp /etc/hosts src/x`, is still taken in. It can't be told from a folder name with a space.
+		- 20261221: In `"/srv/my dir" /tmp/x` the space is still part of the name, since the closing quote comes first.
+		- 20261222: In quotes, `Big $ales` is taken whole again, per 2026122123464004.
+	- Test case: dgyt6, dgztz
+	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after. Old and new picks were compared over 169,000 lines of docs, code, and command output. The one name cut wrongly, a folder ending in a quote, was fixed and is in dgyt6.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. dgztz checks 2 paths in the same quotes too. Its tests pass. The quick gate passed.
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+	- Verified: 20261222: Checked again. dgyt6 and dgztz fail on the code from before and pass now.
+
+- Holding a late overlay during a slide breaks when the window is resized mid-slide
+	- ID: 2026122120333443
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-203334
+	- Opened by: CC
+	- Related IDs: 2026122118102800
+	- Target version: rc.1
+	- Progress log:
+		- 20261221: The work so far on 2026122118102800 is on wip/dec21-1-2026122118102800 (3055150a), not merged. It got 2 tries this round, and both failed their check.
+		- Try 1 (56501828) added held rows on every step, so a long slide over changing rows stopped most of the screen from sliding (test dgyjy).
+		- Try 2 (95156b89) fixed that by counting held rows from the edge the region had when the slide began. A resize mid-slide clears the strip but leaves that edge at the old height, so too many rows are held in a taller window, and a late message rides the text in a shorter one (tests dgymb and dgymc, both failing).
+		- Next: when strip.dir is 0, take the edges from the held rows, (held.0, lines - held.1), in build as well as the replay. That passed all 15 replay tests when tried in the replay alone. Then check it in the real binary with a resize in the middle of a slide.
+		- 20261222: The wip branch's work is on dec22-1 now, with the resize fixed. The step above wasn't enough by itself, per Decisions.
+		- 20261222: All 15 X11 scroll scenes pass, pilllate included, and so does the quick run. On Wayland, pilllate, muffer, pill, and nano pass. The resize in a real window was only tried on X11.
+		- 20261222: The check failed on a scroll the engine records, which is how a program that scrolls a region shows up. The first draw for a new size still slides when it has such a scroll in it, though Decisions says it shows at once. The message is then drawn twice, for a whole gesture when the window grew by 2 rows. When the program scrolls once for the old size first, a taller window keeps up to 21 rows still at the bottom instead of 5. dgzmg fails on it. Finding F59.
+		- 20261222: In a real window resized over and over, 39 of 118 sliding frames held the wrong rows, and 6 of 91 with small resizes. The build before this fix does it too, so it isn't new. With recorded scrolls also left out of that first draw, there were none, and dgzmg and the other pane tests passed.
+		- 20261222: Everything else checked passes, apart from a redraw that takes 2 frames, which is in 2026122213385827. Each of the 3 parts of the fix fails a test when taken out. The first notch after a resize and a screen swap slides in a real window, and doesn't without the line that forgets the resize there.
+		- 20261222: Finding F59 is fixed. The first try took a recorded scroll as exact, so only the comparing path asked about the resize. The record is exact, but the rows it's held against are the ones the resize moved. The same check turned up one more case: a window dragged away and back between 2 frames slid by itself, finding F61.
+		- 20261222: dgzmg and dgzmn fail before this change and pass after. In a real window resized over and over, none of 202 sliding frames of a repainted transcript held a wrong row or went past the strip. With a scrolled region it was none of 302, and none of 486 with small resizes.
+		- 20261222: Checked again, and it passes. dgzmg and dgzmn fail without the last change. A program that ignores the resize slides again from its second notch, on both screens, which dgznt now pins. In a real window, with a program that redraws as soon as it's told, 3 runs had no wrong row held in 2,979 sliding frames, and none went past the strip. A run before those had 5 wrong of 156, from the 2 cases below.
+		- 20261222: Two rarer cases are left. When a status line ticks between the resize and the redraw, the redraw still slides, in a taller window too, and the message is drawn twice. A program that waits 0.1 s to redraw did it after most resizes, in 138 of 1,068 sliding frames, against 171 of 1,384 on dev. That has the cause given in 2026122213385827. The other is 2026122214205996.
+	- Caused by: 2026122118102800
+	- Reproduced: Yes, 20261221, by dgymb and dgymc, and 20261222 in a real window resized over and over while a repainted transcript slid. Of 658 sliding frames, 491 had slid further than there were rows to show, and 318 held the wrong rows.
+	- Actual cause:
+		- A resize emptied the strip of rows that slide out, and left the slide running. The slide then counted its held rows from an edge at the old height. Two more faults showed up with it. A repainted scroll could slide further than the strip has rows, which left blank rows. And the first repaint after a resize was compared with the old text where the resize had moved it, so it could read as a scroll or hold rows past the old bottom.
+	- Actual fix: A resize ends the slide, and the next notch measures its rows afresh. A slide never goes further than its strip has rows. Nothing slides until a program has drawn for the new size, whether it repaints or scrolls a region. Both kinds of scroll now get that answer from one place, `what_moved`.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Test case: dgymb and dgymc (taller and shorter), dgzk9 (only the header, footer and message are held after any resize), dgzka (the first repaint for a new size isn't a scroll), dgzmg (nor is a recorded scroll in it), dgzmn (a window dragged away and back between frames doesn't slide), dgzkb (a slide never goes past its strip), dgznt (only the first notch after a resize shows at once in a program that ignores it).
+	- Swept: Every place that clears the strip: the screen swap, the clear inside tmux, and the resize now go through `end_slide`. A turn in `push_step` already starts over. Both calls of `app_scroll` are capped by the strip. Everything that calls `relayout` already emptied the strip. Both starts of a slide, in the build and in its replay, now go through `what_moved`.
+	- Verified: The 5 tests pass, and each of the 3 parts taken out in turn fails at least one of them. In the same real window, none of 168 sliding frames went past the strip or held a wrong row. 1,180 gestures, most of them resized, had no gap, repeated line, or message off its row, with the ease set to start 0, 1, or 3 lines out.
+	- Decisions:
+		- 20261222: The edges aren't taken from the held rows, as first planned. That passed dgymb and dgymc, but every resize still left blank rows in the gap.
+		- 20261222: Text jumps to its place on a resize rather than easing. The window is changing anyway, and the gap was blank before.
+		- 20261222: A scroll in the same frame as the first repaint after a resize shows at once. So does the first scroll in a program that ignores the resize, or whose repaint changes nothing. Easing those would need a way to tell a scroll from the resize's own move of the text.
+		- 20261222: An assert in the helper of dgymb and dgymc wanted the slide still running after the resize. It now wants it running before the resize, since a resize ends it. They also check for blank rows.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and a real window agrees.
+	- Closed: 20261222-142120
+	- Closed reason: Done
+
+- URL and file-path selection includes an ending '.'
+	- ID: 2026122118102802
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261221-181028
+	- Opened by: JC
+	- Target version: rc.1
+	- Expected behavior: URL and file-path selection doesn't include an ending '.'. Files and URLs usually don't end with that, and is more often a sentence period for a sentence that ends with a URL or path.
+	- Notes:
+		- Pre-next-cut.
+	- Reproduced: 20261221 on b23, by test. A rooted path and a URL with a scheme already lost the period. A relative path, a bare file name, and a host with no scheme kept it. A rooted path also ran on past a sentence's period when another path came within 40 characters.
+	- Actual cause:
+		- Only rooted paths, remotes, and URLs with a scheme are recognized as patterns. The rest is picked as a plain word, and a period isn't a word separator. Separately, the rule for spaces in folder names didn't look at a period before the space.
+	- Actual fix: A word with a path separator or an inner dot loses one trailing period, also when it's alone in a pair. A period and a space end a path, unless the next word goes on with the folder name. A last `..` now stays on a path.
+	- Swept: Links (hover, Ctrl+click, Copy link) already trim. Every copy route reads the same selection. A triple-click takes the line on purpose. Tab rename and dialog boxes select plain words in `textedit.rs` and are left alone.
+	- Test case: dgysq, dgysr, dgyss, dgyst, dgysv, dgyt2, dgytg
+	- Verified: 20261221 on b23. The first 5 tests failed with the `shapes.rs` changes turned off and pass with them on. dgyt2 failed on b7b193b1 and passes now.
+	- Branch: dec22
+	- Decisions:
+		- 20261221: Plain words keep their period, and so does a file name without a dot, such as `Makefile.`, since it can't be told from a word.
+		- 20261221: A period and a space are inside a folder name when the first word after them runs up to a separator, as in `/music/Dr. Dre/a.mp3`. With more words in between, as in `/srv/St. John Smith/a`, a path with forward slashes is cut at the period, since a sentence is more likely. With backslashes it isn't. If that's wrong, the fix is to remove one condition.
+		- 20261221: A double-click then a drag from such a word extends by cell rather than by word, as it does for other paths.
+		- 20261222: The rule for a period and a space is only for paths without quotes now. A path in quotes ends where they close, per 2026122123464004.
+	- Commit: 77c467e2
+	- Related IDs: 2026122123260640
+	- Note: 20261221: The first fix (b7b193b1) cut `/music/Dr. Dre/a.mp3` and `C:/Acme Inc. Tools/a.exe` at the period, finding F13. They are whole again.
+	- Note: 20261221: A path in quotes is still cut at a period and a space when more words follow, as in `'/srv/St. John Smith/a'`. It was whole before this fix. Finding F18, and dgytg fails on it.
+	- Prereq IDs: 2026122123464004
+	- 20261221: The retry failed its check too, on quoted paths, so nothing from it was merged. The work is on wip/dec21-1-2026122118102802, and what's left is in 2026122123464004.
+	- Note: 20261222: The work is now on dec22-1-2026122123464004, with the quoted paths of F18 fixed in 3916d80d. All 7 tests pass. The quick gate passed.
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+	- Verified: 20261222: Checked again with the quoted paths fixed. With the period rules taken out, dgysq, dgysr, dgyss, dgyst, and dgysv fail, and all 7 pass now. dgzvj checks it in common text too. Links are unchanged.
 
 - The Find window test's hotkey checks fail in the container
 	- ID: 2026122208583950
@@ -4081,6 +4187,34 @@ Round target: rc.1
 	- Test case: engine harness (dd5nn), the dogfood copy and its start-of-run check. It was seen to fail with the fail paths taken out.
 	- Acceptance signoff: Self-closed: the engine harness tests each fail path, and the script lints and the scripts quick run pass. `cicd-win.ps1` was linted and parsed here, but wasn't run on a Windows box.
 	- Closed: 20261105-144000
+	- Closed reason: Done
+
+- Powerline prompt colors: the path block in x9ps1-git's dark pastel blue, with colors that go with it
+	- ID: 2026122214263176
+	- Type: Enhancement
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261222-142631
+	- Opened by: JC
+	- Related IDs: 2026122210501101, 2026122210501102, 2026122210501103
+	- Target version: rc.1
+	- Requirements:
+		- Powerline-style prompt backgrounds use the same darkish pastel blue for the path as x9ps1-git, possibly even slightly darker.
+		- Colors should be complementary and/or compatible.
+		- Update x9ps1-git as well.
+		- For future changes, keep the default theme's dark mode powerline-style path colors synced with x9ps1-git, except its per-host colors. Don't change the number of color options in x9ps1-git over what it has now.
+	- Decisions:
+		- 20261222: The path is a slightly darker blue than before, 56;88;134 in place of 64;98;146. The time is slate, the host teal, the repo purple, a clean branch green, and a dirty one red.
+		- 20261222: All of these are fixed colors now, with fixed white or black text, as the path's already was. The theme's own purple, blue, and red had a contrast under 3 with white text. If it's wrong, only these values change back.
+		- 20261222: The host block's default blue became teal, so it doesn't blend into the path. A color given to a host by name is as it was.
+		- 20261222: Neither prompt has a color for ssh, root, or a failed command, and none was added. Root shows as `#`.
+	- Swept: The 3 copies of the PowerShell and bash colors, and `shell-integration.md`. No other file has the old path color.
+	- Verified: 20261222 on b23 in a window, in bash and PowerShell 7.6, in the default dark and light themes. Each block's text has a contrast of at least 6.4. Windows PowerShell 5.1 wasn't run.
+	- Branch: dec22
+	- Commit: 77c467e2, and 9f1381b in x9ps1-git
+	- Test case: dgzz4, dgzfn
+	- Acceptance signoff: Self-closed: looked at before and after in a real window, and the test fails when 2 colors are swapped.
+	- Closed: 20261222-191947
 	- Closed reason: Done
 
 - Automatic text color: dimmer regular text on dark backgrounds
@@ -5678,6 +5812,296 @@ Round target: rc.1
 	- Test case: None for the figures, which are a measurement. `SILK_MEMDBG` is tested by `each_debug_switch_reads_its_own_variable` (ddf59). Its stored row count is pinned by `the_memory_count_covers_every_stored_row` (ddgtx), which was seen to fail with the stored rows left out.
 	- Acceptance signoff: Self-closed: the numbers are in the design doc and nothing is left to judge.
 	- Closed: 20261004-194634
+	- Closed reason: Done
+
+- Double-clicking a path in backticks takes the closing backtick
+	- ID: 2026122123371454
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-233714
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print the path `/etc/hosts` with a backtick on each side, and double-click "hosts".
+	- Incorrect behavior: The closing backtick is selected with the path.
+	- Expected behavior: Only the path is selected, as with quotes.
+	- Reproduced: 20261221 on b23, by a probe of `span_at`. It was the same before 2026122118102802.
+	- Possible cause: `trim_tail` in `shapes.rs` drops a closing quote or bracket, and doesn't know the backtick.
+	- Origin: Finding F17, seen while fixing 2026122123260640.
+	- Prereq IDs: 2026122123464004
+	- 20261221: It's in the same functions as the unmerged work on wip/dec21-1-2026122118102802, so it goes after that.
+	- Actual cause: `trim_tail` drops a closing quote or bracket at the end of a path, and didn't know the backtick.
+	- Actual fix: `trim_tail` treats a backtick like `'`, and a path in its own backticks ends where they close. A backtick that closes at the end of a word, as in `cat /etc/hosts` in backticks, ends the path too.
+	- Swept: The other rules that look for a quote. Links stop at a backtick already, and the pair rule has it in `selection.pairs`.
+	- Decisions:
+		- 20261222: A backtick doesn't end every path, as `"` does, since that would cut names that have one inside.
+	- Test case: dgztz
+	- Verified: 20261222 on b23. dgztz failed before the fix and passes after. The quick gate passed.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+	- Verified: 20261222: Checked again. dgztz fails on the code from before and passes now.
+
+- A path with Chinese or Japanese letters alone in brackets keeps its sentence period
+	- ID: 2026122123315236
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-233152
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print a relative path whose folder name is in Chinese, with a period after it, all in brackets, such as `(src/<name>.)`. Double-click "src".
+	- Incorrect behavior: The path is selected with the period.
+	- Expected behavior: The period is left out, as it is outside the brackets.
+	- Reproduced: 20261221 on b23, by a unit-test probe of `pair_inside`.
+	- Possible cause: The second cell of a wide character reads as a space, so `pair_inside` in `pane.rs` takes the path for a phrase.
+	- Origin: Finding F15.
+	- Actual cause: The second cell of a wide character has a space in it, and the pair rule read it as one.
+	- Actual fix: That cell is marked as the second half of a character, and left out when the text is judged. The selection now takes both halves of a wide character at its end.
+	- Swept: The path rule and the word rule already skip that cell. The bracket rule only looks for brackets.
+	- Test case: dgyt7
+	- Verified: 20261221 on b23. dgyt7 failed before the fix and passes after.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. Its tests pass. The quick gate passed.
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+	- Verified: 20261222: Checked again. dgyt7 fails with only the wide character part taken out, and passes now.
+
+- Double-clicking a folder followed by an ellipsis selects its parent folder
+	- ID: 2026122123312649
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-233126
+	- Opened by: CC
+	- Related IDs: 2026122118102802
+	- Target version: rc.1
+	- Steps to reproduce: Print `see /home/u/... for` and double-click "home".
+	- Incorrect behavior: `/home/u/..` is selected, which is a different folder. Before 2026122118102802 it was `/home/u/`.
+	- Expected behavior: `/home/u/` is selected. `/home/u/..` still keeps its last segment.
+	- Reproduced: 20261221 on b23, by a probe of `span_at` before and after b7b193b1.
+	- Possible cause: `trim_tail` in `shapes.rs` drops one dot of the 3, then takes the 2 left for the parent folder.
+	- Caused by: 2026122118102802
+	- Origin: Finding F14.
+	- Actual cause: `trim_tail` took the dots off one at a time, so the last 2 of 3 read as the parent folder.
+	- Actual fix: The dots at the end are counted together. Exactly 2 after a separator are the parent folder, and any other number is dropped.
+	- Swept: The trimming for links drops every dot. The word rule leaves `foo/...` alone on purpose.
+	- Decisions:
+		- 20261221: `/home/u/...` could also be `/home/u/..` and a sentence's period. It's taken as an ellipsis.
+	- Test case: dgyt6, dgysr
+	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Prereq IDs: 2026122123464004
+	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
+	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. Its tests pass. The quick gate passed.
+	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
+	- Closed: 20261222-172523
+	- Closed reason: Done
+	- Verified: 20261222: Checked again. dgyt6 and dgysr fail on the code from before and pass now.
+
+- A strip row next to a wide character is a column too wide once an overlay is wiped off it
+	- ID: 2026122119434596
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-194345
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Target version: rc.1
+	- Incorrect behavior: When a message sits right after a wide character, such as Chinese or Japanese text, the row that slides out from under it shows the text past the message one column to the right. A message with 2 rows that read alike isn't wiped off its row either, so it shows once more for part of a slide.
+	- Expected behavior: The row slides out with its text where it was, and without the message.
+	- Reproduced: 20261221, by a probe of `take_rows`. A 36-column row came back 37 wide. The 2 alike rows showed up in random gestures.
+	- Possible cause: `overlay_cols` can start a stretch on the second cell of a wide character, and the wipe turns that cell into a blank of its own. It also skips ink that the row scrolling in has too, which is all of it when 2 rows of a message match.
+	- Origin: 56501828, 20261221. Finding F2. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261222: The scroll work this builds on is on dec22-1 now, so it doesn't wait for anything.
+	- Actual cause:
+		- As above for the width. Both halves of a wide character were compared by themselves, and the second half reads the same under any character.
+		- The 2 alike rows were a wider fault than the wipe. A step of 1 puts the text from under one row of the message under the other, so the message's last row reads as if it had scrolled there. Then neither row was held, from the first step of a slide on.
+	- Actual fix: The second half of a wide character goes with the first, at both ends of what's wiped. Text beside the message that the lines around it share is left alone. The strip tells a message from text by the first line past the held rows. And when the row at the edge seems to have scrolled, the count of held rows looks further in, and starts at the edge if the rows before that one show the same message.
+	- Decisions:
+		- 20261222: The rows further in only count when they show the same message in the same columns. Lines of text that read alike still slide.
+		- 20261222: A blank line past the held rows is skipped, since it says nothing about the text. Without that, the start of a line was wiped along with the message.
+	- Swept: Both edges, in both directions, on both scroll paths and from the first step on (`overlay_edge`). `hold_still` compares a row with itself, so alike rows don't fool it. Both users of `overlay_cols` in `came_along` compare whole rows and are unchanged. All 3 calls of `take_rows`, and the same 3 in the replay, pass the held rows.
+	- Verified: Of 4,800 random gestures over wide text, 96 left a row too wide before, and none do now. With 2 alike rows and steps of 1, the message was doubled in 550 of 24,000 gestures over all kinds of text, and now in 1. The tests fail with each part of the fix taken out.
+		- 20261222: Checked again, in 12,000 other random gestures over 5 kinds of text. A row was too wide in 41 before and in none now, and a message with 2 alike rows was off its place in 283 before and in 4 now. dgzpp, dgzpq, and dgzpr each fail with a part of the fix taken out, 6 parts in all.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Test case: dgzpp (2 alike rows, in a replay, resized mid-slide too), dgzpq (the width), dgzpr (both rows wiped and held).
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
+	- Closed: 20261222-155653
+	- Closed reason: Done
+
+- A message first drawn while a slide lags by nearly the whole region isn't held
+	- ID: 2026122119434618
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-194346
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Target version: rc.1
+	- Incorrect behavior: After a fast run of notches, with the slide about a full region behind, a message drawn in a write of its own isn't held still. It's off its row or missing until the next scroll or the end of the slide.
+	- Expected behavior: The message is drawn once, on its own row.
+	- Reproduced: 20261221, in random gestures over a 26-row region. With a message of 1 or 2 rows it took a lag of 24 rows or more, in about 1 gesture in 100.
+	- Possible cause: `hold_still` leaves out the rows the slide is still bringing in, which is every row at that lag.
+	- Origin: 56501828, 20261221. Finding F3. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261222: The scroll work this builds on is on dec22-1 now, so it doesn't wait for anything.
+	- Actual cause: As above. A program can draw a new row late, and holding that row makes it pop in, so no row that was still sliding in could be held. At that lag it's all of them.
+	- Actual fix: Only a row that was blank is left out. One that had text was already drawn, so what covers it is a message, whatever the lag. A blank row under the same message is held with it.
+	- Decisions:
+		- 20261222: A message that covers only blank lines at that lag still waits for the next scroll. It can't be told from a line drawn late. It's what is left of this fault, in about 1 random gesture in 2,000.
+		- 20261222: dgyj2 had the old rule in its last assert, that no change is held at a lag of the whole region. It took a row of text and wanted (0, 0). It takes a blank row now and still wants (0, 0), and new asserts want the row of text held, (0, 1).
+	- Swept: `hold_still` is the only rule that looks at the lag. It works the same for a repaint and a recorded scroll, and at both edges.
+	- Verified: Over plain and wide text and a scrollbar, the message was off its row at such a lag in about 400 of 14,400 random gestures before, and in 8 now. The tests fail without the fix, and dgyj2 also fails with no limit at all.
+		- 20261222: Checked again, in 7,200 other random gestures over plain and wide text and a scrollbar. The message was off its row at such a lag in 205 before and in 2 now. dgzps and dgyj2 fail with the old rule, and dgyj2 with no limit.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Test case: dgzps (a replay, resized mid-slide too), dgyj2 (the rule alone).
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
+	- Closed: 20261222-155653
+	- Closed reason: Done
+
+- A message drawn in a repaint that isn't read as a scroll moves with a slide that's still running
+	- ID: 2026122120062256
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261221-200622
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Target version: rc.1
+	- Incorrect behavior: When a program repaints its whole screen and much of the text changes as it moves, the repaint isn't read as a scroll. If an earlier slide is still running, a message first drawn in that repaint rides along with it, a row or more off its place, until the next notch or the end of the slide.
+	- Expected behavior: The message is drawn on its own row.
+	- Reproduced: 20261221, in random gestures over text with a scrollbar and live counters. The message was off its row in about 1 gesture in 10, and in about 1 in 60 with only the scrollbar. Never over plain text. The build before this fix's retry does the same.
+	- Possible cause: `scroll_shift_signed` needs most of the changed rows to have moved whole, and rows with a counter or the scrollbar's thumb on them don't count. With no shift found, nothing that holds rows still gets to see the message.
+	- Note: Not the same as 2026122119434618, which needs a slide that's behind by nearly the whole region.
+	- Origin: Not from 56501828. The detector is older. Finding F4. Confirmed.
+	- Prereq IDs: 2026122120333443
+	- 20261222: The scroll work this builds on is on dec22-1 now, so it doesn't wait for anything.
+	- Actual cause: As above.
+	- Actual fix: While a slide runs, a repaint that doesn't read as a scroll gets a second look, `rough_shift`. The rows that did move whole pick the shift, at least 3 of them. Rows with only a bit changed then count too, and together they have to explain two thirds of what changed. Such a repaint now slides on with the rest, and its message is held by the usual rules.
+	- Decisions:
+		- 20261222: It never starts a slide, only goes on with one. A looser match at rest could slide a screen that only changed in place.
+		- 20261222: It looks both ways, not only the way the slide is going as first planned. A notch back in the middle of a slide had the same fault, in about 1 in 20 of those gestures.
+		- 20261222: A counter that changes 4 or more characters at once is still taken for a message, as decided on 2026122118102800. So a repaint where a third of the lines go from 97s to 104s isn't read. That and a small window full of counters are most of what is left, in about 1 random gesture in 500.
+	- Swept: The build and its replay both get their shift from `StepRows::shift` now, and nothing else reads one mid-slide. `what_moved` still rules out the first draw for a new size before it.
+	- Verified: Over text with live counters, with and without a scrollbar, the message was off its row in about 1,000 of 9,600 random gestures before, and in 19 now. The tests fail without the fix. dgyjy, which limits the held rows in a long slide, still passes.
+		- 20261222: Checked again, in 4,800 other random gestures over live counters. The message was off its row in 331 before and in 5 now. dgzpt and dgzpv fail without the second look, and dgzpv also when it looks only one way or asks for no share of the rows. The look takes about 0.06 ms in a pane of 50 rows and 0.5 ms in one of 200 by 500, only on a frame that needs it.
+		- 20261222: Popups over text, lines that tick in place, and jumps to another page in man pages almost never slide by it. A block of 3 or more rows that moves as a whole does, which is in 2026122215551035.
+	- Branch: dec22
+	- Commit: 77c467e2
+	- Test case: dgzpt (a replay, turning round and resized mid-slide too), dgzpv (what counts as a shift).
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
+	- Closed: 20261222-155653
+	- Closed reason: Done
+
+- A program that takes 2 frames to redraw after a window is made shorter can slide
+	- ID: 2026122213385827
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-133858
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Prereq IDs: 2026122120333443
+	- Related IDs: 2026122120333443
+	- Target version: rc.1
+	- Incorrect behavior: When a full-screen program's redraw for a shorter window is drawn in 2 frames, the second one reads as a scroll by the rows lost. The same happens when the program scrolls once for the old size before it redraws. Too many rows at the top then stay still until the slide ends. From 36 rows to 34, 17 were held where 2 are fixed.
+	- Expected behavior: The redraw shows in place, however many frames it takes, and only the fixed rows are held from the next notch on.
+	- Reproduced: 20261222, in a replay, from 36 rows to 34 with the redraw cut in half, and from 50 to 34 and 36 to 34 with a scroll for the old size first. Not tried in a real window. A taller window didn't do it.
+	- Possible cause: `redrawn_for_size` forgets the resize at the first frame that differs, so the rest of the redraw is compared with text the resize moved.
+	- Origin: Finding F60. The detector is older than 2026122120333443, which covers a redraw drawn in one frame. Confirmed.
+	- Actual cause:
+		- As above. The first change after a resize ended the wait for the redraw, whatever it was. That could be a tick, a scroll for the old size, or half the redraw.
+	- Actual fix: Nothing slides for the first quarter second after a resize, nor before the program has drawn for the new size.
+	- Swept: Both kinds of scroll and the screen swap ask `redrawn_for_size`, and nothing else reads `Pane::reflowed`.
+	- Verified: 20261222, in a real window resized over and over. With a program that waits 0.1 s to redraw and ticks meanwhile, 467 of 1,066 sliding frames held the wrong rows before, and none of 1,078 do now. The 3 other programs tried had none in 1,235.
+		- 20261222: Checked again, and it passes. dgzsa and dgzmg fail with no wait, and dgznt when the wait doesn't ask whether the program has drawn. In a real window, 7 runs with 3 programs had no wrong row held in 2,920 sliding frames. A program whose redraw comes 0.25 s or more after the resize, cut in 2 frames or with ticks before it, still slides, as decided below.
+	- Branch: dec22
+	- Test case: dgzsa (a tick, a scroll or 2, or half the redraw first, taller and shorter), dgzmg (now with the shorter windows it had to skip).
+	- Decisions:
+		- 20261222: A quarter second covers a program that waits a little to redraw. One that takes longer, and ticks or draws half of it first, can still slide with the wrong rows held for that gesture. A longer wait would show more notches at once after a resize.
+		- 20261222: Notches in that quarter second show at once. Before, it was only the first change.
+		- 20261222: dgymb, dgymc, dgzk9, dgzka, dgzmg, dgznt, dgzpp, dgzps, and dgzpt now let that time pass after a resize before they expect a slide. Their asserts are the same.
+	- Commit: 77c467e2
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and a real window agrees.
+	- Closed: 20261222-163421
+	- Closed reason: Done
+	- 20261222: A taller window does it too, when the program writes anything else between the resize and its redraw, such as a ticking status line (F62). The message can then show twice. In a real window whose program waits 0.1 s to redraw, 138 of 1,068 sliding frames were wrong.
+
+- A scroll for the old size right after a resize keeps the next slide to the old rows
+	- ID: 2026122214205996
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-142059
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Prereq IDs: 2026122120333443
+	- Related IDs: 2026122120333443, 2026122213385827
+	- Target version: rc.1
+	- Incorrect behavior: When a window is made taller and a program scrolls a region once more for the old size, then redraws for the new size and scrolls again in the same write, the rows past the old bottom stay still for the whole gesture. From 34 rows to 50, 20 rows were held at the bottom where 5 are fixed. From 34 to 36 it was 6.
+	- Expected behavior: The next slide moves the whole region the program scrolls.
+	- Reproduced: 20261222, in a replay, by 1 and 3 rows, both ways. In a real window it held 3 of 156 sliding frames in one run on a busy box, and none of 2,979 in the 3 runs after it. The program there redraws as soon as it's told of the new size.
+	- Possible cause: The engine's record is only drained after a scroll that was kept from sliding, which leaves its region open. The next scroll the same way is then narrowed to the rows both share. Clearing the record there gave the right rows held at the bottom in the replay, for 34 rows to 50 and one old scroll. What's left after that is 2026122213385827.
+	- Sweep: The other scrolls that are recorded and then turned down, for making room or for not being visible.
+	- Origin: Finding F63. The drain is older than 2026122120333443, which keeps such a scroll from sliding but not from leaving its region behind. Confirmed.
+	- Actual cause:
+		- As above. A recorded scroll that didn't slide left its region open, and the next one the same way was narrowed to the rows both had.
+	- Actual fix: The engine's record stays open only while a slide is running or was started by that scroll. Any other scroll clears it.
+	- Swept: The scrolls turned down for a resize, for making room, for moving only blank rows, and with full-screen easing off. All 4 clear the record at one place in `Pane::build` now, unless a slide is still running.
+	- Verified: 20261222, dgzsb fails with the record left open as it was and passes now. No wrong row was held in 2,313 sliding frames of a real window.
+		- 20261222: Checked again, and it passes. With scrolls of 4 other regions turned down first, over blank rows and in 3 window heights, the next slide got its whole region in 47 of 48 tries, against none before. In the other nothing slid, since the scroll was making room.
+	- Branch: dec22
+	- Test case: dgzsb (a scroll for the old size, and one of blank rows), dgzsa.
+	- Commit: 77c467e2
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and a real window agrees.
+	- Closed: 20261222-163421
+	- Closed reason: Done
+
+- A block of rows that moves during a slide can slide the whole screen
+	- ID: 2026122215551035
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261222-155510
+	- Opened by: CC
+	- Parent ID: 2026122118102800
+	- Related IDs: 2026122120062256
+	- Target version: rc.1
+	- Steps to reproduce: While a wheel scroll is still easing, have a full-screen program move a panel of 3 rows or more to another place, or jump to a page that has a few of the same lines.
+	- Incorrect behavior: The whole scrolled area jumps by as many rows as the panel moved, then eases back. A 5-row panel that moved 12 rows slid everything 12 rows, in windows of 24, 34, and 50 rows.
+	- Expected behavior: The panel shows in its new place at once, as it does when nothing is sliding.
+	- Reproduced: 20261222, in a replay, each time for that panel. 2 blocks of 3 to 6 lines that traded places did it in 504 of 523 tries in windows of 24 and 34 rows, against 66 for the check a new slide has to pass. A jump of a page or more did it in up to 4% of tries in repetitive files, against up to 2%, and almost never in man pages. Not tried in a real window.
+	- Possible cause: `rough_shift` needs only 3 rows that moved whole, however tall the area is. The share it asks for leaves out as many rows as the shift, so a long shift over few changed rows needs almost nothing else. `scroll_shift_signed` also wants a quarter of the screen to line up.
+	- Caused by: 2026122120062256
+	- Origin: Finding F64. The rule came in with 2026122120062256. Confirmed.
+	- Actual cause:
+		- As above. The second look asked for a share of the rows that changed, and a panel that moves is all that changes.
+	- Actual fix: `rough_shift` asks for two thirds of the region's text to line up with the shift, and for a quarter of the region at least. A row that reads the same as before doesn't count as moved text with a bit changed.
+	- Swept: `rough_shift` is the only looser check, and only a running slide uses it. `scroll_shift_signed`, which every repaint gets first, is unchanged.
+	- Verified: 20261222, in a replay. 2 blocks that traded places slid in 66 of 523 tries in windows of 24 and 34 rows, against 504 before, and in none of 704 in 50 and 100. The panel didn't slide in any window. Page jumps in the most repetitive file slid in 17 of 1,784 tries, against 34 before and 14 at rest.
+		- 20261222: Checked again, and it passes. In 10,000 random gestures the message was off its row in 9, the same as before the change. Each part of the new share fails a test when taken out. dgzpv has a new case for blank rows, which none covered.
+		- 20261222: The panel tried here has 5 rows. A taller one still slides the screen, and it does so at rest too. That's in 2026122216541277. Over lines that differ only in their numbers, a panel of 5 rows in a window of 24 still did it from 8 of 342 places, finding F68.
+	- Branch: dec22
+	- Test case: dgzsc (a panel that moves, and 5 lines that trade places with 5 others), dgzpv (a new page with 4 of the old lines, and a panel over blank rows).
+	- Decisions:
+		- 20261222: Everything fixed in 2026122120062256 still works. In 12,000 random gestures the message was off its row in 12, the same as before. They're the cases already accepted there.
+		- 20261222: The 66 that still slide are the ones that would also start a slide from rest. That check is older, and a stricter one would stop real scrolls in short windows.
+	- Commit: 77c467e2
+	- Acceptance signoff: Self-closed: the test fails before the fix and passes after, and random gestures agree.
+	- Closed: 20261222-163421
 	- Closed reason: Done
 
 - Solid bar progress meters have very faint lines between the blocks

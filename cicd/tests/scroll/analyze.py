@@ -45,6 +45,11 @@ supposed to hold:
                     slide goes past the 3 rows of the first mark. The scene
                     waits for each slide to come to rest, so a slide past
                     that is a skip when its --note says the wait ran out.
+  --mode late     : an overlay first drawn a moment after the scroll it goes with,
+                    so a slide starts with its row in the moving text. Once the
+                    held rows at the bottom reach --expect-sb they stay there
+                    until that slide ends, never go past it, and most sliding
+                    frames have them.
   --mode popin    : content growing down into blank rows on a half-empty screen
                     (an input box taking a paste). That is room, not a scroll, so
                     a step down must never slide: app_off never goes below 0.
@@ -84,7 +89,7 @@ def read_note(path: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", required=True, choices=["slide", "hardcut", "still", "pinned", "popin", "instant", "wipe"])
+    ap.add_argument("--mode", required=True, choices=["slide", "hardcut", "still", "pinned", "popin", "instant", "wipe", "late"])
     ap.add_argument("--expect-st", type=int, default=-1)
     ap.add_argument("--expect-sb", type=int, default=-1)
     ap.add_argument("--label", default="scene")
@@ -231,6 +236,34 @@ def main() -> int:
         out("PASS", f"popped in: {len(down)} steps down, none slid")
         return 0
 
+    if a.mode == "late":
+        slides: list[list[float]] = []
+        for i, f in enumerate(frames):
+            if abs(f["app_off"]) <= a.eps:
+                continue
+            if i == 0 or abs(frames[i - 1]["app_off"]) <= a.eps:
+                slides.append([])
+            slides[-1].append(f["sb"])
+        if len(engaged) < 20:
+            out("SKIP", f"only {len(engaged)} sliding frames (GL warmup / timing?)")
+            return 2
+        wide = [f for f in engaged if f["st"] != a.expect_st or f["sb"] > a.expect_sb]
+        if wide:
+            out("FAIL", f"held more than the overlay on {len(wide)} frame(s) "
+                       f"(st={wide[0]['st']}, sb={wide[0]['sb']})")
+            return 1
+        for slide in slides:
+            if any(after < before for before, after in zip(slide, slide[1:])):
+                out("FAIL", f"held rows dropped back into a running slide (sb {slide})")
+                return 1
+        kept = sum(1 for f in engaged if f["sb"] == a.expect_sb)
+        if kept * 5 < len(engaged) * 4:
+            out("FAIL", f"overlay held on only {kept} of {len(engaged)} sliding frames")
+            return 1
+        out("PASS", f"overlay held on {kept} of {len(engaged)} sliding frames, "
+                   f"{len(slides)} slide(s)")
+        return 0
+
     if a.mode == "hardcut":
         if engaged:
             worst = max(abs(f["app_off"]) for f in engaged)
@@ -290,3 +323,4 @@ if __name__ == "__main__":
 ##		- 20261013 JC: --note, so altenter's wait running out is a skip.
 ##		- 20261016 JC: wipe mode, for a clear inside tmux.
 ##		- 20261106: wipe reads --note, so a scene that never saw the slide at rest is a skip.
+##		- 20261221 JC: late mode, for a pill drawn after the scroll.

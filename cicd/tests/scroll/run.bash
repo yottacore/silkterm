@@ -13,6 +13,7 @@
 ##		   nano / muffer - static title bar held still, the region under it slides
 ##		   tmux         - a real scroll region (DECSTBM + linefeeds) slides off the engine's count
 ##		   pill         - a pill repainted over a recorded region's edge is held still
+##		   pilllate     - a pill first drawn after the scroll it goes with is held from there on
 ##		   altenter     - a burst still easing when an alt screen takes over comes to rest
 ##		   chrome       - output easing under a live block redrawn in place holds the block still
 ##		   aptbar       - lines above a pinned status row still ease once the scrollback is full
@@ -110,6 +111,9 @@ scenes=(
 	## A pill repainted over the last row of a recorded region (muffer scrolling
 	## back): held with the 2 rows under the region.
 	"dcnv6 pill pill slide 2 3"
+	## The same pill showing up late, over a transcript repainted whole (muffer scrolling
+	## back from the bottom): 4 rows under it, and held itself once it's there.
+	"dgyj5 pilllate pilllate late 2 5"
 	## A burst still easing when the alt screen takes over (git commit opening nano):
 	## no scrollback behind it, so the view must be at rest, with frac 0 on every frame.
 	"dcg0w altenter altenter still -1"
@@ -422,3 +426,4 @@ exit "${rc}"
 ##		- 20261016 JC: tmuxclear scene.
 ##		- 20261028: The rule is 79 wide, as cicd.bash has it.
 ##		- 20261028: Each scene has a test ID and one PASS, FAIL, or SKIP line. --list.
+##		- 20261221 JC: pilllate scene.

@@ -9,6 +9,9 @@
 ##   muffer - 2 static header rows on top, one static footer row
 ##   tmux   - a scroll region above one status row, scrolled with real linefeeds
 ##   pill   - a region scrolled back with CSI T, a pill repainted over its last row
+##   pilllate - wheel gestures back from the bottom, each notch a whole repaint, with
+##            the pill first drawn a moment after the first notch (muffer's "Jump to
+##            bottom")
 ##   chrome - a transcript on the normal screen with a live block redrawn under it,
 ##            one new transcript line per step (like muffer)
 ##   aptbar - apt's progress bar: a region over all but the last row on the normal
@@ -195,6 +198,44 @@ if [ "${shape}" = pill ]; then
 	done
 fi
 
+if [ "${shape}" = pilllate ]; then
+	sz=$(stty size 2>/dev/null) || sz=""
+	rows=${sz% *}
+	case "${rows}" in ''|*[!0-9]*) rows=30 ;; esac
+	[ "${rows}" -ge 16 ] || rows=30
+	last=$((rows - 4))
+	pill="\033[${last};30H\033[7m Jump to bottom \033[0m\033[${rows};3H"
+	## the transcript from line $1, as one string
+	fBody(){
+		r=3
+		while [ "${r}" -le "${last}" ]; do
+			printf '\033[%d;1H  line %06d  the quick brown fox %03d\033[K' "${r}" "$(($1 + r))" "$((($1 + r) * 7919 % 1000))"
+			r=$((r + 1))
+		done
+	}
+	printf '\033[1;1H\033[7m  header one  \033[0m\033[K\033[2;1H\033[7m  header two  \033[0m\033[K'
+	printf '\033[%d;1H--------\033[%d;1H> input line\033[%d;1H--------\033[%d;1H  hints' "$((last + 1))" "$((last + 2))" "$((last + 3))" "${rows}"
+	while :; do
+		## at the bottom, with no pill, until the last slide is long over
+		frame=$(fBody 5000); printf '%s' "${frame}"
+		sleep 1.5
+		i=1
+		while [ "${i}" -le 12 ]; do
+			frame=$(fBody $((5000 - 3 * i)))
+			if [ "${i}" = 1 ]; then
+				printf '%s' "${frame}"
+				sleep 0.03
+				printf '%b' "${pill}"
+			else
+				printf "%s${pill}" "${frame}"
+			fi
+			sleep 0.05
+			i=$((i + 1))
+		done
+		sleep 1
+	done
+fi
+
 case "${shape}" in
 	nano)   top=1; bot=2 ;;
 	muffer) top=2; bot=1 ;;
@@ -246,3 +287,4 @@ done
 ##		- 20260706 JC: Created.
 ##		- 20261014 JC: prompt shape.
 ##		- 20261109 JC: full-redraw shapes write each frame at once.
+##		- 20261221 JC: pilllate shape.

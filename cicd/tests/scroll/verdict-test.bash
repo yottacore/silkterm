@@ -161,7 +161,7 @@ for row in "${sceneRows[@]}"; do
 	skipWant+="SKIP ${f[0]} scroll scene ${f[1]} (X11), no SilkTerm binary (build it first, or pass --bin)"$'\n'
 	failWant+="FAIL ${f[0]} scroll scene ${f[1]} (X11), no SilkTerm binary (build it first, or pass --bin)"$'\n'
 done
-fExpect "the scenes table has 14 rows" 14 "${#sceneRows[@]}" "${#sceneRows[@]} rows"
+fExpect "the scenes table has 15 rows" 15 "${#sceneRows[@]}" "${#sceneRows[@]} rows"
 ids="$(printf '%s\n' "${sceneRows[@]}" | cut -d' ' -f1 | sort | uniq -d)"
 fExpect "and no two scenes share an ID" "" "${ids}" "shared: ${ids}"
 fLines "--list gives each scene's ID and name"  "${listWant%$'\n'}" --list
