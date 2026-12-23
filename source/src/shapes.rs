@@ -29,6 +29,19 @@ pub fn span_at(text: &[char], hit: usize) -> Option<(usize, usize)> {
 	url_span(text, hit).or_else(|| path_span(text, hit))
 }
 
+/// Is the last char of `word` a sentence period after a path, file name, or bare host? Plain words keep theirs, and so do `..`, `foo/...`, `e.g.`, `Ph.D.`, and a regex's `\.`.
+pub fn ends_in_sentence_period(word: &[char]) -> bool {
+	let [body @ .., '.'] = word else {
+		return false;
+	};
+	if matches!(body.last(), None | Some('.' | '\\')) || !body.iter().any(|c| c.is_alphanumeric()) {
+		return false;
+	}
+	let abbreviated = |label: &[char]| label.len() <= 1 || matches!(label, [first, second] if first.is_uppercase() && second.is_alphabetic());
+	let dotted = body.contains(&'.') && !body.split(|&c| c == '.').all(abbreviated);
+	dotted || body.iter().any(|&c| is_sep(c))
+}
+
 fn url_span(text: &[char], hit: usize) -> Option<(usize, usize)> {
 	crate::links::find_at(text, hit).map(|(start, end, _)| (start, end))
 }
@@ -169,10 +182,12 @@ fn path_span(text: &[char], hit: usize) -> Option<(usize, usize)> {
 	})
 }
 
-// Where the path starting at `start` ends. Runs of path characters, plus any
-// space a folder name turns out to have in it, stopping at the file extension
-// once there is one.
+// Where the path starting at `start` ends. Runs of path characters, plus any space a folder name turns out to have in it, stopping at the file extension once there is one.
 fn path_end(text: &[char], start: usize, anchor: &Anchor) -> usize {
+	if let Some(close) = closing_quote(text, start) {
+		let line_number = ends_at_extension(&text[start..close]).map(|cut| start + cut).filter(|&cut| anchor.ext_ends && text[cut] == ':');
+		return line_number.unwrap_or_else(|| trim_tail(text, start, close));
+	}
 	let mut end = start + anchor.prefix;
 	loop {
 		while text.get(end).is_some_and(|&c| is_path_char(c)) {
@@ -184,7 +199,7 @@ fn path_end(text: &[char], start: usize, anchor: &Anchor) -> usize {
 		{
 			return start + cut;
 		}
-		if text.get(end) != Some(&' ') || !separator_within_reach(text, end + 1) {
+		if text.get(end) != Some(&' ') || !name_goes_on(text, start, end + 1) {
 			break;
 		}
 		end += 1;
@@ -192,20 +207,79 @@ fn path_end(text: &[char], start: usize, anchor: &Anchor) -> usize {
 	trim_tail(text, start, end)
 }
 
-// Is there a path separator close enough after `from` to believe the space we
-// just met is inside a folder name rather than after the path?
-fn separator_within_reach(text: &[char], from: usize) -> bool {
+fn is_quote(c: char) -> bool {
+	matches!(c, '"' | '\'' | '`')
+}
+
+// The quote that closes the one right before `start`. The path is all of what's between them. None when the path isn't in quotes of its own, or something else starts first: another path, a gap, another quoted name, an option such as `-l`, or the message in `/bin/x: not found`.
+fn closing_quote(text: &[char], start: usize) -> Option<usize> {
+	let quote = text[start.checked_sub(1)?];
+	if !is_quote(quote) {
+		return None;
+	}
+	for (at, &c) in text.iter().enumerate().skip(start) {
+		let before = text[at - 1];
+		if c == quote {
+			let letter_after = text.get(at + 1).is_some_and(|c| c.is_alphanumeric());
+			if before != ' ' && !letter_after {
+				return Some(at);
+			}
+			// `O'Brien` goes on, adn `Best of 'Queen'` opens another name
+			if !(before.is_alphanumeric() && letter_after) {
+				return None;
+			}
+		}
+		let name = is_path_char(c) || (c == ' ' && !matches!(before, ' ' | ':'));
+		let option = c == '-' && before == ' ' && text.get(at + 1).is_some_and(|&c| c == '-' || c.is_alphanumeric());
+		if !name || option || (at > start && path_starts(text, at)) {
+			return None;
+		}
+	}
+	None
+}
+
+// Does another path start at `at`, inside this one? The `/` in `Best of 'Queen'/a` follows a closing quote, so it starts nothing.
+fn path_starts(text: &[char], at: usize) -> bool {
+	let closed = is_quote(text[at - 1]) && text[at - 2].is_alphanumeric();
+	!closed && anchor(text, at).is_some()
+}
+
+// Is the space before `from` inside a folder name of the path at `start`, rather than after the path? It is when a separator comes up soon that belongs to the same name, and not to a path of its own or to the next sentence.
+fn name_goes_on(text: &[char], start: usize, from: usize) -> bool {
 	if !text.get(from).is_some_and(|&c| is_path_char(c)) {
 		return false;
 	}
-	text.iter().skip(from).take(SPACE_REACH).take_while(|c| !c.is_control()).any(|&c| is_sep(c))
+	let Some(sep) = text.iter().skip(from).take(SPACE_REACH).take_while(|c| !c.is_control()).position(|&c| is_sep(c)).map(|i| from + i) else {
+		return false;
+	};
+	let ahead = &text[from..sep];
+	if own_start(ahead) || (from..=sep).any(|at| path_starts(text, at)) {
+		return false;
+	}
+	let before = &text[start..from - 1];
+	// `cat /etc/hosts` in backticks closed here
+	if before.ends_with(&['`']) && before.iter().filter(|&&c| c == '`').count() % 2 == 1 {
+		return false;
+	}
+	let name = before.len() - trailing_dots(before);
+	if name == before.len() {
+		return true;
+	}
+	// `Dr. Dre/a` is a name, and `docs. Then try src/a` is 2 sentences. A backslash is rare in prose, so it can be further off. `..` and `...` aren't names.
+	!is_sep(before[name - 1]) && (text[sep] == '\\' || !ahead.contains(&' '))
 }
 
-// Where the name ends if this run already has a file extension, as an offset
-// into the run. Only the last segment counts, and what comes after the extension
-// decides. Another dot means a second part (`a.tar.gz`), a separator means it was
-// a directory all along, and anything else means the name ended and the `:120:5`
-// after it is somebody's line number.
+// Does the word at the end of `ahead`, right before a separator, start a path that `anchor` doesn't know? `./x`, `../x`, `$HOME/x`, `nas:/x`, `https://x`, or a lone slash.
+fn own_start(ahead: &[char]) -> bool {
+	let word = ahead.rsplit(|c| c.is_whitespace()).next().unwrap_or_default();
+	matches!(word, [] | ['.'] | ['.', '.'] | ['$', ..] | [.., ':'])
+}
+
+fn trailing_dots(run: &[char]) -> usize {
+	run.iter().rev().take_while(|&&c| c == '.').count()
+}
+
+// Where the name ends if this run already has a file extension, as an offset into the run. Only the last segment counts, and what comes after the extension decides. Another dot means a second part (`a.tar.gz`), a separator means it was a directory all along, and anything else means the name ended and the `:120:5` after it is somebody's line number.
 fn ends_at_extension(run: &[char]) -> Option<usize> {
 	let last_sep = run.iter().rposition(|&c| is_sep(c))?;
 	let mut i = last_sep + 1;
@@ -232,12 +306,20 @@ fn ends_at_extension(run: &[char]) -> Option<usize> {
 	None
 }
 
-// Sentence punctuation clings to the end of a path as readily as to a URL, and a
-// path inside brackets or quotes picks up the closer.
+// Sentence punctuation clings to the end of a path as readily as to a URL, and a path inside brackets or quotes picks up the closer.
 fn trim_tail(text: &[char], start: usize, mut end: usize) -> usize {
 	while end > start {
 		let c = text[end - 1];
-		if matches!(c, '.' | ',' | ';' | ':' | '!' | '?') {
+		if c == '.' {
+			// `/a/..` is the parent folder, and `/a/...` is an ellipsis
+			let dots = trailing_dots(&text[start..end]);
+			if dots == 2 && end - start > 2 && is_sep(text[end - 3]) {
+				break;
+			}
+			end -= dots;
+			continue;
+		}
+		if matches!(c, ',' | ';' | ':' | '!' | '?') {
 			end -= 1;
 			continue;
 		}
@@ -245,7 +327,7 @@ fn trim_tail(text: &[char], start: usize, mut end: usize) -> usize {
 			')' => '(',
 			']' => '[',
 			'}' => '{',
-			'\'' => '\'',
+			'\'' | '`' => c,
 			_ => break,
 		};
 		let body = &text[start..end - 1];
@@ -383,6 +465,170 @@ mod tests {
 		assert_eq!(at("/home/u/notes😀 done", "notes").as_deref(), Some("/home/u/notes"));
 	}
 
+	// Test ID: dgysq
+	#[test]
+	fn a_sentence_period_after_a_path_is_left_out() {
+		assert_eq!(at("It's in /etc/hosts.", "hosts").as_deref(), Some("/etc/hosts"));
+		assert_eq!(at("See /home/u/docs. The rest is in /srv/data.", "docs").as_deref(), Some("/home/u/docs"));
+		assert_eq!(at("See /home/u/notes.txt. Then try src/main.rs", "notes").as_deref(), Some("/home/u/notes.txt"));
+		assert_eq!(at("Open C:\\docs. Then open C:\\work\\b.", "docs").as_deref(), Some("C:\\docs"));
+		assert_eq!(at("C:\\Acme Inc. Tools\\a.exe", "Tools").as_deref(), Some("C:\\Acme Inc. Tools\\a.exe"));
+		assert_eq!(at("Clone git@github.com:jim/silk.git.", "silk").as_deref(), Some("git@github.com:jim/silk.git"));
+	}
+
+	// Test ID: dgyt2
+	#[test]
+	fn a_folder_name_with_a_period_before_a_space_stays_whole() {
+		for click in ["music", "Dre", "2001"] {
+			assert_eq!(at("/music/Dr. Dre/2001/a.mp3", click).as_deref(), Some("/music/Dr. Dre/2001/a.mp3"), "a click on {click}");
+		}
+		assert_eq!(at("cd '/srv/St. John/a'", "John").as_deref(), Some("/srv/St. John/a"));
+		assert_eq!(at("C:/Acme Inc. Tools/a.exe", "Tools").as_deref(), Some("C:/Acme Inc. Tools/a.exe"));
+	}
+
+	// Quotes around the path say where it ends, so a period inside them isn't a sentence's. ls and the shells quote a name with a space in it.
+	// Test ID: dgytg
+	#[test]
+	fn a_quoted_path_stays_whole_past_a_period_in_a_folder_name() {
+		for path in ["/srv/St. John Smith/a", "/srv/1. Getting started/a.md", "~/Wait... What Now/a", "C:/Acme Inc. Tools and Toys/a.exe"] {
+			for line in [format!("'{path}'"), format!("\"{path}\""), format!("ls: cannot access '{path}': No such file"), format!("cp '{path}' /tmp/x")] {
+				for click in [2, path.len() - 1] {
+					let hit = line.find(path).unwrap() + click;
+					let text: Vec<char> = line.chars().collect();
+					let got = span_at(&text, hit).map(|(s, e)| text[s..e].iter().collect::<String>());
+					assert_eq!(got.as_deref(), Some(path), "click {click} in {line}");
+				}
+			}
+		}
+	}
+
+	// Quotes and backticks right around a path say where it ends.
+	// Test ID: dgztz
+	#[test]
+	fn a_path_in_its_own_quotes_is_all_of_what_is_in_them() {
+		#[rustfmt::skip]
+		let cases = [
+			// Q stands for each of the 3 marks
+			("see Q/srv/St. John Smith/aQ", "srv", "/srv/St. John Smith/a"),
+			("Q/srv/St. John Smith/aQ", "Smith", "/srv/St. John Smith/a"),
+			("cannot access Q/srv/my dirQ: No such file", "srv", "/srv/my dir"),
+			("cp Q/srv/my dirQ /tmp/x", "srv", "/srv/my dir"),
+			("cp Q/srv/my dir/Q src/x", "srv", "/srv/my dir/"),
+			("bQ/srv/my dirQ", "srv", "/srv/my dir"),
+			("Q/srv/O'Brien/my docsQ", "srv", "/srv/O'Brien/my docs"),
+			("Q/srv/Big $ales/aQ", "srv", "/srv/Big $ales/a"),
+			("Q/srv/v1.2 beta/app-1.2-x.zipQ", "srv", "/srv/v1.2 beta/app-1.2-x.zip"),
+			("Q/music/Best of 'Abba'/aQ", "music", "/music/Best of 'Abba'/a"),
+			("Q/srv/'odd' name/aQ", "srv", "/srv/'odd' name/a"),
+			("Qnas.local:/srv/St. John Smith/aQ", "srv", "nas.local:/srv/St. John Smith/a"),
+			("QC:\\Program Files\\Acme Inc. Big ToolsQ", "Acme", "C:\\Program Files\\Acme Inc. Big Tools"),
+			// less a line number and the punctuation
+			("Q/src/main.rs:12:5Q", "src", "/src/main.rs"),
+			("Q/etc/hosts.Q", "hosts", "/etc/hosts"),
+			("Q/home/u/...Q", "home", "/home/u/"),
+			("Q~/x/..Q", "x", "~/x/.."),
+			("(Q/etc/hostsQ), Q/etc/passwdQ.", "hosts", "/etc/hosts"),
+			// another path in the same quotes is still another path
+			("Q/etc/hosts /tmp/xQ", "hosts", "/etc/hosts"),
+			("Q/etc/hosts and /etc/passwdQ", "hosts", "/etc/hosts"),
+			("Q/etc/hosts and /etc/passwdQ", "passwd", "/etc/passwd"),
+			// and a command with options is a command
+			("Q/bin/bash --norc -iQ", "bash", "/bin/bash"),
+			("Q/srv/A - B/c dQ", "srv", "/srv/A - B/c d"),
+			// an error message about the path isn't part of it
+			("Q/bin/x: not foundQ", "bin", "/bin/x"),
+			("Q/srv/Notes: 2026/aQ", "srv", "/srv/Notes: 2026/a"),
+			// not in quotes of its own, or they don't close
+			("see Qcat /etc/hostsQ now", "hosts", "/etc/hosts"),
+			("Q/srv/unclosed name", "srv", "/srv/unclosed"),
+			("Q/srv/a  bQ", "srv", "/srv/a"),
+			("Q/srv/a* bQ", "srv", "/srv/a"),
+			("QxQ/srv/a and QbQ", "srv", "/srv/a"),
+			("QxQ/srv/a and Q/bQ", "srv", "/srv/a"),
+		];
+		let mut wrong = Vec::new();
+		for mark in ["'", "\"", "`"] {
+			for (line, click, want) in cases {
+				let line = line.replace('Q', mark);
+				let got = at(&line, click);
+				if got.as_deref() != Some(want) {
+					wrong.push((line, got));
+				}
+			}
+		}
+		// markdown, where more prose with a slash in it follows
+		for line in ["`cat /etc/hosts` then try `a/b`", "`/etc/hosts` then try `a/b`"] {
+			assert_eq!(at(line, "hosts").as_deref(), Some("/etc/hosts"), "{line}");
+		}
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Where a path ends: at a space, unless the separator after it belongs to the same name, and less the punctuation around it.
+	// Test ID: dgyt6
+	#[test]
+	fn a_path_ends_where_the_next_thing_starts() {
+		#[rustfmt::skip]
+		let cases = [
+			// the next path, URL, or lone slash isn't part of this one
+			("cp /etc/hosts /tmp/x", "hosts", Some("/etc/hosts")),
+			("cp /etc/hosts /tmp/x", "tmp", Some("/tmp/x")),
+			("/etc/hosts and /etc/passwd", "hosts", Some("/etc/hosts")),
+			("/etc/hosts and /etc/passwd", "and", None),
+			("cp /etc/hosts ~/x", "hosts", Some("/etc/hosts")),
+			("cp /etc/hosts ./x", "hosts", Some("/etc/hosts")),
+			("cp /etc/hosts ../x", "hosts", Some("/etc/hosts")),
+			("cp /etc/hosts $HOME/x", "hosts", Some("/etc/hosts")),
+			("scp /etc/hosts nas:/srv/x", "hosts", Some("/etc/hosts")),
+			("scp /etc/hosts jim@nas.local:srv/x", "hosts", Some("/etc/hosts")),
+			("/srv/site is https://example.com/a", "site", Some("/srv/site")),
+			("/dev/sda1 on / type ext4", "sda1", Some("/dev/sda1")),
+			("copy C:\\work\\a D:\\b", "work", Some("C:\\work\\a")),
+			// a name with spaces in it
+			("C:\\Program Files\\My App\\a.exe D:\\b", "App", Some("C:\\Program Files\\My App\\a.exe")),
+			("/srv/Bed and Breakfast/a", "srv", Some("/srv/Bed and Breakfast/a")),
+			("/music/J.R.R. Tolkien/a", "music", Some("/music/J.R.R. Tolkien/a")),
+			("/music/Wait... What/a", "music", Some("/music/Wait... What/a")),
+			("/music/Best of 'Queen'/a", "music", Some("/music/Best of 'Queen'/a")),
+			("/etc/hosts or '/etc/passwd'", "hosts", Some("/etc/hosts")),
+			// the path's own quotes are still open
+			("cp \"/srv/my dir\" /tmp/x", "srv", Some("/srv/my dir")),
+			("cp '/srv/my dir' /tmp/x", "srv", Some("/srv/my dir")),
+			("cp \"/srv/St. John\" /tmp/x", "srv", Some("/srv/St. John")),
+			("diff '/etc/hosts' '/etc/passwd'", "hosts", Some("/etc/hosts")),
+			// a period, then the next sentence
+			("See /srv/docs. Then try src/main.rs", "docs", Some("/srv/docs")),
+			("See /srv/docs. /srv/data is next", "docs", Some("/srv/docs")),
+			// 2 dots are the parent folder, and more are an ellipsis
+			("see /home/u/... for", "home", Some("/home/u/")),
+			("see /home/u/... src/x", "home", Some("/home/u/")),
+			("see /home/u/...., ok", "home", Some("/home/u/")),
+			("ls /home/u/.. src/x", "home", Some("/home/u/..")),
+			("C:\\work\\... etc", "work", Some("C:\\work\\")),
+		];
+		let wrong: Vec<_> = cases.iter().filter(|&&(line, click, want)| at(line, click).as_deref() != want).map(|&(line, click, _)| (line, at(line, click))).collect();
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Test ID: dgysr
+	#[test]
+	fn a_parent_folder_at_the_end_of_a_path_stays() {
+		assert_eq!(at("cd /home/u/..", "home").as_deref(), Some("/home/u/.."));
+		assert_eq!(at("(cd ~/..), ok", "~").as_deref(), Some("~/.."));
+		assert_eq!(at("/usr/lo... more", "usr").as_deref(), Some("/usr/lo"));
+	}
+
+	// Test ID: dgyss
+	#[test]
+	fn only_a_word_like_a_path_or_a_host_has_a_sentence_period() {
+		let ends = |s: &str| ends_in_sentence_period(&s.chars().collect::<Vec<_>>());
+		for word in ["src/main.rs.", "notes.txt.", ".bashrc.", "main.c.", "./run.", "../up.", "src/main.rs:12.", "www.example.com/a.", "example.com.", "a\\b.txt.", "файл.txt.", "A.md.", "X.Org.", "V1.2.", "src/Ph.D."] {
+			assert!(ends(word), "{word}");
+		}
+		for word in ["", ".", "..", "...", "./", "./.", "../..", "foo/...", "notes.txt...", "done.", "e.g.", "U.S.", "Ph.D.", "B.Sc.", "1.2.", "example\\.", "notes.txt"] {
+			assert!(!ends(word), "{word}");
+		}
+	}
+
 	// Test ID: dbsy9
 	#[test]
 	fn a_click_past_the_end_of_the_row_finds_nothing() {
@@ -398,11 +644,11 @@ mod tests {
 		use crate::fuzz;
 
 		#[rustfmt::skip]
-		const PIECES: [&str; 24] = [
+		const PIECES: [&str; 27] = [
 			"/home/u", "C:\\Users", "\\\\srv\\share", "http://x.example", "1.2.3.4",
 			"a@b.example", "12:34:56", "2026-09-09", "0x1f", "#ff8800", "1e9",
 			"github.com:jim/x.git:dev", "..", ".", "/", "\\", ":", "-", "_",
-			" ", "(", ")", "\u{4e2d}", "\u{1f600}",
+			" ", "'", "\"", "`", "(", ")", "\u{4e2d}", "\u{1f600}",
 		];
 
 		// Test ID: dcdjf

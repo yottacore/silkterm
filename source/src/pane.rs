@@ -1399,6 +1399,8 @@ pub struct Pane {
 	// The same rows by skeleton (`fnv_row_skel`), which still match when a
 	// table's columns move over. Only `repaint_shift` reads them.
 	last_skel: Vec<u64>,
+	// a new size, until the program has drawn for it
+	reflowed: Option<Reflow>,
 	// Rows of static bottom band (status/input line) that must not slide during the
 	// current alt-screen app-scroll ease. Captured when a scroll is detected.
 	slide_static: usize,
@@ -1672,8 +1674,7 @@ impl Pane {
 			// cut straight to the screen swap or freeze catch-up: drop any in-flight
 			// slide and rebaseline the row fingerprints and the styled snapshot to
 			// the new screen, so the app-scroll probe can't diff across the gap.
-			self.scroll.cancel_app_scroll();
-			self.strip.clear();
+			end_slide(&mut self.scroll, &mut self.strip);
 			let mut rows = std::mem::take(&mut self.prints_scratch);
 			if settings.smooth_apps() {
 				let mut cur_cells = std::mem::take(&mut self.cells_scratch);
@@ -1682,6 +1683,7 @@ impl Pane {
 			} else {
 				snapshot_rows_into(guard.grid(), lines, cols, None, &mut rows);
 			}
+			redrawn_for_size(&mut self.reflowed, &rows, std::time::Instant::now());
 			self.prints_scratch = std::mem::replace(&mut self.last_rows, rows);
 			skel_rows(guard.grid(), lines, cols, &mut self.last_skel);
 		}
@@ -1741,17 +1743,8 @@ impl Pane {
 		// Enter that ran it with it.
 		let wiped = self.scroll.app_offset().abs() < WIPE_MAX_SLIDE && step.is_some_and(|step| region_wiped(step, &region, |i| row_print(&guard.grid()[Line(i as i32)], cols) != blank));
 		if wiped {
-			self.scroll.cancel_app_scroll();
 			// the rows above the clear are gone, so no later slide may show them
-			self.strip.clear();
-		}
-		// While a slide is in flight the ledger keeps its region and direction, so
-		// a scroll of an overlapping region next frame continues from it rather
-		// than starting the strip over (nano's odd status-row step).
-		if !cut && !wiped && (gesture_active || step.is_some()) {
-			guard.scroll_ledger_mut().drain();
-		} else {
-			guard.scroll_ledger_mut().clear();
+			end_slide(&mut self.scroll, &mut self.strip);
 		}
 		let step = step.filter(|&step| {
 			let chunk = chunk.as_deref().unwrap_or_default();
@@ -1771,57 +1764,25 @@ impl Pane {
 		// The fingerprints also feed the output band, which belongs to the output
 		// ease and so works with app easing off. The styled cells stay app-only.
 		let apps = settings.smooth_apps();
+		let mut in_flight = gesture_active;
 		if (apps || (settings.scroll_smooth && !alt)) && !cut && (force_rebuild || !self.text_built) {
 			let mut cur_cells = std::mem::take(&mut self.cells_scratch);
 			let mut rows = std::mem::take(&mut self.prints_scratch);
 			snapshot_rows_into(guard.grid(), lines, cols, apps.then_some((guard.colors(), &settings, &mut cur_cells, &mut self.readable)), &mut rows);
-			if let (true, Some(step)) = (apps, step) {
+			let moved = what_moved(&mut self.reflowed, &rows, std::time::Instant::now(), step, fingerprint_frame(alt, follow, grew, scrolled));
+			if let (true, Moved::Recorded(step)) = (apps, moved) {
 				shift_dbg = step;
-				// The bands are the region's edges, except that a row at the edge away
-				// from the strip that reads the same as last frame is held still, such
-				// as the prompt less redraws after every scroll with no region of its
-				// own. The same text ends up in the same place either way, and it's
-				// frozen for the gesture like the inferred bands, so a row that matches
-				// by chance can't come loose mid-ease. A blank row never counts, since a
-				// build can fall between an app's scroll and its draw of the freed row,
-				// as tmux flushes, and holding the row then makes its new line pop in
-				// while the rest slides.
-				if !gesture_active || self.strip.region != (region.start, region.end) {
-					let same = |i: usize| self.last_rows.len() == lines && rows[i] == self.last_rows[i] && rows[i] != blank;
-					let (mut top, mut bottom) = (region.start, region.end);
-					if step > 0 {
-						while bottom > top + 1 && same(bottom - 1) {
-							bottom -= 1;
-						}
-					} else {
-						while top + 1 < bottom && same(top) {
-							top += 1;
-						}
-					}
-					self.slide_static_top = top;
-					self.slide_static = lines - bottom;
-				}
-				// An overlay repainted over the strip-side edge is held as well. It may
-				// grow mid-gesture, since a build can fall between the scroll and the
-				// repaint.
-				let over = repainted_edge(&rows, &self.last_rows, &region, step);
-				let held = if step > 0 {
-					self.slide_static_top = self.slide_static_top.max(region.start + over);
-					self.slide_static_top > region.start
-				} else {
-					self.slide_static = self.slide_static.max(lines - region.end + over);
-					lines - self.slide_static < region.end
-				};
+				in_flight = true;
+				let mut held = (self.slide_static_top, self.slide_static);
+				let fresh = !gesture_active || self.strip.region != (region.start, region.end);
+				let pinned = StepRows { cur: &rows, last: &self.last_rows, cells: &cur_cells, was: &self.last_cells }.hold_recorded(&mut held, &region, step, fresh, gesture_active, blank);
+				(self.slide_static_top, self.slide_static) = held;
 				self.slide_sh = step as f32;
 				// The recorded rows have the overlay's old row, which would draw it a
 				// second time in the reveal, so a held edge takes last frame's cells.
-				let chunk = if !held {
-					chunk.unwrap_or_default()
-				} else if self.last_cells.len() == lines && self.last_cells.first().is_none_or(|r| r.len() == cols) {
-					let range = vanished_range(step, self.slide_static_top, self.slide_static, lines);
-					self.last_cells[range].iter_mut().map(std::mem::take).collect()
-				} else {
-					Vec::new()
+				let chunk = match pinned {
+					None => chunk.unwrap_or_default(),
+					Some(range) => take_rows(&mut self.last_cells, &cur_cells, range, step, held),
 				};
 				if !chunk.is_empty() {
 					self.strip.push_step(step.signum() as i8, (region.start, region.end), chunk);
@@ -1831,23 +1792,15 @@ impl Pane {
 				let cover = self.strip.len() as f32;
 				let region_rows = (region.end - region.start) as f32;
 				self.scroll.app_scroll(step as f32, cover, region_rows);
-			} else if apps {
-				let shift = if fingerprint_frame(alt, follow, grew, scrolled) {
-					let shift = scroll_shift_signed(&rows, &self.last_rows, APP_SCROLL_MAX);
-					shift_dbg = shift;
-					if SLIDE_DOWN_INTO_ROOM || !shift_makes_room(&rows, &self.last_rows, shift, blank) { shift } else { 0 }
-				} else {
-					0
-				};
+			} else if let (true, Moved::Unrecorded) = (apps, moved) {
+				let step_rows = StepRows { cur: &rows, last: &self.last_rows, cells: &cur_cells, was: &self.last_cells };
+				let seen = step_rows.shift(gesture_active.then_some(self.strip.region));
+				shift_dbg = seen;
+				let shift = if SLIDE_DOWN_INTO_ROOM || !shift_makes_room(&rows, &self.last_rows, seen, blank) { seen } else { 0 };
+				let mut held = (self.slide_static_top, self.slide_static);
 				if shift != 0 {
-					// Freeze the band sizes on the gesture's first step, from a clean
-					// diff. Measuring per step moves by a row whenever a blank or
-					// matching line is next to a band. Held while the slide eases.
-					if !gesture_active {
-						let (st, sb) = slide_bands(&rows, &self.last_rows, shift);
-						self.slide_static = sb;
-						self.slide_static_top = st;
-					}
+					let (edges, range) = step_rows.hold_inferred(&mut held, gesture_active.then_some(self.strip.region), shift);
+					(self.slide_static_top, self.slide_static) = held;
 					if SLIDE_TOP_BAND_APPS || self.slide_static_top == 0 {
 						// Add to the visual offset so the current content stays continuous
 						// across overlapping steps. screen row = grid_row + app_off, and the
@@ -1857,18 +1810,21 @@ impl Pane {
 						// offset opens is always filled. A stale or resized snapshot skips
 						// the fill for that one step.
 						self.slide_sh = shift as f32;
-						if self.last_cells.len() == lines && self.last_cells.first().is_none_or(|r| r.len() == cols) {
-							let range = vanished_range(shift, self.slide_static_top, self.slide_static, lines);
-							// move the rows out rather than clone them, since last_cells is
-							// replaced whole below and snapshot_rows recycles emptied slots
-							let chunk: Vec<Vec<StripCell>> = self.last_cells[range].iter_mut().map(std::mem::take).collect();
-							if !chunk.is_empty() {
-								let region = (self.slide_static_top, lines - self.slide_static);
-								self.strip.push_step(shift.signum() as i8, region, chunk);
-								self.strip_dirty = true;
-							}
+						let chunk = take_rows(&mut self.last_cells, &cur_cells, range, shift, held);
+						if !chunk.is_empty() {
+							self.strip.push_step(shift.signum() as i8, edges, chunk);
+							self.strip_dirty = true;
 						}
-						self.scroll.app_scroll(shift as f32, OffStrip::CAP as f32, lines as f32);
+						let cover = self.strip.len() as f32;
+						self.scroll.app_scroll(shift as f32, cover, lines as f32);
+					}
+				} else if seen == 0 && gesture_active {
+					let range = step_rows.hold_still(&mut held, self.strip.region, self.strip.dir, self.scroll.app_offset());
+					(self.slide_static_top, self.slide_static) = held;
+					let chunk = take_rows(&mut self.last_cells, &cur_cells, range, 0, held);
+					if !chunk.is_empty() {
+						self.strip.push_step(self.strip.dir, self.strip.region, chunk);
+						self.strip_dirty = true;
 					}
 				}
 			}
@@ -1885,6 +1841,12 @@ impl Pane {
 			} else {
 				self.cells_scratch = cur_cells;
 			}
+		}
+		// While a slide is in flight the ledger keeps its region and direction, so a scroll of an overlapping region next frame continues from it rather than starting the strip over (nano's odd status-row step). A scroll that didn't slide leaves nothing to continue, and its region would only narrow the next one's.
+		if !cut && !wiped && in_flight {
+			guard.scroll_ledger_mut().drain();
+		} else {
+			guard.scroll_ledger_mut().clear();
 		}
 
 		// snap the integer grid offset to the floor of the smooth position
@@ -3015,18 +2977,7 @@ impl Pane {
 	/// enclosing non-empty pair. Single line only (multi-line pairs aren't
 	/// handled). `pairs` is (open, close) in precedence order.
 	pub fn pair_span(&self, point: Point, pairs: &[(char, char)]) -> Option<(Point, Point)> {
-		let cols = self.term.cols;
-		let col = point.column.0;
-		if col >= cols {
-			return None;
-		}
-		let row: Vec<char> = {
-			let guard = self.term.term.lock_unfair();
-			let grid = guard.grid();
-			(0..cols).map(|c| grid[point.line][Column(c)].c).collect()
-		};
-		let (start, end) = pair_inside(&row, col, pairs)?;
-		Some((Point::new(point.line, Column(start)), Point::new(point.line, Column(end))))
+		pair_reach(self.term.term.lock_unfair().grid(), point, pairs)
 	}
 
 	/// A double-click on a bracket, when neither a shape nor a pair took it
@@ -3042,6 +2993,11 @@ impl Pane {
 	pub fn shape_span(&self, point: Point) -> Option<(Point, Point)> {
 		let guard = self.term.term.lock_unfair();
 		shape_reach(guard.grid(), point)
+	}
+
+	/// The word under `point` without the sentence period after it, or None when the engine's own word selection is right as it is.
+	pub fn word_span(&self, point: Point) -> Option<(Point, Point)> {
+		word_reach(&self.term.term.lock_unfair(), point)
 	}
 
 	/// The whole logical line containing `point`, spanning soft-wrapped rows, as
@@ -3373,11 +3329,15 @@ impl PaneManager {
 				let rect = pane.rect;
 				let (cw, ch, cols, lines) = content_dims(rect, ctx);
 				let (cell_w, cell_h) = ctx.cell_told();
+				let before = (pane.term.lines, pane.term.cols);
 				pane.term.resize(cols, lines, cell_w, cell_h);
+				let (lines, cols) = (pane.term.lines, pane.term.cols);
+				if before != (lines, cols) {
+					pane.reflowed = Some(Reflow::new(screen_print(pane.term.term.lock().grid(), lines, cols), std::time::Instant::now()));
+				}
 				ctx.resize_buffer(&mut pane.buffer, cw, text_buffer_h(ch, ctx.cell_h));
-				// a resize invalidates the strip's captured columns and the
-				// frame-old styled snapshot it fills from
-				pane.strip.clear();
+				// a resize invalidates the strip's captured columns and the frame-old styled snapshot it fills from, and the rows a slide holds still go by the old height
+				end_slide(&mut pane.scroll, &mut pane.strip);
 				// a reflow can shrink history with nothing scrolled, which would
 				// otherwise read as a scrollback clear
 				pane.rebaseline_history();
@@ -3556,6 +3516,7 @@ fn spawn_pane(ctx: &mut TextCtx, proxy: &EventLoopProxy<UserEvent>, id: PaneId, 
 		last_rows: Vec::new(),
 		prints_scratch: Vec::new(),
 		last_skel: Vec::new(),
+		reflowed: None,
 		slide_static: 0,
 		slide_static_top: 0,
 		out_band: 0,
@@ -3784,6 +3745,21 @@ fn shape_reach(grid: &Grid<Cell>, point: Point) -> Option<(Point, Point)> {
 	Some((cells[start].0, cells[end - 1].1))
 }
 
+// The engine's word at `point` less a sentence period. A relative path, a bare file name, and a host with no scheme aren't shapes, so they come through here.
+fn word_reach<T>(term: &Term<T>, point: Point) -> Option<(Point, Point)> {
+	let grid = term.grid();
+	let last = term.semantic_search_right(point);
+	if grid[last].c != '.' {
+		return None;
+	}
+	let first = term.semantic_search_left(point);
+	let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+	let mut word = vec![grid[first].c];
+	word.extend(grid.iter_from(first).take_while(|cell| cell.point <= last).filter(|cell| !cell.flags.intersects(spacer)).map(|cell| cell.c));
+	let before = grid.iter_from(last).prev()?.point;
+	crate::shapes::ends_in_sentence_period(&word).then_some((first, before))
+}
+
 // How far a double-click on a bracket looks for its partner, in rows.
 const BRACKET_REACH_ROWS: usize = 200;
 
@@ -3822,6 +3798,20 @@ fn bracket_reach(grid: &Grid<Cell>, point: Point) -> Option<(Point, Point)> {
 	Some((point, point))
 }
 
+// Stands in for the second half of a wide character in a row of chars, so it doesn't read as a space. No cell has one, since NUL never prints.
+const WIDE_HALF: char = '\0';
+
+// The contents of the matched pair around `point`, as (first, last) cells.
+fn pair_reach(grid: &Grid<Cell>, point: Point, pairs: &[(char, char)]) -> Option<(Point, Point)> {
+	if point.column.0 >= grid.columns() {
+		return None;
+	}
+	let cells = &grid[point.line];
+	let row: Vec<char> = (0..grid.columns()).map(|c| &cells[Column(c)]).map(|cell| if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { WIDE_HALF } else { cell.c }).collect();
+	let (start, end) = pair_inside(&row, point.column.0, pairs)?;
+	Some((Point::new(point.line, Column(start)), Point::new(point.line, Column(end))))
+}
+
 // Inside span (start..=end columns) of the highest-precedence matched pair that
 // encloses `col` on `row`. `pairs` is (open, close) in precedence order; the
 // first enclosing non-empty pair wins, so inside `()` selects the `()` contents
@@ -3835,10 +3825,15 @@ fn pair_inside(row: &[char], col: usize, pairs: &[(char, char)]) -> Option<(usiz
 			// Exclude runs of spaces directly against the delimiters (keep any
 			// interior spaces): `" Now is the time. "` selects `Now is the time.`.
 			let (mut start, mut end) = (open_idx + 1, close_idx - 1);
-			while start < end && row[start] == ' ' {
+			while start < end && matches!(row[start], ' ' | WIDE_HALF) {
 				start += 1;
 			}
 			while end > start && row[end] == ' ' {
+				end -= 1;
+			}
+			// a path alone in the pair loses a sentence period, as it does outside one
+			let inside: Vec<char> = row[start..=end].iter().copied().filter(|&c| c != WIDE_HALF).collect();
+			if !inside.contains(&' ') && crate::shapes::ends_in_sentence_period(&inside) {
 				end -= 1;
 			}
 			// all-spaces inside: fall back to the full inside span
@@ -4362,6 +4357,280 @@ fn repainted_edge(cur: &[u64], last: &[u64], region: &std::ops::Range<usize>, st
 	0
 }
 
+// The columns of an overlay that sits still over scrolling text: stretches that read the same in 2 frames of one screen row, with enough ink in them that the text sliding under (`text`, what the scroll alone would have in one of the 2) doesn't account for. Lines of a listing often match in places, so ink that `text` has too counts for nothing, and at the ends of a stretch it isn't part of the overlay. The second cell of a wide character goes with the first, so no stretch starts on one.
+fn overlay_cols(now: &[StripCell], was: &[StripCell], text: &[StripCell]) -> Vec<std::ops::Range<usize>> {
+	const INK_MIN: usize = 4;
+	let inked = |cell: &StripCell| cell.c != ' ' || cell.bg.is_some() || cell.wide == 0;
+	let mut found = Vec::new();
+	let (mut start, mut ink, mut blanks) = (0, 0, 0);
+	let (mut first, mut last) = (0, 0);
+	let cols = now.len().min(was.len()).min(text.len());
+	for col in 0..=cols {
+		let same = col < cols && now[col] == was[col] && (col > start || now[col].wide != 0);
+		blanks = if same && !inked(&now[col]) { blanks + 1 } else { 0 };
+		if same && blanks < 2 {
+			if inked(&now[col]) && now[col] != text[col] {
+				first = if ink == 0 { col } else { first };
+				(last, ink) = (col, ink + 1);
+			}
+			continue;
+		}
+		if ink >= INK_MIN {
+			let half = now.get(last + 1).is_some_and(|cell| cell.wide == 0);
+			found.push(first..last + 1 + usize::from(half));
+		}
+		(start, ink) = (col + 1, 0);
+	}
+	found
+}
+
+// The rows a step hands the strip, out of last frame's cells. The rows are moved out rather than cloned, since `last_cells` is replaced whole after the step and snapshot_rows recycles emptied slots. An overlay already on a row is wiped off, or it'd show a second time in the reveal. It's told from the text by the first line past the held rows, since an overlay's own rows can read alike. Nothing for a stale or resized snapshot, so that step goes without its fill.
+fn take_rows(last_cells: &mut [Vec<StripCell>], cells: &[Vec<StripCell>], range: std::ops::Range<usize>, step: i32, held: (usize, usize)) -> Vec<Vec<StripCell>> {
+	if last_cells.len() != cells.len() || last_cells.first().map(Vec::len) != cells.first().map(Vec::len) {
+		return Vec::new();
+	}
+	let overlay = |row: usize| {
+		let on_hold = |i: usize| if step > 0 { i < held.0 } else { i >= cells.len().saturating_sub(held.1) };
+		let froms = std::iter::successors(row.checked_add_signed(step as isize), |i| i.checked_add_signed(step as isize));
+		let text = froms.map_while(|i| Some((i, last_cells.get(i)?))).find(|&(i, text)| !on_hold(i) && has_ink(text));
+		text.map_or_else(Vec::new, |(_, text)| overlay_cols(&cells[row], &last_cells[row], text))
+	};
+	let wipe: Vec<_> = range.clone().map(|row| if step == 0 { Vec::new() } else { overlay(row) }).collect();
+	let mut rows: Vec<Vec<StripCell>> = last_cells[range].iter_mut().map(std::mem::take).collect();
+	for (row, cols) in rows.iter_mut().zip(wipe) {
+		for span in cols {
+			for cell in &mut row[span] {
+				*cell = StripCell { c: ' ', fg: cell.fg, bg: None, bold: false, italic: false, wide: 1, rules: CellRules::default() };
+			}
+		}
+	}
+	rows
+}
+
+// Whether a row is the text it should be, `text`, give or take a scrollbar cell or a few digits of a counter. An overlay hides or adds a word at least, or leaves nothing of the text.
+fn came_along(row: &[StripCell], text: &[StripCell]) -> bool {
+	let some = row.iter().zip(text).any(|(cell, was)| cell.c != ' ' && cell.c == was.c);
+	some && overlay_cols(row, row, text).is_empty() && overlay_cols(text, text, row).is_empty()
+}
+
+// This frame's rows beside last frame's, as fingerprints and as cells, for working out which rows a slide holds still. `held` is the rows held at the top and at the bottom. They may grow while a slide runs, since an overlay can be drawn a frame or more after the scroll it belongs to (muffer's "Jump to bottom"), but they never shrink, or a held row would drop back into the moving text. An overlay is always looked for from `edges`, where the sliding region started out, top and one past the bottom. Looking on from the rows already held let every step add its own.
+struct StepRows<'a> {
+	cur: &'a [u64],
+	last: &'a [u64],
+	cells: &'a [Vec<StripCell>],
+	was: &'a [Vec<StripCell>],
+}
+
+impl StepRows<'_> {
+	// The shift of a step with no scroll recorded, 0 for none. While a slide runs, `sliding` is its region, and a repaint that isn't clean enough to start a slide can still go on with it or turn it round.
+	fn shift(&self, sliding: Option<(usize, usize)>) -> i32 {
+		let clean = scroll_shift_signed(self.cur, self.last, APP_SCROLL_MAX);
+		match sliding {
+			Some(edges) if clean == 0 => self.rough_shift(edges, APP_SCROLL_MAX as i32),
+			_ => clean,
+		}
+	}
+
+	// `scroll_shift_signed` for text that changes as it moves, such as live counters. The rows that moved whole pick the shift. Then two thirds of the region's text has to line up with it, where a row that isn't what it was counts too when only a bit differs, and a quarter of the region at least. A share of the changed rows isn't enough to ask for, since a panel that moves over still text is all that changes.
+	fn rough_shift(&self, (top, bottom): (usize, usize), max: i32) -> i32 {
+		let lines = self.cur.len();
+		if [self.last.len(), self.cells.len(), self.was.len()] != [lines; 3] || bottom > lines {
+			return 0;
+		}
+		let changed = |i: usize| self.cur[i] != self.last[i];
+		// each row, with the one it came from
+		let pairs = |shift: i32| (top..bottom).filter_map(move |to| Some((to, to.checked_add_signed(shift as isize)?))).filter(|(_, from)| (top..bottom).contains(from));
+		let whole = |shift: i32| pairs(shift).filter(|&(to, from)| self.cur[to] == self.last[from] && changed(to) && changed(from)).count();
+		let (moved, _, shift) = (1..=max).flat_map(|k| [k, -k]).map(|shift| (whole(shift), -shift.abs(), shift)).max().unwrap_or_default();
+		if moved < MOVED_MIN {
+			return 0;
+		}
+		let text = || pairs(shift).filter(|&(to, from)| has_ink(&self.cells[to]) || has_ink(&self.was[from]));
+		let along = text().filter(|&(to, from)| self.cur[to] == self.last[from] || changed(to) && came_along(&self.cells[to], &self.was[from])).count();
+		if along * 3 >= text().count() * 2 && along * 4 >= bottom - top { shift } else { 0 }
+	}
+
+	// A step with no scroll recorded. The first one measures the bands from a clean diff. Measuring them again on each step moves them by a row whenever a blank or matching line is next to one, so later steps pass in the edges it found and only add overlays. Returns those edges and the rows that left.
+	fn hold_inferred(&self, held: &mut (usize, usize), edges: Option<(usize, usize)>, shift: i32) -> ((usize, usize), std::ops::Range<usize>) {
+		let lines = self.cur.len();
+		let before = edges.map(|_| *held);
+		let edges = edges.unwrap_or_else(|| {
+			*held = slide_bands(self.cur, self.last, shift);
+			(held.0, lines - held.1)
+		});
+		self.hold_overlays(held, edges, shift);
+		(edges, leaving(*held, before, shift, lines))
+	}
+
+	// A step the engine recorded. The bands are the region's edges, except that a row at the edge away from the strip that reads the same as last frame is held too, such as the prompt less redraws after every scroll with no region of its own. The same text ends up in the same place either way. A blank row never counts, since a build can fall between an app's scroll and its draw of the freed row, as tmux flushes, and holding the row then makes its new line pop in while the rest slides. None when nothing is held on the strip's side, so the rows the engine kept are the ones to show.
+	fn hold_recorded(&self, held: &mut (usize, usize), region: &std::ops::Range<usize>, step: i32, fresh: bool, sliding: bool, blank: u64) -> Option<std::ops::Range<usize>> {
+		let lines = self.cur.len();
+		// what a slide still running holds, unless it was in some other region
+		let before = sliding.then_some(*held).filter(|&(top, bottom)| top < region.end && region.start < lines.saturating_sub(bottom));
+		if fresh {
+			let same = |i: usize| self.last.len() == lines && self.cur[i] == self.last[i] && self.cur[i] != blank;
+			let (mut top, mut bottom) = (region.start, region.end);
+			if step > 0 {
+				while bottom > top + 1 && same(bottom - 1) {
+					bottom -= 1;
+				}
+			} else {
+				while top + 1 < bottom && same(top) {
+					top += 1;
+				}
+			}
+			let (held_top, held_bottom) = before.unwrap_or_default();
+			*held = (top.max(held_top), (lines - bottom).max(held_bottom));
+		}
+		self.hold_overlays(held, (region.start, region.end), step);
+		let pinned = if step > 0 { held.0 > region.start } else { lines - held.1 < region.end };
+		pinned.then(|| leaving(*held, before, step, lines))
+	}
+
+	// A frame with no scroll while a slide runs. An overlay drawn over rows at the strip's edge is held, when the next row in didn't change, and the rows go to the strip as they were. A row the slide is still bringing in doesn't count when it was blank. It can be drawn late, and holding it makes it pop in. One that had text was drawn already, so what's on it now is an overlay, along with any blank row it covers, however far behind the slide is.
+	fn hold_still(&self, held: &mut (usize, usize), edges: (usize, usize), dir: i8, app_off: f32) -> std::ops::Range<usize> {
+		let (lines, (top, bottom)) = (self.cur.len(), edges);
+		if [self.last.len(), self.cells.len(), self.was.len()] != [lines; 3] || bottom > lines || bottom <= top || held.0 + held.1 >= lines || dir == 0 {
+			return 0..0;
+		}
+		let row = |n: usize| if dir > 0 { top + n } else { bottom - 1 - n };
+		let height = bottom - top;
+		let here = height.saturating_sub(app_off.abs().ceil() as usize);
+		let changed = (0..=height / 4).find(|&n| n < height && self.cur[row(n)] == self.last[row(n)]).unwrap_or(0);
+		let covered = (0..changed).take_while(|&n| !came_along(&self.cells[row(n)], &self.was[row(n)])).count();
+		let over = if (0..covered).any(|n| has_ink(&self.was[row(n)])) { covered } else { covered.min(here) };
+		let before = *held;
+		if dir > 0 {
+			held.0 = held.0.max(top + over);
+			before.0..held.0
+		} else {
+			held.1 = held.1.max(lines - bottom + over);
+			lines - held.1..lines - before.1
+		}
+	}
+
+	fn hold_overlays(&self, held: &mut (usize, usize), edges: (usize, usize), step: i32) {
+		let (lines, region) = (self.cur.len(), edges.0..edges.1);
+		let (over, stayed) = (self.overlay_edge(&region, step, true), self.overlay_edge(&region, step, false));
+		let (top, bottom) = if step > 0 { (over, stayed) } else { (stayed, over) };
+		*held = (held.0.max(region.start + top), held.1.max(lines.saturating_sub(region.end) + bottom));
+	}
+
+	// Rows of an overlay at one edge of the region, the strip's or the one new rows come in at. When 2 of its rows read alike, the scroll seems to have taken one onto the other. So the count can start further in, when the rows before it show the same overlay.
+	fn overlay_edge(&self, region: &std::ops::Range<usize>, step: i32, strip_side: bool) -> usize {
+		let at_top = strip_side == (step > 0);
+		let (inward, before) = if strip_side { (step, self.was) } else { (-step, self.cells) };
+		let row = |n: usize| if at_top { region.start + n } else { region.end - 1 - n };
+		let alike = |n: usize, of: usize| {
+			let text = row(of).checked_add_signed(inward as isize).and_then(|from| before.get(from));
+			text.is_some_and(|text| !overlay_cols(&self.cells[row(n)], &self.cells[row(of)], text).is_empty())
+		};
+		let found = (0..=region.len() / 4).find_map(|skip| {
+			let rest = if at_top { region.start + skip..region.end } else { region.start..region.end - skip };
+			let over = if strip_side { self.covered_edge(&rest, step) } else { self.stayed_edge(&rest, step) };
+			(over > 0).then_some((skip, over))
+		});
+		found.filter(|&(skip, _)| (0..skip).all(|n| alike(n, skip))).map_or(0, |(skip, over)| skip + over)
+	}
+
+	// Rows of an overlay at the strip's edge. A row that isn't what the scroll put there can still be text with a bit of it changed, and that slides.
+	fn covered_edge(&self, region: &std::ops::Range<usize>, step: i32) -> usize {
+		let over = repainted_edge(self.cur, self.last, region, step);
+		if [self.cells.len(), self.was.len()] != [self.cur.len(); 2] {
+			return over;
+		}
+		let covered = |n: usize| {
+			let row = if step > 0 { region.start + n } else { region.end - 1 - n };
+			row.checked_add_signed(step as isize).and_then(|from| self.was.get(from)).is_some_and(|text| !came_along(&self.cells[row], text))
+		};
+		(0..over).take_while(|&n| covered(n)).count()
+	}
+
+	// Rows of an overlay at the edge new rows come in at, which would slide in from past the edge along with them. Such a row changes with the text under it, so it takes the cells to tell, and the old row must not have gone where the scroll took the rest.
+	fn stayed_edge(&self, region: &std::ops::Range<usize>, step: i32) -> usize {
+		let n = self.cur.len();
+		if [self.last.len(), self.cells.len(), self.was.len()] != [n; 3] || region.end > n {
+			return 0;
+		}
+		let stayed = |over: usize| {
+			let row = if step > 0 { region.end - 1 - over } else { region.start + over };
+			row.checked_add_signed(-step as isize).is_some_and(|to| region.contains(&to) && self.cur[to] != self.last[row] && !overlay_cols(&self.cells[row], &self.was[row], &self.cells[to]).is_empty())
+		};
+		(0..region.len() / 4).take_while(|&over| stayed(over)).count()
+	}
+}
+
+// The whole screen in one fingerprint.
+fn screen_print(grid: &Grid<Cell>, lines: usize, cols: usize) -> u64 {
+	let mut rows = Vec::new();
+	snapshot_rows_into(grid, lines, cols, None, &mut rows);
+	rows_print(&rows)
+}
+
+fn rows_print(rows: &[u64]) -> u64 {
+	rows.iter().fold(0xcbf2_9ce4_8422_2325, |print, row| (print ^ row).wrapping_mul(0x0100_0000_01b3))
+}
+
+// How long a program gets to draw for a new size. A tick of its status line, a scroll for the old size, or half the redraw can come first.
+const REDRAW_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+// A resize the program may still be drawing for: the screen as it left it, and whether the program has changed that yet.
+struct Reflow {
+	print: u64,
+	at: std::time::Instant,
+	drawn: bool,
+}
+
+impl Reflow {
+	fn new(print: u64, at: std::time::Instant) -> Self {
+		Self { print, at, drawn: false }
+	}
+}
+
+// Whether a new size is still being drawn for, which is up to and including the first frame the program changes, and for REDRAW_WAIT at least. The resize moved the old text by itself, so next to that a frame can look like a scroll, or like rows held at the bottom.
+fn redrawn_for_size(reflowed: &mut Option<Reflow>, rows: &[u64], now: std::time::Instant) -> bool {
+	reflowed.take_if(|size| size.drawn && now.saturating_duration_since(size.at) >= REDRAW_WAIT);
+	let Some(size) = reflowed else { return false };
+	size.drawn |= size.print != rows_print(rows);
+	true
+}
+
+// Where a frame's slide comes from.
+#[derive(Clone, Copy)]
+enum Moved {
+	Recorded(i32),
+	// nothing recorded, so the rows are compared
+	Unrecorded,
+	// no slide, and no rows newly held
+	Unknown,
+}
+
+// Every slide starts here, so what rules one out goes in here too. A recorded scroll is exact, but the rows it's held against aren't when the size just changed.
+fn what_moved(reflowed: &mut Option<Reflow>, rows: &[u64], now: std::time::Instant, step: Option<i32>, compare: bool) -> Moved {
+	match step {
+		_ if redrawn_for_size(reflowed, rows, now) => Moved::Unknown,
+		Some(step) => Moved::Recorded(step),
+		None if compare => Moved::Unrecorded,
+		None => Moved::Unknown,
+	}
+}
+
+// A slide goes when its strip does. One left easing without it shows background in the gap, and also goes on holding rows by edges that are no longer there.
+fn end_slide(scroll: &mut Scroll, strip: &mut OffStrip) {
+	scroll.cancel_app_scroll();
+	strip.clear();
+}
+
+// The rows a step pushes past the held edge. When that edge moved in during the slide, the rows it took over are still on their way out, so they go along.
+fn leaving(held: (usize, usize), before: Option<(usize, usize)>, step: i32, lines: usize) -> std::ops::Range<usize> {
+	let range = vanished_range(step, held.0, held.1, lines);
+	match before {
+		Some((top, _)) if step > 0 => top.min(range.start)..range.end,
+		Some((_, bottom)) if step < 0 => range.start..lines.saturating_sub(bottom).max(range.end),
+		_ => range,
+	}
+}
+
 // Whether this frame may read the row diff as a scroll (`scroll_shift_signed`).
 // Only where the engine recorded none, since a recorded scroll is exact and
 // handled first. Then always on the alt screen, and on the normal screen only
@@ -4595,11 +4864,12 @@ mod vhist_probe;
 
 #[cfg(test)]
 mod tests {
-	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip};
+	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StepRows, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, pair_reach, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, take_rows, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip, word_reach};
 	use crate::{config, palette};
 	use alacritty_terminal::event::{Event, EventListener};
 	use alacritty_terminal::grid::Dimensions;
 	use alacritty_terminal::index::{Column, Line, Point, Side};
+	use alacritty_terminal::selection::{Selection, SelectionType};
 	use alacritty_terminal::term::cell::Flags;
 	use alacritty_terminal::term::{Config as TermConfig, Term};
 	use alacritty_terminal::vte::ansi::{CursorShape, Processor};
@@ -4839,6 +5109,137 @@ mod tests {
 
 		let accented = term_fed(10, 2, 0, "e\u{301}");
 		assert_eq!(accented.grid()[Line(0)][Column(0)].zerowidth(), Some(&['\u{301}'][..]), "an ordinary accent is kept");
+	}
+
+	// Test ID: dgyst
+	#[test]
+	fn a_word_like_a_path_sheds_its_sentence_period() {
+		let picked = |cols: usize, line: &str, click: usize| {
+			let mut term = term_fed(cols, 6, 0, line);
+			let at = Point::new(Line((click / cols) as i32), Column(click % cols));
+			let (start, end) = word_reach(&term, at)?;
+			let mut sel = Selection::new(SelectionType::Simple, start, Side::Left);
+			sel.update(end, Side::Right);
+			term.selection = Some(sel);
+			term.selection_to_string()
+		};
+		assert_eq!(picked(40, "see src/main.rs. Then", 6).as_deref(), Some("src/main.rs"));
+		assert_eq!(picked(40, "see src/main.rs. Then", 15).as_deref(), Some("src/main.rs"), "a click on the period");
+		assert_eq!(picked(40, "see www.example.com.", 6).as_deref(), Some("www.example.com"));
+		// across a wrap, with the period alone on the second row
+		assert_eq!(picked(8, "ab/c.txt.", 1).as_deref(), Some("ab/c.txt"));
+		// wide characters, the last one right before the period
+		assert_eq!(picked(40, "src/数据.", 1).as_deref(), Some("src/数据"));
+		assert_eq!(picked(40, "all done. Then", 5), None);
+		assert_eq!(picked(40, "cd ../.. now", 4), None);
+		assert_eq!(picked(40, "see src/main.rs now", 6), None);
+	}
+
+	// Test ID: dgysv
+	#[test]
+	fn a_path_alone_in_a_pair_sheds_its_sentence_period() {
+		let text = |line: &str| {
+			let r = row(line);
+			let (s, e) = pair_inside(&r, 3, PAIRS).unwrap();
+			r[s..=e].iter().collect::<String>()
+		};
+		assert_eq!(text("(src/main.rs.)"), "src/main.rs");
+		assert_eq!(text("(see src/main.rs.)"), "see src/main.rs.", "a phrase stays whole");
+		assert_eq!(text("(done.)"), "done.");
+	}
+
+	// The second half of a wide character isn't a space between words.
+	// Test ID: dgyt7
+	#[test]
+	fn a_path_with_wide_characters_alone_in_a_pair_sheds_its_sentence_period() {
+		let picked = |line: &str, click: usize, pairs: &[(char, char)]| {
+			let mut term = term_fed(40, 2, 0, line);
+			let (start, end) = pair_reach(term.grid(), Point::new(Line(0), Column(click)), pairs)?;
+			let mut sel = Selection::new(SelectionType::Simple, start, Side::Left);
+			sel.update(end, Side::Right);
+			term.selection = Some(sel);
+			term.selection_to_string()
+		};
+		assert_eq!(picked("(src/数据.)", 2, PAIRS).as_deref(), Some("src/数据"));
+		assert_eq!(picked("(src/数据.)", 6, PAIRS).as_deref(), Some("src/数据"), "a click on a second half");
+		assert_eq!(picked("(数据/a.txt.)", 7, PAIRS).as_deref(), Some("数据/a.txt"));
+		assert_eq!(picked("( src/数据 )", 3, PAIRS).as_deref(), Some("src/数据"));
+		assert_eq!(picked("(see src/数据.)", 2, PAIRS).as_deref(), Some("see src/数据."), "a phrase stays whole");
+		assert_eq!(picked("(数据.)", 2, PAIRS).as_deref(), Some("数据."), "so does a plain word");
+		assert_eq!(picked("(数.数.)", 2, PAIRS).as_deref(), Some("数.数."), "and an abbreviation");
+		// a wide opener has a second half too
+		assert_eq!(picked("（src/a.）", 4, &[('（', '）')]).as_deref(), Some("src/a"));
+	}
+
+	// What a double-click takes in the text a terminal shows most, through every rule in the order the app asks them.
+	// Test ID: dgzvj
+	#[test]
+	fn a_double_click_takes_what_a_reader_sees_as_one_thing() {
+		let picked = |cols: usize, line: &str, click: usize| {
+			let separators = alacritty_terminal::term::SEMANTIC_ESCAPE_CHARS.chars().filter(|&c| c != ':').collect();
+			let mut term = Term::new(TermConfig { semantic_escape_chars: separators, ..Default::default() }, &crate::term::TermDimensions { columns: cols, screen_lines: 8 }, VoidListener);
+			feed(&mut term, line);
+			let at = Point::new(Line((click / cols) as i32), Column(click % cols));
+			let span = shape_reach(term.grid(), at).or_else(|| pair_reach(term.grid(), at, PAIRS)).or_else(|| bracket_reach(term.grid(), at)).or_else(|| word_reach(&term, at));
+			let mut sel = Selection::new(if span.is_some() { SelectionType::Simple } else { SelectionType::Semantic }, span.map_or(at, |s| s.0), Side::Left);
+			if let Some((_, end)) = span {
+				sel.update(end, Side::Right);
+			}
+			term.selection = Some(sel);
+			term.selection_to_string().unwrap_or_default()
+		};
+		#[rustfmt::skip]
+		let cases = [
+			// shell output
+			("ls: cannot access '/srv/my dir': No such file or directory", "dir", "/srv/my dir"),
+			("bash: /srv/x: Permission denied. Try /srv/y instead.", "srv", "/srv/x"),
+			("bash: /srv/x: Permission denied. Try /srv/y instead.", "denied", "denied."),
+			("cp: cannot stat '/tmp/a': No such file; tried '/tmp/b'", "tmp", "/tmp/a"),
+			("/dev/sda1 on /mnt/usb type ext4 (rw,relatime)", "sda1", "/dev/sda1"),
+			("bin -> /usr/bin", "usr", "/usr/bin"),
+			("/dev/disk0 -> /dev/sda", "disk0", "/dev/disk0"),
+			("Saved to '/home/u/Screenshot 2026-12-22 at 10.15.32.png'.", "at", "/home/u/Screenshot 2026-12-22 at 10.15.32.png"),
+			// compiler errors
+			("  --> src/main.rs:12:5", "main", "src/main.rs:12:5"),
+			("/usr/include/stdio.h:33:10: fatal error: bits/x.h: No such file", "stdio", "/usr/include/stdio.h"),
+			("  File \"/usr/lib/python3/x.py\", line 12, in <module>", "python3", "/usr/lib/python3/x.py"),
+			("C:\\a b\\c.cs(12,5): error CS1002", "a b", "C:\\a b\\c.cs"),
+			// prose
+			("The logs are in /var/log. See also /var/lib/app.", "log.", "/var/log"),
+			("The logs are in /var/log, /var/lib and /srv/x.", "lib", "/var/lib"),
+			("It's in '/etc/hosts', isn't it?", "etc", "/etc/hosts"),
+			("Look in src/main.rs. Then stop.", "src", "src/main.rs"),
+			("Ask www.example.com. They know.", "www", "www.example.com"),
+			("That's all. Bye.", "all", "all."),
+			// markdown
+			("Install it to `/usr/local/bin` and add it to `$PATH`.", "local", "/usr/local/bin"),
+			("Edit `/etc/fstab`, then run `mount -a`.", "etc", "/etc/fstab"),
+			("Edit `/etc/fstab`, then run `mount -a`.", "mount", "mount -a"),
+			("See [the docs](/docs/setup.md) for more.", "setup", "/docs/setup.md"),
+			("In ``/usr/share/doc`` it says", "share", "/usr/share/doc"),
+			// git
+			("Cloning into '/srv/my repo'...", "repo", "/srv/my repo"),
+			("Initialized empty Git repository in /srv/my repo/.git/", "Initialized", "Initialized"),
+			("Initialized empty Git repository in /srv/my repo/.git/", "srv", "/srv/my repo/.git/"),
+			("Your branch is up to date with 'origin/main'.", "origin", "origin/main"),
+			("diff --git a/src/main.rs b/src/main.rs", "a/src", "a/src/main.rs"),
+			// Windows
+			("'C:\\Users\\jim\\my file.txt' is not recognized", "file", "C:\\Users\\jim\\my file.txt"),
+			("C:\\Users\\jim>cd \"C:\\Program Files (x86)\\Common Files\"", "Common", "C:\\Program Files (x86)\\Common Files"),
+			("C:\\> robocopy C:\\a D:\\b /MIR", "D:", "D:\\b"),
+			("PS C:\\Users\\jim> & 'C:\\Program Files\\Git\\git.exe' status", "Git", "C:\\Program Files\\Git\\git.exe"),
+			// URLs
+			("Visit https://example.com/docs. Then see /srv/x.", "docs", "https://example.com/docs"),
+			("(see https://example.com/a_(b)).", "example", "https://example.com/a_(b)"),
+			("Or `https://example.com/x`, if up.", "example", "https://example.com/x"),
+			("curl -o '/tmp/a b' \"https://example.com/x?y=1\"", "example", "https://example.com/x?y=1"),
+		];
+		let wrong: Vec<_> = cases.iter().map(|&(line, click, want)| (line, click, want, picked(120, line, line.find(click).unwrap()))).filter(|(_, _, want, got)| want != got).collect();
+		assert!(wrong.is_empty(), "{wrong:#?}");
+		// a quoted path that wrapped, from either row
+		for click in [13, 25] {
+			assert_eq!(picked(20, "cannot open '/srv/St. John Smith/a b' now", click), "/srv/St. John Smith/a b", "a click at {click}");
+		}
 	}
 
 	// A double-click on an unmatched bracket had the engine look through the
@@ -6132,6 +6533,281 @@ mod tests {
 		assert_eq!(repainted_edge(&cur, &last, &(0..25), -1), 0);
 		assert_eq!(repainted_edge(&cur, &last, &(0..25), 3), 0);
 		assert_eq!(repainted_edge(&last, &last, &(0..25), 25), 0);
+	}
+
+	// 2 frames of 24 rows, as fingerprints and cells, for the held-row rules.
+	struct Frames {
+		cur: Vec<u64>,
+		last: Vec<u64>,
+		cells: Vec<Vec<StripCell>>,
+		was: Vec<Vec<StripCell>>,
+	}
+
+	impl Frames {
+		fn new(last: &[String], cur: &[String]) -> Self {
+			let prints = |rows: &[String]| rows.iter().map(|row| fnv_row(row.chars())).collect();
+			let cells = |rows: &[String]| rows.iter().map(|row| text_row(row)).collect();
+			Self { cur: prints(cur), last: prints(last), cells: cells(cur), was: cells(last) }
+		}
+
+		fn rows(&self) -> StepRows<'_> {
+			StepRows { cur: &self.cur, last: &self.last, cells: &self.cells, was: &self.was }
+		}
+	}
+
+	// A listing from line `first`. Its lines all start alike and end different than the rest.
+	fn listing(first: usize) -> Vec<String> {
+		(first..first + 24).map(|i| format!("  out {i:04} same words here {:03}", i * 7919 % 1000)).collect()
+	}
+
+	// The same with a pill over the row at `row`.
+	fn piled(mut rows: Vec<String>, row: usize) -> Vec<String> {
+		rows[row].replace_range(12..28, " Jump to bottom ");
+		rows
+	}
+
+	// Test ID: dgyj1
+	#[test]
+	fn an_overlay_stays_on_the_edge_new_rows_come_in_at() {
+		// a notch down with the pill on the last row, then the same upside down
+		for k in [1usize, 3] {
+			let down = Frames::new(&piled(listing(100), 23), &piled(listing(100 + k), 23));
+			assert_eq!(down.rows().stayed_edge(&(0..24), k as i32), 1, "down {k}");
+			let up = Frames::new(&piled(listing(100), 0), &piled(listing(100 - k), 0));
+			assert_eq!(up.rows().stayed_edge(&(0..24), -(k as i32)), 1, "up {k}");
+		}
+		// plain output, however alike its lines are
+		for k in [1usize, 3] {
+			let plain = Frames::new(&listing(100), &listing(100 + k));
+			assert_eq!(plain.rows().stayed_edge(&(0..24), k as i32), 0);
+			assert_eq!(Frames::new(&listing(100 + k), &listing(100)).rows().stayed_edge(&(0..24), -(k as i32)), 0);
+		}
+		// a screen drawn over with something else
+		let other: Vec<String> = (0..24).map(|i| format!("  new {i:04} same words here xyz")).collect();
+		assert_eq!(Frames::new(&listing(100), &other).rows().stayed_edge(&(0..24), 1), 0);
+	}
+
+	// Test ID: dgyj2
+	#[test]
+	fn a_pill_drawn_after_the_scroll_is_held_from_there() {
+		let hold = |last: &[String], cur: &[String], dir: i8, off: f32| {
+			let mut held = (0, 0);
+			let range = Frames::new(last, cur).rows().hold_still(&mut held, (0, 24), dir, off);
+			(held, range)
+		};
+		assert_eq!(hold(&listing(100), &piled(listing(100), 23), -1, -2.5), ((0, 1), 23..24));
+		assert_eq!(hold(&listing(100), &piled(listing(100), 0), 1, 2.5), ((1, 0), 0..1));
+		// nothing changed, or everything did
+		assert_eq!(hold(&listing(100), &listing(100), -1, -2.5), ((0, 0), 24..24));
+		assert_eq!(hold(&listing(100), &listing(500), -1, -2.5), ((0, 0), 24..24));
+		// nor is there anything to hold once a resize leaves fewer rows than were held
+		for (dir, mut held) in [(1, (30, 0)), (-1, (0, 30))] {
+			let frames = Frames::new(&listing(100), &piled(listing(100), if dir > 0 { 0 } else { 23 }));
+			assert_eq!(frames.rows().hold_still(&mut held, (0, 24), dir, 2.5 * f32::from(dir)), 0..0);
+		}
+		// a change on the side the rows come in at is the program drawing them
+		assert_eq!(hold(&listing(100), &piled(listing(100), 0), -1, -2.5), ((0, 0), 24..24));
+		// and so is a blank row filled in while the slide is still bringing the whole height in
+		let mut undrawn = listing(100);
+		undrawn[23] = " ".repeat(34);
+		assert_eq!(hold(&undrawn, &listing(100), -1, -24.0), ((0, 0), 24..24));
+		// 2026122119434618. A row that had text was drawn by then, so it's covered, and a blank one beside it goes along.
+		for off in [-24.0, -60.0] {
+			assert_eq!(hold(&listing(100), &piled(listing(100), 23), -1, off), ((0, 1), 23..24));
+			assert_eq!(hold(&listing(100), &piled(listing(100), 0), 1, -off), ((1, 0), 0..1));
+			assert_eq!(hold(&undrawn, &piled(piled(undrawn.clone(), 22), 23), -1, off), ((0, 2), 22..24));
+			assert_eq!(hold(&undrawn, &piled(undrawn.clone(), 23), -1, off), ((0, 0), 24..24));
+		}
+	}
+
+	// Test ID: dgyj3
+	#[test]
+	fn held_rows_never_shrink_while_a_slide_runs() {
+		// The first step was a repaint and held 3 rows at the bottom. The next one is recorded, over a region that reaches a row further.
+		let frames = Frames::new(&listing(100), &listing(99));
+		let blank = fnv_row([' '; 34].into_iter());
+		let mut held = (0, 3);
+		let range = frames.rows().hold_recorded(&mut held, &(0..22), -1, true, true, blank);
+		assert_eq!((held, range), ((0, 3), Some(20..21)));
+		// at rest it starts over, and so does a slide in some other region
+		held = (0, 3);
+		assert_eq!(frames.rows().hold_recorded(&mut held, &(0..22), -1, true, false, blank), None);
+		assert_eq!(held, (0, 2));
+		held = (0, 14);
+		assert_eq!(frames.rows().hold_recorded(&mut held, &(12..22), -1, true, true, blank), None);
+		assert_eq!(held, (12, 2));
+	}
+
+	// Test ID: dgykc
+	#[test]
+	fn a_held_row_is_no_place_to_look_on_from() {
+		// 2026122118102800. One row is held at the strip's edge, and only the row past it changed as if something were drawn over it. The edge row came along, so there's no overlay at the edge, and the next step would have added the next.
+		let blank = fnv_row([' '; 34].into_iter());
+		for k in [1i32, 3] {
+			for back in [true, false] {
+				let step = if back { -k } else { k };
+				let (past, edge, one) = if back { (22, 23, (0, 1)) } else { (1, 0, (1, 0)) };
+				let moved = Frames::new(&listing(100), &piled(listing((100 + step) as usize), past));
+				let mut held = one;
+				let (edges, _) = moved.rows().hold_inferred(&mut held, Some((0, 24)), step);
+				assert_eq!((held, edges), (one, (0, 24)), "repainted, by {step}");
+				moved.rows().hold_recorded(&mut held, &(0..24), step, false, true, blank);
+				assert_eq!(held, one, "recorded, by {step}");
+				let still = Frames::new(&listing(100), &piled(listing(100), past));
+				let range = still.rows().hold_still(&mut held, (0, 24), step.signum() as i8, step as f32);
+				assert_eq!((held, range.len()), (one, 0), "still, by {step}");
+				// an overlay that takes in the edge row as well is held whole
+				let both = Frames::new(&listing(100), &piled(piled(listing((100 + step) as usize), past), edge));
+				both.rows().hold_inferred(&mut held, Some((0, 24)), step);
+				assert_eq!(held.0 + held.1, 2, "2 rows, by {step}");
+			}
+		}
+	}
+
+	// Test ID: dgykd
+	#[test]
+	fn text_with_a_bit_of_it_changed_came_along() {
+		let came = |row: &str, text: &str| super::came_along(&text_row(row), &text_row(text));
+		assert!(came("  out 0100 same words   |", "  out 0100 same words   #"), "scrollbar");
+		assert!(came("  job 12 running 10s     ", "  job 12 running 9s      "), "counter");
+		assert!(!came("  out 01 Jump to bottom  ", "  out 0100 same words    "), "over text");
+		assert!(!came("  out 0100    3 new      ", "  out 0100 same words    "), "short, but it hides a word");
+		assert!(!came("  out 7%                 ", "  out 0100 same words    "), "too short to tell by itself");
+		assert!(!came(":                        ", "  out 0100 same words    "), "a prompt");
+		assert!(!came(":                        ", "                         "), "a prompt over a blank line");
+		assert!(!came("                         ", "  out 0100 same words    "), "wiped");
+		// and in a step, a row with only its scrollbar cell changed isn't held
+		let mut cur = listing(99);
+		cur[23].replace_range(29..30, "#");
+		let frames = Frames::new(&listing(100), &cur);
+		assert_eq!(repainted_edge(&frames.cur, &frames.last, &(0..24), -1), 1);
+		assert_eq!(frames.rows().covered_edge(&(0..24), -1), 0);
+		let mut held = (0, 0);
+		cur = listing(100);
+		cur[23].replace_range(29..30, "#");
+		Frames::new(&listing(100), &cur).rows().hold_still(&mut held, (0, 24), -1, -2.5);
+		assert_eq!(held, (0, 0));
+	}
+
+	// Test ID: dgyj4
+	#[test]
+	fn a_row_goes_to_the_strip_without_the_overlay_on_it() {
+		// the pill was already on the row, and the slide let it ride until now
+		let text = |rows: &[Vec<StripCell>]| -> Vec<String> { rows.iter().map(|row| row.iter().map(|cell| cell.c).collect()).collect() };
+		let last = piled(listing(100), 23);
+		let mut frames = Frames::new(&last, &piled(listing(99), 23));
+		let rows = take_rows(&mut frames.was, &frames.cells, 22..24, -1, (0, 1));
+		assert_eq!(rows.len(), 2);
+		assert_eq!(text(&rows)[0], last[22]);
+		assert!(!text(&rows)[1].contains("Jump"), "{:?}", text(&rows)[1]);
+		assert!(text(&rows)[1].starts_with("  out 0123"), "the text beside it stays: {:?}", text(&rows)[1]);
+		// a row the pill has only now covered goes whole
+		let mut frames = Frames::new(&listing(100), &piled(listing(99), 23));
+		assert_eq!(text(&take_rows(&mut frames.was, &frames.cells, 22..24, -1, (0, 1))), listing(100)[22..]);
+		// a snapshot from before a resize fills nothing
+		assert!(take_rows(&mut [], &frames.cells, 22..24, -1, (0, 1)).is_empty());
+	}
+
+	// Test ID: dgzpq
+	#[test]
+	fn a_wiped_row_keeps_its_text_where_it_was() {
+		// 2026122119434596. The rest of a wide character went with an overlay beside it, and came back as a column of its own.
+		let cells = |text: &str| -> Vec<StripCell> { text_row(text).into_iter().flat_map(|cell| if cell.c < '\u{4e00}' { vec![cell] } else { vec![StripCell { wide: 2, ..cell }, StripCell { c: ' ', wide: 0, ..cell }] }).collect() };
+		let read = |row: &[StripCell]| row.iter().map(|cell| cell.c).collect::<String>();
+		let cases = [
+			("子丑寅卯辰巳午未", "天地玄 Jump 洪荒", "子丑寅 Jump 午未", "天 地 玄       洪 荒 "),
+			("plain words here", "天地玄 Jump 洪荒", "子丑寅 Jump 午未", "天 地 玄       洪 荒 "),
+			// and one that's in wide characters itself
+			("子丑寅卯辰巳午未", "天地跳到底部洪荒", "子丑跳到底部午未", "天 地         洪 荒 "),
+		];
+		for (past, was, now, want) in cases {
+			for step in [-1, 1] {
+				let (mut last, mut cur) = ([past, was].map(cells), [past, now].map(cells));
+				if step > 0 {
+					last.reverse();
+					cur.reverse();
+				}
+				let (row, held) = if step < 0 { (1, (0, 1)) } else { (0, (1, 0)) };
+				let rows = take_rows(&mut last, &cur, row..row + 1, step, held);
+				assert_eq!(read(&rows[0]), want, "by {step}, past {past}");
+				assert_eq!(rows[0].iter().map(|cell| usize::from(cell.wide)).sum::<usize>(), 16, "by {step}, past {past}");
+			}
+		}
+	}
+
+	// Test ID: dgzpr
+	#[test]
+	fn both_rows_of_an_overlay_are_wiped_when_they_read_alike() {
+		// 2026122119434596
+		let read = |row: &[StripCell]| row.iter().map(|cell| cell.c).collect::<String>();
+		let both = |first: usize, at: usize| piled(piled(listing(first), at), at + 1);
+		for (step, at, held) in [(-1, 22, (0, 2)), (1, 0, (2, 0))] {
+			let cur = if step < 0 { 99 } else { 101 };
+			// with a blank line next to the overlay too, which says nothing about the text
+			for gap in [false, true] {
+				let mut frames = Frames::new(&both(100, at), &both(cur, at));
+				if gap {
+					frames.was[if step < 0 { at - 1 } else { at + 2 }] = text_row(&" ".repeat(34));
+				}
+				for (i, row) in take_rows(&mut frames.was, &frames.cells, at..at + 2, step, held).iter().enumerate() {
+					let mut want = listing(100 + at).swap_remove(i);
+					want.replace_range(12..28, &" ".repeat(16));
+					assert_eq!(read(row), want, "by {step}, gap {gap}");
+				}
+			}
+			// and the slide holds both from its first step
+			let frames = Frames::new(&both(100, at), &both(cur, at));
+			let mut now = (0, 0);
+			frames.rows().hold_inferred(&mut now, None, step);
+			assert_eq!(now, held, "repainted, by {step}");
+			now = (0, 0);
+			frames.rows().hold_recorded(&mut now, &(0..24), step, true, false, 0);
+			assert_eq!(now, held, "recorded, by {step}");
+		}
+		// 2 text lines that read alike did scroll, whatever is drawn over the next one
+		let mut last = listing(100);
+		last[22] = last[23].clone();
+		let mut cur = last.clone();
+		cur.rotate_right(1);
+		cur[23] = last[22].clone();
+		let frames = Frames::new(&last, &piled(cur, 22));
+		assert_eq!(frames.rows().overlay_edge(&(0..24), -1, true), 0);
+	}
+
+	// Test ID: dgzpv
+	#[test]
+	fn text_that_changes_as_it_moves_only_goes_on_with_a_slide() {
+		// 2026122120062256. Counters on 2 lines of 3, which leaves too few that moved whole.
+		let clock = |row: &String, tick: usize| format!("{}{tick:02}s", &row[..27]);
+		let ticking = |first: usize, tick: usize| -> Vec<String> { listing(first).iter().enumerate().map(|(i, row)| if (first + i).is_multiple_of(3) { row.clone() } else { clock(row, tick) }).collect() };
+		let shift = |last: &[String], cur: &[String], sliding: Option<(usize, usize)>| Frames::new(last, cur).rows().shift(sliding);
+		for by in [-3i32, -1, 1, 3] {
+			let to = (100 + by) as usize;
+			assert_eq!(shift(&ticking(100, 10), &ticking(to, 27), None), 0, "by {by} at rest");
+			for edges in [(0, 24), (2, 22)] {
+				assert_eq!(shift(&ticking(100, 10), &ticking(to, 27), Some(edges)), by, "by {by} in {edges:?}");
+			}
+		}
+		// ticking in place on some lines or on all, a new screen, and one with 3 lines that did move
+		let all = |tick: usize| -> Vec<String> { listing(100).iter().map(|row| clock(row, tick)).collect() };
+		let mut some = listing(500);
+		some[10..13].clone_from_slice(&listing(100)[12..15]);
+		// or a new page with the old one's last 4 lines at its top, too few to go by
+		let mut page = listing(500);
+		page[..4].clone_from_slice(&listing(100)[20..]);
+		for (last, cur) in [(ticking(100, 10), ticking(100, 27)), (all(10), all(27)), (listing(100), listing(500)), (listing(100), some), (listing(100), page)] {
+			assert_eq!(shift(&last, &cur, Some((0, 24))), 0, "{cur:#?}");
+		}
+		// a panel that moves over blank rows while a list above it changes, since blank rows line up with any shift
+		let panel = |first: usize, at: usize| -> Vec<String> {
+			let mut rows = vec![" ".repeat(listing(0)[0].len()); 24];
+			rows[..6].clone_from_slice(&listing(first)[..6]);
+			rows[at..at + 4].clone_from_slice(&listing(900)[..4]);
+			rows
+		};
+		assert_eq!(shift(&panel(100, 14), &panel(500, 10), Some((0, 24))), 0, "a panel over blank rows");
+		// a region from before a resize
+		assert_eq!(shift(&ticking(100, 10), &ticking(101, 27), Some((0, 30))), 0);
 	}
 
 	// App-scroll cases, per app, for the alt-screen slide. Each full-screen app

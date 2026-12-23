@@ -59,10 +59,11 @@
 
 ## Text from git goes into PS1, which bash expands at every prompt. A branch named '$(cmd)' is legal, and would run.
 ## Root sees a '$' in a name as '#', since '\$' is the prompt's own uid escape; that is display only.
+## A backslash takes 4, since bash goes over PS1 twice. With 2, one before a '$' used up that one's escape, and the command ran.
 ## Values come back through the variable named in $1, since a $( ) would cost a process.
 function fX9ps1Git_PromptSafe() {
 	local val="${2//[[:cntrl:]]/}"
-	val="${val//\\/\\\\}"
+	val="${val//\\/\\\\\\\\}"
 	val="${val//\$/\\\$}"
 	val="${val//\`/\\\`}"
 	printf -v "${1}" '%s' "${val}"
@@ -83,17 +84,101 @@ function fX9ps1Git_MaybeInRepo() {
 	done
 }
 
-## The value of key $2 in $3, which is 'git config --get-regexp' output.
+## The value of key $2 in $3, which is 'git config --get-regexp' output, with or without scopes.
+## Line by line, since cutting it out of the whole text took seconds with a couple thousand branches.
 function fX9ps1Git_ConfigValue() {
-	local -r nl=$'\n'
-	local val="${nl}${3}"
-	if [[ "${val}" == *"${nl}${2} "* ]]; then
-		val="${val#*"${nl}${2} "}"
-		val="${val%%"${nl}"*}"
+	local -r tab=$'\t'
+	local line=""
+	printf -v "${1}" '%s' ""
+	while IFS= read -r line; do
+		case "${line}" in
+			"${2} "*|[a-z]*"${tab}${2} "*)
+				printf -v "${1}" '%s' "${line#*"${2} "}"
+				return 0 ;;
+		esac
+	done <<< "${3}"
+}
+
+## Goes to the top of the work tree, and makes that the work tree whatever core.worktree says. Runs in the $( ) that git then takes over, so none of it stays in the shell.
+## 'git status' goes to core.worktree before it reads the config, and 'git config' doesn't. An include can depend on the folder, so without this one could see a command the other didn't.
+function fX9ps1Git_GoToTop() {
+	local last=""  line=""  || return 1
+	## Only 'git config' heeds GIT_CONFIG. The others keep a partial clone from fetching what it lacks, with a command its config can name. Git before 2.45 only heeds the last one.
+	unset GIT_CONFIG && export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none || return 1
+	if [[ -n "${GIT_DIR:-}" ]]; then
+		case "${GIT_DIR}" in /*|[A-Za-z]:*) ;; *) GIT_DIR="${PWD}/${GIT_DIR}" ;; esac
+		CDPATH="" builtin cd -P "${GIT_WORK_TREE:-.}" >/dev/null 2>&1 || return 1
 	else
-		val=""
+		builtin cd -P . >/dev/null 2>&1 || return 1
+		until [[ -f .git || -e .git/HEAD || -L .git/HEAD ]]; do
+			## Git doesn't look above a bare repository, and the inside of a .git folder counts as one
+			if [[ -e HEAD && -d objects && -d refs ]]; then return 1; fi
+			last="${PWD}"
+			if [[ -n "${last%/*}" && ":${GIT_CEILING_DIRECTORIES:-}:" == *":${last%/*}:"* ]]; then return 1; fi
+			builtin cd .. >/dev/null 2>&1 || return 1
+			if [[ "${PWD}" == "${last}" ]]; then return 1; fi
+		done
 	fi
-	printf -v "${1}" '%s' "${val}"
+	## A bare repository has no files to show, but a work tree added to one does.
+	if ((isBare)); then
+		if [[ -f .git ]]; then IFS= read -r line < .git || true; fi
+		if [[ "${line}" != *[/\\]worktrees[/\\]* ]]; then return 1; fi
+	fi
+	export GIT_WORK_TREE="${PWD}"
+}
+
+## Fills the caller's gitConfig with the settings the prompt reads, and gitArgs with options that keep 'git status' from running
+## any command the repository's own config names. A downloaded one can name plenty. Fails if there's one that can't be turned off.
+function fX9ps1Git_ReadConfig() {
+	local keys='^(filter\.|include|lfs\.(storage$|extension\.)|core\.bare$|branch\..*\.remote$|remote\..*\.url$)'  tab=$'\t'  line=""  scope=""  name=""  var=""  || return 1
+	local -i status=0  hasLfs=0  skipLfs=0  || return 1
+	gitArgs=(--no-optional-locks -c core.fsmonitor=false -c status.renames=false)  ## A search for renames can read files a partial clone doesn't have.
+	if [[ -z "${__x9ps1Git_NoScopes:-}" ]]; then
+		gitConfig="$(fX9ps1Git_GoToTop || exit 128; exec git config --show-scope --get-regexp "${keys}" 2>/dev/null)" || status=$?
+		if ((status == 129)); then __x9ps1Git_NoScopes=1; fi
+	fi
+	## Git before 2.26 can't say whose setting it is, so there every filter counts as the repository's.
+	if [[ -n "${__x9ps1Git_NoScopes:-}" ]]; then
+		status=0
+		gitConfig="$(fX9ps1Git_GoToTop || exit 128; exec git config --get-regexp "${keys}" 2>/dev/null)" || status=$?
+	fi
+	if ((status > 1)); then return 1; fi
+	case "${gitConfig}" in *filter.*|*lfs.*|*include*|*"core.bare true"*) ;; *) return 0 ;; esac
+	## Each setting starts a line, whatever its value has in it. So a line break in a value can add a line here, but can't hide one.
+	while IFS= read -r line; do
+		## A scope has no dot, and a key always does.
+		scope="${line%%"${tab}"*}"
+		case "${scope}" in
+			*.*)  scope="" ;;
+			*)    line="${line#*"${tab}"}" ;;
+		esac
+		if [[ "${line}" == lfs.* ]]; then skipLfs=1; continue; fi
+		name=""
+		if [[ "${line}" == filter.* ]]; then
+			## Only the name is used, never the value.
+			name="${line#filter.}"
+			name="${name%% *}"
+			var="${name##*.}"
+			name="${name%".${var}"}"
+			if [[ "${name}" == "lfs" ]]; then hasLfs=1; continue; fi
+		fi
+		case "${scope}" in system|global|command) continue ;; esac
+		case "${line}" in
+			## On Windows that's a path on a server, which could answer git status with something else than it did here.
+			include*".path "[/\\][/\\]*)  return 1 ;;
+			"core.bare true")             isBare=1 ;;
+			filter.*)
+				if [[ -z "${name}" || "${name}" == "${var}" || "${name}" == *[!A-Za-z0-9._/+-]* ]]; then return 1; fi
+				gitArgs+=(-c "filter.${name}.clean=" -c "filter.${name}.process=" -c "filter.${name}.required=false") ;;
+		esac
+	done <<< "${gitConfig}"
+	## Git LFS runs any extension the config names, so it gets its standard commands with the config out of its sight. Then it can't know of an extension or a storage folder set up on purpose either, and would store a second copy of the file, so it's off for those.
+	if ((skipLfs)); then
+		gitArgs+=(-c filter.lfs.clean= -c filter.lfs.process= -c filter.lfs.required=false)
+	elif ((hasLfs)); then
+		gitArgs+=(-c "filter.lfs.clean=GIT_CONFIG=/dev/null git-lfs clean -- %f" -c "filter.lfs.process=GIT_CONFIG=/dev/null git-lfs filter-process" -c filter.lfs.required=false)
+	fi
+	return 0
 }
 
 ## Should the prompt be powerline blocks? X9PS1_STYLE says, or else whether an installed font has the arrow.
@@ -232,14 +317,15 @@ function fX9ps1Git_Build() {
 	local colorStatus_Yes="       ${styleReverse}     ; ${fgGreen}   "
 	local colorStatus_Not="       ${styleReverse}     ; ${fgRed}     "
 
-	## The powerline host block uses the host's color above as its background. White is the default there, so it's blue here.
+	## The powerline host block uses the host's color above as its background. White is the default there, so it's teal here, to go with the other blocks.
 	local hostBg="${colorHostname//[!0-9;]/}"
 	if [[ "${hostBg}" == *"38;5;"* ]]; then
 		hostBg="48;5;${hostBg##*;}"
 	else
 		hostBg="${hostBg##*;}"
-		if [[ -z "${hostBg}" || "${hostBg}" == "37" ]]; then hostBg=34; fi
-		hostBg=$((hostBg + 10))
+		if [[ -z "${hostBg}" || "${hostBg}" == "37" ]]; then hostBg="48;2;44;100;104"
+		else                                                   hostBg=$((hostBg + 10))
+		fi
 	fi
 
 	## Clean up and properly format
@@ -263,7 +349,7 @@ function fX9ps1Git_Build() {
 	local encodedPartial_Branch=""
 	local encodedPartial_GitStatus=""
 	local final_Git=""
-	local blockRepo=""  blockBranch=""  blockBranchBg=""
+	local blockRepo=""  blockBranch=""  blockBranchBg=""  blockBranchText=""
 
 	## Generate fully encoded primitives
 	local -r final_Time="${colorTime}${Time24}${colorRESET}"
@@ -283,9 +369,13 @@ function fX9ps1Git_Build() {
 
 		## One call answers the branch, whether it's committed, and where it stands against its upstream.
 		## The porcelain form is the same in every language, where the plain status text is translated.
-		local gitStatus=""
-		## A downloaded repository can name a command in core.fsmonitor, which a plain status would run.
-		gitStatus="$(exec git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>/dev/null)" || true
+		local gitStatus=""  gitConfig=""
+		local -a gitArgs=()
+		local -i isBare=0
+		## A submodule has a config of its own, so git doesn't look inside for edits.
+		if fX9ps1Git_ReadConfig; then
+			gitStatus="$(fX9ps1Git_GoToTop && exec git "${gitArgs[@]}" status --porcelain=v2 --branch --ignore-submodules=dirty 2>/dev/null)" || true
+		fi
 		if [[ -n "${gitStatus}" ]]; then
 
 			## Header lines all start with '#' and come first. Any other line is a change.
@@ -315,20 +405,20 @@ function fX9ps1Git_Build() {
 			fi
 
 			## The remote the branch tracks, else origin, else the first one by name, as 'git remote'
-			## lists them. None is fine too. One call reads every answer.
-			local gitConfig=""  gitRemote=""  gitRepo=""  line=""  name=""
-			gitConfig="$(exec git config --get-regexp '^(branch\..*\.remote|remote\..*\.url)$' 2>/dev/null)" || true
+			## lists them. None is fine too.
+			local gitRemote=""  gitRepo=""  line=""  name=""
 			if [[ "${gitBranch}" != "(detached)" ]]; then
 				fX9ps1Git_ConfigValue gitRemote "branch.${gitBranch}.remote" "${gitConfig}"
 			fi
 			if [[ -z "${gitRemote}" || "${gitRemote}" == "." ]]; then
 				gitRemote=""
-				if [[ "${nl}${gitConfig}" == *"${nl}remote.origin.url "* ]]; then
+				if [[ "${nl}${gitConfig}" == *[$'\t\n']"remote.origin.url "* ]]; then
 					gitRemote="origin"
 				else
 					while IFS= read -r line; do
-						[[ "${line}" == remote.*.url\ * ]] || continue
 						name="${line%% *}"
+						name="${name#*$'\t'}"
+						[[ "${name}" == remote.*.url ]] || continue
 						name="${name#remote.}"
 						name="${name%.url}"
 						if [[ -z "${gitRemote}" || "${name}" < "${gitRemote}" ]]; then gitRemote="${name}"; fi
@@ -353,8 +443,8 @@ function fX9ps1Git_Build() {
 			fi
 
 			## The powerline branch block says the same as the marks below, and is green once everything is committed
-			if ((isCommitted));          then blockBranch="${blockBranch}${unicodeCheckmark}"; blockBranchBg=42
-			else                              blockBranch="${blockBranch}${unicodeXmark}";     blockBranchBg=41
+			if ((isCommitted));          then blockBranch="${blockBranch}${unicodeCheckmark}"; blockBranchBg="48;2;122;184;130"; blockBranchText="38;5;16"
+			else                              blockBranch="${blockBranch}${unicodeXmark}";     blockBranchBg="48;2;160;62;62"; blockBranchText="38;5;231"
 			fi
 			if ((isInSyncWithUpstream)); then blockBranch="${blockBranch}${unicodeCheckmark}"
 			else                              blockBranch="${blockBranch}${unicodeXmark}"
@@ -407,16 +497,18 @@ function fX9ps1Git_Build() {
 
 	local -a tmpArray=()
 	if fX9ps1Git_WantsBlocks; then
-		## Black text on the light backgrounds, and bright white on the dark ones. The path's soft blue is a fixed color, since a theme's own blue can be too light for the text. A 256-color host is taken to be a light one.
+		## The block colors, and white or black text on them, are fixed, since a theme's own can be too close to each other. These, the branch's 2, and the default host's go together, around the path's blue.
+		## They have to match in 3 places: x9ps1-git, SilkTerm's copy of it, and the prompt in SilkTerm's shell_integration.ps1. Only the colors given to a host by name can differ.
+		local -r white="38;5;231"
+		## A host's own color is one of the theme's, and so is its text. A 256-color one is taken to be light.
 		local -r onDark=97  onLight=30
-		local blocks=""  blockBg=""  hostText="${onDark}"  branchText="${onDark}"
-		case "${hostBg}" in 42|43|46|47|10[1-7]|"48;5;"*) hostText="${onLight}" ;; esac
-		if [[ "${blockBranchBg}" == "42" ]]; then branchText="${onLight}"; fi
-		fX9ps1Git_AddBlock blocks blockBg 100         "${onDark}"  "${Time24}"
+		local blocks=""  blockBg=""  hostText="${onDark}"
+		case "${hostBg}" in 42|43|46|47|10[1-7]|"48;5;"*) hostText="${onLight}" ;; "48;2;"*) hostText="${white}" ;; esac
+		fX9ps1Git_AddBlock blocks blockBg "48;2;66;70;80" "${white}"  "${Time24}"
 		fX9ps1Git_AddBlock blocks blockBg "${hostBg}" "${hostText}"  "${UserName}@${HostName}"
-		fX9ps1Git_AddBlock blocks blockBg "48;2;64;98;146" "${onDark}"  "${WorkingDir}"
-		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg 45 "${onDark}" "${blockRepo}"; fi
-		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${branchText}" "${blockBranch}"; fi
+		fX9ps1Git_AddBlock blocks blockBg "48;2;56;88;134" "${white}"  "${WorkingDir}"
+		if [[ -n "${blockRepo}"   ]]; then fX9ps1Git_AddBlock blocks blockBg "48;2;104;82;138" "${white}" "${blockRepo}"; fi
+		if [[ -n "${blockBranch}" ]]; then fX9ps1Git_AddBlock blocks blockBg "${blockBranchBg}" "${blockBranchText}" "${blockBranch}"; fi
 		fX9ps1Git_EndBlocks blocks "${blockBg}"
 		tmpArray+=("${blocks}")
 	else
@@ -484,4 +576,4 @@ set +eE
 ##		- 20260917 JC: Git part shows with any remote or none, reads the porcelain status, and shows ahead/behind counts.
 ##		- 20261006 JC: Can be sourced, then PROMPT_COMMAND calls fX9ps1Git_SetPs1. Outside a git working tree it starts no process, and inside one only two git calls.
 ##		- 20261007 JC: On macOS the arrow before the second line is U+279C, since no Mac font has U+1F846.
-##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. A repository's core.fsmonitor command isn't run any more. Hosts can have a 256-color color.
+##		- 20261222 JC: Added the powerline style, used when a font has the arrow or X9PS1_STYLE=powerline. No command a repository's config names is run any more, such as core.fsmonitor or a filter. Hosts can have a 256-color color.

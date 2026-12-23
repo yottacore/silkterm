@@ -61,7 +61,21 @@ When the brackets are there the typing moves to a second line, since the first l
 
 The same prompt appears on Windows PowerShell 5.1 (`[PS 5.1] ...`) and on PowerShell 7 wherever it runs, macOS and Linux included. The block puts the console on the UTF-8 code page, so a branch name with a non-ASCII character in it reads correctly.
 
-It costs one `git` call per prompt, a few more the first time a branch is seen, and none at all outside a working tree, because the search for a `.git` folder is done in the shell.
+It costs 2 `git` calls per prompt, a few more the first time a branch is seen, and none at all outside a working tree, because the search for a `.git` folder is done in the shell.
+
+A downloaded repository's own config can name commands that a plain `git status` runs. The prompt leaves those out, so a `cd` into one doesn't run anything from it. A few things look different because of that:
+
+- A filter set in the repository's own `.git/config` isn't run, so a file it applies to can show as changed until `git status` is run by hand. One set with `git config --global` runs as usual, and so does Git LFS either way.
+
+- Git LFS is left out too if the config sets up an extension or a storage folder for it, even with `--global`.
+
+- Edits inside a submodule don't count as changes until they're committed there.
+
+- A partial clone never fetches from the prompt. If git needs a missing commit or folder for the status, the brackets are left out.
+
+- The folder with the `.git` in it is always taken as the work tree, even if `core.worktree` names another one.
+
+- The brackets are left out if the config includes a file from a server, by a path that starts with 2 slashes.
 
 `X9PS1_STANDARD=1` in a session puts an ordinary `PS C:\path>` prompt back, the same way it does for the bash prompt below. To take the whole thing back, define your own `prompt` **below** the block. Anything of yours is detected on the next launch and left alone from then on.
 
@@ -142,32 +156,108 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		$out + (__SilkTermPaint "0;$last" $global:__SilkTermGlyphs.Join)
 	}
 
-	# The working tree this directory is in, or $null. Walking up for a .git
-	# entry costs a few file tests, but asking git costs a process, on every
-	# prompt, in every directory that isn't a repository.
+	# The top of the working tree this directory is in, or $null. Walking up for
+	# a .git entry costs a few file tests, but asking git costs a process, on
+	# every prompt, in every directory that isn't a repository.
 	function global:__SilkTermRepoRoot {
 		param([string]$Start)
+		$ErrorActionPreference = 'Continue'
+		$ceilings = "$env:GIT_CEILING_DIRECTORIES" -split [IO.Path]::PathSeparator
 		$dir = $Start
 		while ($dir) {
-			if (Test-Path -LiteralPath (Join-Path $dir '.git')) { return $dir }
+			$git = Join-Path $dir '.git'
+			if ((Test-Path -LiteralPath $git -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $git 'HEAD'))) { return $dir }
+			# Git doesn't look above a bare repository, and the inside of a .git
+			# folder counts as one.
+			if ((Test-Path -LiteralPath (Join-Path $dir 'HEAD')) -and (Test-Path -LiteralPath (Join-Path $dir 'objects')) -and (Test-Path -LiteralPath (Join-Path $dir 'refs'))) { return $null }
+			# Git goes up from where a link leads, so there only git can say.
+			if ((Get-Item -LiteralPath $dir -Force -ErrorAction Ignore).LinkType) { return (& git rev-parse --show-toplevel 2>$null) -as [string] }
 			$parent = Split-Path -Parent $dir
-			if (-not $parent -or $parent -eq $dir) { return $null }
+			if (-not $parent -or $parent -eq $dir -or $ceilings -contains $parent) { return $null }
 			$dir = $parent
 		}
 		return $null
 	}
 
+	# Options that keep git status from running any command the repository's own
+	# config names, just from a cd into it. A downloaded one can name plenty. Gives
+	# nothing if there's one that can't be turned off.
+	function global:__SilkTermGitSafe {
+		param([string]$Root)
+		# Both git calls start at the top, with that as the work tree whatever
+		# core.worktree says. Git status goes there before it reads the config and
+		# git config doesn't, and an include can depend on the folder. So without
+		# this, one could see a command the other didn't.
+		$top = '-C', $Root, "--work-tree=$Root"
+		$keys = '^(filter\.|include|lfs\.(storage$|extension\.)|core\.bare$)'
+		$scan = & git @top config --show-scope --get-regexp $keys 2>$null
+		# Git before 2.26 can't say whose setting it is, so there every filter counts
+		# as the repository's.
+		if ($LASTEXITCODE -eq 129) { $scan = & git @top config --get-regexp $keys 2>$null }
+		if ($LASTEXITCODE -gt 1) { return }
+		$names = @()
+		$name = ''
+		$lfs = $false
+		$skipLfs = $false
+		# Each setting starts a line, whatever its value has in it. So a line break
+		# in a value can add a line here, but can't hide one.
+		foreach ($line in $scan) {
+			$trusted = $line -cmatch '^(system|global|command)\t'
+			$line = $line -creplace '^[a-z]+\t', ''
+			if ($line -cmatch '^lfs\.') { $skipLfs = $true }
+			elseif ($line -cmatch '^filter\.lfs\.[^. ]+( |$)') { $lfs = $true }
+			elseif ($trusted) { continue }
+			# Only the name is used, never the value. A repeat does no harm, and
+			# weeding them all out took a second with thousands.
+			elseif ($line -cmatch '^filter\.([A-Za-z0-9._/+-]+)\.[A-Za-z0-9-]+( |$)') { if ($Matches[1] -cne $name) { $name = $Matches[1]; $names += $name } }
+			elseif ($line -cmatch '^filter\.') { return }
+			# On Windows that's a path on a server, which could answer git status
+			# with something else than it did here.
+			elseif ($line -cmatch '^include.*\.path [/\\]{2}') { return }
+			elseif ($line -ceq 'core.bare true') {
+				# It has no files to show, but a work tree added to one does.
+				$git = Join-Path $Root '.git'
+				if (-not (Test-Path -LiteralPath $git -PathType Leaf) -or "$(Get-Content -LiteralPath $git -TotalCount 1)" -notmatch '[/\\]worktrees[/\\]') { return }
+			}
+		}
+		$top
+		# A search for renames can read files a partial clone doesn't have.
+		'--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'status.renames=false'
+		foreach ($name in $names) {
+			'-c', "filter.$name.clean=", '-c', "filter.$name.process=", '-c', "filter.$name.required=false"
+		}
+		# Git LFS runs any extension the config names, so it gets its standard
+		# commands with the config out of its sight. Then it can't know of an
+		# extension or a storage folder set up on purpose either, and would store a
+		# second copy of the file, so it's off for those.
+		if ($lfs -or $skipLfs) {
+			$clean, $process = if ($skipLfs) { '', '' } else { 'GIT_CONFIG=/dev/null git-lfs clean -- %f', 'GIT_CONFIG=/dev/null git-lfs filter-process' }
+			'-c', "filter.lfs.clean=$clean", '-c', "filter.lfs.process=$process", '-c', 'filter.lfs.required=false'
+		}
+	}
+
 	# Branch, clean, and in step with the upstream, from one call. The v2 format
 	# gives all 3. The branch header lines start with #, and any other line is a
 	# change, such as a modified file or an untracked one.
-	# A downloaded repository can name a command in core.fsmonitor, which a plain
-	# git status would run just from a cd into it.
 	function global:__SilkTermGitState {
 		param([string]$Root)
 		$prev = $ErrorActionPreference
 		$ErrorActionPreference = 'Continue'
-		$lines = & git --no-optional-locks -c core.fsmonitor=false status --porcelain=v2 --branch 2>$null
-		$ErrorActionPreference = $prev
+		# A partial clone fetches what it lacks with a command its config can name.
+		# Git before 2.45 only heeds the last variable. A submodule has a config of
+		# its own, so git doesn't look inside for edits. Only git config heeds
+		# GIT_CONFIG, so it would list another file's settings.
+		$keep = $env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL
+		try {
+			$env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL = $null, '1', 'none'
+			$safe = __SilkTermGitSafe $Root
+			if (-not $safe) { return $null }
+			$lines = & git @safe status --porcelain=v2 --branch --ignore-submodules=dirty 2>$null
+		}
+		finally {
+			$env:GIT_CONFIG, $env:GIT_NO_LAZY_FETCH, $env:GIT_ALLOW_PROTOCOL = $keep
+			$ErrorActionPreference = $prev
+		}
 		if (-not $lines) { return $null }
 		$branch = ''
 		$ab = $null
@@ -239,22 +329,28 @@ if ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsOutputRedirected) {
 		# SilkTerm sets this in its own panes, and draws the arrows itself. This
 		# profile loads in other terminals too, where the font may not have them.
 		if ($env:X9PS1_STYLE -eq 'powerline') {
+			# The block colors, and white or black text on them, are fixed, since a
+			# theme's own can be too close to each other. They have to match in 3
+			# places: here, x9ps1-git, and SilkTerm's copy of it. Only a color given
+			# to a host by name can differ.
+			$white, $black = '38;5;231', '38;5;16'
 			# The host's color is the background here. White is the default, so
-			# that one is blue.
-			$hostBg = 44
-			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') { $hostBg = [int]$Matches[1] + 10 }
-			$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
+			# that one is teal, to go with the rest.
+			$hostBg, $hostFg = '48;2;44;100;104', $white
+			if ($global:__SilkTermHostColor -match '(?:^|;)([39][0-7])$' -and $Matches[1] -notin '37', '97') {
+				$hostBg = [int]$Matches[1] + 10
+				$hostFg = if ($hostBg -in 41, 44, 45, 100) { 97 } else { 30 }
+			}
 			$blocks = @(
-				, @(100, 97, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
+				, @('48;2;66;70;80', $white, "PS $($v.Major).$($v.Minor) $(Get-Date -Format 'ddd HH:mm:ss')")
 				, @($hostBg, $hostFg, "$([Environment]::UserName)@$([Environment]::MachineName)")
-				# a fixed soft blue, since a theme's own blue can be too light for the text
-				, @('48;2;64;98;146', 97, $dir)
+				, @('48;2;56;88;134', $white, $dir)
 			)
 			if (-not $git) { return (__SilkTermBlocks $blocks) + ' ' + (__SilkTermPaint '2;37' $dec) + ' ' }
-			if ($git.Remote) { $blocks += , @(45, 97, $git.Remote) }
+			if ($git.Remote) { $blocks += , @('48;2;104;82;138', $white, $git.Remote) }
 			$marks = foreach ($ok in $git.Clean, $git.Synced) { if ($ok) { $global:__SilkTermGlyphs.Yes } else { $global:__SilkTermGlyphs.No } }
 			$text = "$($git.Branch) $(-join $marks) $counts".TrimEnd()
-			$blocks += , @($(if ($git.Clean) { 42 } else { 41 }), $(if ($git.Clean) { 30 } else { 97 }), $text)
+			$blocks += , @($(if ($git.Clean) { '48;2;122;184;130' } else { '48;2;160;62;62' }), $(if ($git.Clean) { $black } else { $white }), $text)
 			return (__SilkTermBlocks $blocks) + "`n" + (__SilkTermPaint '2;37' $dec) + ' '
 		}
 		# The version, because 2 PowerShells look alike at a prompt.
@@ -339,7 +435,7 @@ It isn't an install:
 
 - Nothing is written into `.bashrc` or any other file of yours. The prompt is handed to the pane as `PROMPT_COMMAND` in its environment.
 
-- The script is sourced into the pane's shell once, which defines a few `fX9ps1Git_` functions and nothing else. Outside a git project a prompt then doesn't start any process, and inside one it runs git twice.
+- The script is sourced into the pane's shell once, which defines a few `fX9ps1Git_` functions and nothing else. Outside a git project a prompt then doesn't start any process, and inside one it runs git twice. It leaves out the same commands of a downloaded repository as the PowerShell prompt above.
 
 - It sets `PS1` before every prompt, so it replaces a `PS1` set in `.bashrc`. If you set `PROMPT_COMMAND` yourself, directly or through starship, oh-my-posh, or `/etc/profile.d/vte.sh`, yours runs instead and you won't see this one.
 

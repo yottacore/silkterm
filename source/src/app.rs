@@ -4009,10 +4009,8 @@ impl ApplicationHandler<UserEvent> for App {
 									p.begin_selection(start, Side::Left, SelectionType::Simple);
 									p.update_selection(end, Side::Right);
 								} else if kind == ClickSelect::Word {
-									// a URL or a path wins, else the contents of a
-									// matched pair, else a bracket to its partner,
-									// else the word
-									match p.shape_span(point).or_else(|| p.pair_span(point, &pairs)).or_else(|| p.bracket_span(point)) {
+									// a URL or a path wins, else the contents of a matched pair, else a bracket to its partner, else the word, less a sentence period
+									match p.shape_span(point).or_else(|| p.pair_span(point, &pairs)).or_else(|| p.bracket_span(point)).or_else(|| p.word_span(point)) {
 										Some((start, end)) => {
 											p.begin_selection(start, Side::Left, SelectionType::Simple);
 											p.update_selection(end, Side::Right);

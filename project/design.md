@@ -299,6 +299,8 @@ A setting the program can work out for itself is stored as a value set by hand o
 - The prompt has 2 styles, powerline and plain, and powerline is the default (2026-12-22). Every pane is told which through `X9PS1_STYLE`, not only a bash one, since PowerShell can be started from any shell.
 	- SilkTerm draws the separators itself, so the style works with any font. Checking for a font and offering an install command was the other choice. It was dropped because a font's separators don't meet the blocks exactly, and most people would have had to install something.
 	- PowerShell's profile loads in other terminals too, where the font may not have the arrows, so it stays plain unless the variable is set.
+	- The block colors are fixed RGB values, with fixed white or black text, since a theme's own colors can be too close to each other. The path is a dark pastel blue, and the rest were picked to go with it. Only a color given to a host by name comes from the theme.
+	- The default colors match in x9ps1-git, the copy here, and the PowerShell block, so a change to one goes into all 3. Test dgzz4 compares the 2 here.
 
 - x9ps1-git is a separate MIT project by the same author. The copy in the repo is vendored from its `bin/x9ps1-git`, and it goes stale unless somebody updates it. Its version is in its own header.
 	- The copy has one local change, described above `BASH_PROMPT` in `integration.rs`. Keep it when it's taken again.
