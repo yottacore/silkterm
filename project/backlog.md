@@ -2455,7 +2455,7 @@ Round target: rc.1
 		- 20261221: A clock that changes 4 or more characters at once, or a scrollbar cell beside a blank line, can still be held when it's right at the edge. That added 1 or 2 rows at most over 60 notches, and it doesn't add up.
 	- Swept: Both scroll paths and the frames between them, each edge in both directions, and the paths mixed in one gesture. `repainted_edge`, `slide_bands`, `static_bands` and `vanished_range` keep their meaning, and are only called from the new shared rules. The output ease's own band (`output_band`) already grows on every step.
 	- Verified: The 3 replay tests fail with the old rules and pass with the new ones, and each new rule has a test that fails without it. About 1,900 random gestures had no stray, missing, or repeated line or message. The new scene fails on the build before the fix, and passes after it on X11 and Wayland. The other X11 scenes pass.
-	- Branch: dec22-1
+	- Branch: dec22
 	- Test case: dgyhy (a late message is drawn once), dgyhz (notches down and turns), dgyj0 (no text line lost), dgyj1 to dgyj4 (each rule alone), dgyjy (a long slide doesn't hold more and more rows), dgykc (rows are counted from the slide's first edge), dgykd (text with a bit changed isn't an overlay), dgymb, dgymc, and dgzk9 (a window resized mid-slide), dgzka (the first repaint for a new size), dgzkb (a slide never goes past its strip), and scroll scene dgyj5 (`pilllate`).
 	- Progress log:
 		- 20261221: The fix makes long slides worse in a program with a scrollbar or live counters. Rows that change as they scroll are held one after another, with no limit. In 60 notches the held rows went from 8 to 25 of 34, and most of the screen stops sliding. The build before kept them as they were. dgyjy fails on it. Finding F1.
@@ -2645,8 +2645,8 @@ Round target: rc.1
 		- 20261222: Numbered folders without quotes, such as `/docs/1. Getting started/a.md`, are still cut, as decided on 2026122118102802.
 	- Test case: dgytg, dgztz, dgzvj
 	- Verified: 20261222 on b23. Both tests failed before the fix and pass after. The quick gate passed. Over 22,048 made-up paths, no quoted one that was taken whole before is cut now. 1,560 lines with an unquoted one are, all from the recorded period and `$` rules.
-	- Branch: dec22-1-2026122123464004
-	- Commit: 3916d80d, f3c5b2e6
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Caused by: 2026122118102802
 	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
 	- Closed: 20261222-172523
@@ -2677,8 +2677,8 @@ Round target: rc.1
 		- 20261222: In quotes, `Big $ales` is taken whole again, per 2026122123464004.
 	- Test case: dgyt6, dgztz
 	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after. Old and new picks were compared over 169,000 lines of docs, code, and command output. The one name cut wrongly, a folder ending in a quote, was fixed and is in dgyt6.
-	- Branch: dec22-1-2026122123464004
-	- Commit: 6975526f
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Prereq IDs: 2026122123464004
 	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
 	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. dgztz checks 2 paths in the same quotes too. Its tests pass. The quick gate passed.
@@ -2715,8 +2715,8 @@ Round target: rc.1
 	- Actual cause:
 		- A resize emptied the strip of rows that slide out, and left the slide running. The slide then counted its held rows from an edge at the old height. Two more faults showed up with it. A repainted scroll could slide further than the strip has rows, which left blank rows. And the first repaint after a resize was compared with the old text where the resize had moved it, so it could read as a scroll or hold rows past the old bottom.
 	- Actual fix: A resize ends the slide, and the next notch measures its rows afresh. A slide never goes further than its strip has rows. Nothing slides until a program has drawn for the new size, whether it repaints or scrolls a region. Both kinds of scroll now get that answer from one place, `what_moved`.
-	- Branch: dec22-1
-	- Commit: a660f41e, 0a625399
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Test case: dgymb and dgymc (taller and shorter), dgzk9 (only the header, footer and message are held after any resize), dgzka (the first repaint for a new size isn't a scroll), dgzmg (nor is a recorded scroll in it), dgzmn (a window dragged away and back between frames doesn't slide), dgzkb (a slide never goes past its strip), dgznt (only the first notch after a resize shows at once in a program that ignores it).
 	- Swept: Every place that clears the strip: the screen swap, the clear inside tmux, and the resize now go through `end_slide`. A turn in `push_step` already starts over. Both calls of `app_scroll` are capped by the strip. Everything that calls `relayout` already emptied the strip. Both starts of a slide, in the build and in its replay, now go through `what_moved`.
 	- Verified: The 5 tests pass, and each of the 3 parts taken out in turn fails at least one of them. In the same real window, none of 168 sliding frames went past the strip or held a wrong row. 1,180 gestures, most of them resized, had no gap, repeated line, or message off its row, with the ease set to start 0, 1, or 3 lines out.
@@ -2747,13 +2747,13 @@ Round target: rc.1
 	- Swept: Links (hover, Ctrl+click, Copy link) already trim. Every copy route reads the same selection. A triple-click takes the line on purpose. Tab rename and dialog boxes select plain words in `textedit.rs` and are left alone.
 	- Test case: dgysq, dgysr, dgyss, dgyst, dgysv, dgyt2, dgytg
 	- Verified: 20261221 on b23. The first 5 tests failed with the `shapes.rs` changes turned off and pass with them on. dgyt2 failed on b7b193b1 and passes now.
-	- Branch: dec22-1-2026122123464004
+	- Branch: dec22
 	- Decisions:
 		- 20261221: Plain words keep their period, and so does a file name without a dot, such as `Makefile.`, since it can't be told from a word.
 		- 20261221: A period and a space are inside a folder name when the first word after them runs up to a separator, as in `/music/Dr. Dre/a.mp3`. With more words in between, as in `/srv/St. John Smith/a`, a path with forward slashes is cut at the period, since a sentence is more likely. With backslashes it isn't. If that's wrong, the fix is to remove one condition.
 		- 20261221: A double-click then a drag from such a word extends by cell rather than by word, as it does for other paths.
 		- 20261222: The rule for a period and a space is only for paths without quotes now. A path in quotes ends where they close, per 2026122123464004.
-	- Commit: 6975526f
+	- Commit: 77c467e2
 	- Related IDs: 2026122123260640
 	- Note: 20261221: The first fix (b7b193b1) cut `/music/Dr. Dre/a.mp3` and `C:/Acme Inc. Tools/a.exe` at the period, finding F13. They are whole again.
 	- Note: 20261221: A path in quotes is still cut at a period and a space when more words follow, as in `'/srv/St. John Smith/a'`. It was whole before this fix. Finding F18, and dgytg fails on it.
@@ -4210,8 +4210,8 @@ Round target: rc.1
 		- 20261222: Neither prompt has a color for ssh, root, or a failed command, and none was added. Root shows as `#`.
 	- Swept: The 3 copies of the PowerShell and bash colors, and `shell-integration.md`. No other file has the old path color.
 	- Verified: 20261222 on b23 in a window, in bash and PowerShell 7.6, in the default dark and light themes. Each block's text has a contrast of at least 6.4. Windows PowerShell 5.1 wasn't run.
-	- Branch: dec22-1-2026122214263176, and promptcolors in x9ps1-git
-	- Commit: 63d4e77a, and f5a8477 in x9ps1-git
+	- Branch: dec22
+	- Commit: 77c467e2, and 9f1381b in x9ps1-git
 	- Test case: dgzz4, dgzfn
 	- Acceptance signoff: Self-closed: looked at before and after in a real window, and the test fails when 2 colors are swapped.
 	- Closed: 20261222-191947
@@ -5838,8 +5838,8 @@ Round target: rc.1
 		- 20261222: A backtick doesn't end every path, as `"` does, since that would cut names that have one inside.
 	- Test case: dgztz
 	- Verified: 20261222 on b23. dgztz failed before the fix and passes after. The quick gate passed.
-	- Branch: dec22-1-2026122123464004
-	- Commit: 3916d80d
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Acceptance signoff: Self-closed: its tests fail before the fix and pass after, and common text gives the expected picks.
 	- Closed: 20261222-172523
 	- Closed reason: Done
@@ -5865,8 +5865,8 @@ Round target: rc.1
 	- Swept: The path rule and the word rule already skip that cell. The bracket rule only looks for brackets.
 	- Test case: dgyt7
 	- Verified: 20261221 on b23. dgyt7 failed before the fix and passes after.
-	- Branch: dec22-1-2026122123464004
-	- Commit: 6975526f
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Prereq IDs: 2026122123464004
 	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
 	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. Its tests pass. The quick gate passed.
@@ -5898,8 +5898,8 @@ Round target: rc.1
 		- 20261221: `/home/u/...` could also be `/home/u/..` and a sentence's period. It's taken as an ellipsis.
 	- Test case: dgyt6, dgysr
 	- Verified: 20261221 on b23. dgyt6 failed before the fix and passes after.
-	- Branch: dec22-1-2026122123464004
-	- Commit: 6975526f
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Prereq IDs: 2026122123464004
 	- 20261221: The fix passed its check, but it's on wip/dec21-1-2026122118102802 with 2026122118102802, which isn't merged. It closes with 2026122123464004.
 	- Note: 20261222: The same fix is now on dec22-1-2026122123464004. Its tests pass. The quick gate passed.
@@ -5934,8 +5934,8 @@ Round target: rc.1
 	- Swept: Both edges, in both directions, on both scroll paths and from the first step on (`overlay_edge`). `hold_still` compares a row with itself, so alike rows don't fool it. Both users of `overlay_cols` in `came_along` compare whole rows and are unchanged. All 3 calls of `take_rows`, and the same 3 in the replay, pass the held rows.
 	- Verified: Of 4,800 random gestures over wide text, 96 left a row too wide before, and none do now. With 2 alike rows and steps of 1, the message was doubled in 550 of 24,000 gestures over all kinds of text, and now in 1. The tests fail with each part of the fix taken out.
 		- 20261222: Checked again, in 12,000 other random gestures over 5 kinds of text. A row was too wide in 41 before and in none now, and a message with 2 alike rows was off its place in 283 before and in 4 now. dgzpp, dgzpq, and dgzpr each fail with a part of the fix taken out, 6 parts in all.
-	- Branch: dec22-1
-	- Commit: ca23d54c
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Test case: dgzpp (2 alike rows, in a replay, resized mid-slide too), dgzpq (the width), dgzpr (both rows wiped and held).
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
 	- Closed: 20261222-155653
@@ -5965,8 +5965,8 @@ Round target: rc.1
 	- Swept: `hold_still` is the only rule that looks at the lag. It works the same for a repaint and a recorded scroll, and at both edges.
 	- Verified: Over plain and wide text and a scrollbar, the message was off its row at such a lag in about 400 of 14,400 random gestures before, and in 8 now. The tests fail without the fix, and dgyj2 also fails with no limit at all.
 		- 20261222: Checked again, in 7,200 other random gestures over plain and wide text and a scrollbar. The message was off its row at such a lag in 205 before and in 2 now. dgzps and dgyj2 fail with the old rule, and dgyj2 with no limit.
-	- Branch: dec22-1
-	- Commit: ecdde6ef
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Test case: dgzps (a replay, resized mid-slide too), dgyj2 (the rule alone).
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
 	- Closed: 20261222-155653
@@ -5999,8 +5999,8 @@ Round target: rc.1
 	- Verified: Over text with live counters, with and without a scrollbar, the message was off its row in about 1,000 of 9,600 random gestures before, and in 19 now. The tests fail without the fix. dgyjy, which limits the held rows in a long slide, still passes.
 		- 20261222: Checked again, in 4,800 other random gestures over live counters. The message was off its row in 331 before and in 5 now. dgzpt and dgzpv fail without the second look, and dgzpv also when it looks only one way or asks for no share of the rows. The look takes about 0.06 ms in a pane of 50 rows and 0.5 ms in one of 200 by 500, only on a frame that needs it.
 		- 20261222: Popups over text, lines that tick in place, and jumps to another page in man pages almost never slide by it. A block of 3 or more rows that moves as a whole does, which is in 2026122215551035.
-	- Branch: dec22-1
-	- Commit: 3eed32d3
+	- Branch: dec22
+	- Commit: 77c467e2
 	- Test case: dgzpt (a replay, turning round and resized mid-slide too), dgzpv (what counts as a shift).
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and random gestures agree.
 	- Closed: 20261222-155653
@@ -6028,13 +6028,13 @@ Round target: rc.1
 	- Swept: Both kinds of scroll and the screen swap ask `redrawn_for_size`, and nothing else reads `Pane::reflowed`.
 	- Verified: 20261222, in a real window resized over and over. With a program that waits 0.1 s to redraw and ticks meanwhile, 467 of 1,066 sliding frames held the wrong rows before, and none of 1,078 do now. The 3 other programs tried had none in 1,235.
 		- 20261222: Checked again, and it passes. dgzsa and dgzmg fail with no wait, and dgznt when the wait doesn't ask whether the program has drawn. In a real window, 7 runs with 3 programs had no wrong row held in 2,920 sliding frames. A program whose redraw comes 0.25 s or more after the resize, cut in 2 frames or with ticks before it, still slides, as decided below.
-	- Branch: dec22-1
+	- Branch: dec22
 	- Test case: dgzsa (a tick, a scroll or 2, or half the redraw first, taller and shorter), dgzmg (now with the shorter windows it had to skip).
 	- Decisions:
 		- 20261222: A quarter second covers a program that waits a little to redraw. One that takes longer, and ticks or draws half of it first, can still slide with the wrong rows held for that gesture. A longer wait would show more notches at once after a resize.
 		- 20261222: Notches in that quarter second show at once. Before, it was only the first change.
 		- 20261222: dgymb, dgymc, dgzk9, dgzka, dgzmg, dgznt, dgzpp, dgzps, and dgzpt now let that time pass after a resize before they expect a slide. Their asserts are the same.
-	- Commit: e7fcef84
+	- Commit: 77c467e2
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and a real window agrees.
 	- Closed: 20261222-163421
 	- Closed reason: Done
@@ -6063,9 +6063,9 @@ Round target: rc.1
 	- Swept: The scrolls turned down for a resize, for making room, for moving only blank rows, and with full-screen easing off. All 4 clear the record at one place in `Pane::build` now, unless a slide is still running.
 	- Verified: 20261222, dgzsb fails with the record left open as it was and passes now. No wrong row was held in 2,313 sliding frames of a real window.
 		- 20261222: Checked again, and it passes. With scrolls of 4 other regions turned down first, over blank rows and in 3 window heights, the next slide got its whole region in 47 of 48 tries, against none before. In the other nothing slid, since the scroll was making room.
-	- Branch: dec22-1
+	- Branch: dec22
 	- Test case: dgzsb (a scroll for the old size, and one of blank rows), dgzsa.
-	- Commit: e7fcef84
+	- Commit: 77c467e2
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and a real window agrees.
 	- Closed: 20261222-163421
 	- Closed reason: Done
@@ -6094,12 +6094,12 @@ Round target: rc.1
 	- Verified: 20261222, in a replay. 2 blocks that traded places slid in 66 of 523 tries in windows of 24 and 34 rows, against 504 before, and in none of 704 in 50 and 100. The panel didn't slide in any window. Page jumps in the most repetitive file slid in 17 of 1,784 tries, against 34 before and 14 at rest.
 		- 20261222: Checked again, and it passes. In 10,000 random gestures the message was off its row in 9, the same as before the change. Each part of the new share fails a test when taken out. dgzpv has a new case for blank rows, which none covered.
 		- 20261222: The panel tried here has 5 rows. A taller one still slides the screen, and it does so at rest too. That's in 2026122216541277. Over lines that differ only in their numbers, a panel of 5 rows in a window of 24 still did it from 8 of 342 places, finding F68.
-	- Branch: dec22-1
+	- Branch: dec22
 	- Test case: dgzsc (a panel that moves, and 5 lines that trade places with 5 others), dgzpv (a new page with 4 of the old lines, and a panel over blank rows).
 	- Decisions:
 		- 20261222: Everything fixed in 2026122120062256 still works. In 12,000 random gestures the message was off its row in 12, the same as before. They're the cases already accepted there.
 		- 20261222: The 66 that still slide are the ones that would also start a slide from rest. That check is older, and a stricter one would stop real scrolls in short windows.
-	- Commit: 3d0e4b38
+	- Commit: 77c467e2
 	- Acceptance signoff: Self-closed: the test fails before the fix and passes after, and random gestures agree.
 	- Closed: 20261222-163421
 	- Closed reason: Done
