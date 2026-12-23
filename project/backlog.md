@@ -4214,6 +4214,7 @@ Round target: rc.1
 	- Commit: 77c467e2, and 9f1381b in x9ps1-git
 	- Test case: dgzz4, dgzfn
 	- Acceptance signoff: Self-closed: looked at before and after in a real window, and the test fails when 2 colors are swapped.
+	- Acceptance signoff: JC, 20261223: the colors are right
 	- Closed: 20261222-191947
 	- Closed reason: Done
 
