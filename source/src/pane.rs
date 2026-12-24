@@ -458,6 +458,49 @@ fn weld_region_clip(top_split_y: f32, split_y: f32, content_top_y: f32, content_
 	(top_split_y.max(content_top_y), split_y.min(content_bot_y))
 }
 
+// The clip for whatever is placed by row during a slide. A row that moves is cut off at the region's edges, and a held one isn't clipped. Strip rows use `region` as it is.
+#[derive(Clone, Copy)]
+struct RowClips {
+	rows: (i32, i32), // the first row that moves, and one past the last
+	region: Option<(f32, f32)>,
+}
+
+impl RowClips {
+	fn new(slide: Option<&Slide>, rows: (i32, i32), rect: Rect, margin: f32, app_slide: bool) -> Self {
+		let region = slide.map(|sl| {
+			let top = if sl.has_top_band {
+				sl.top_split_y
+			} else if app_slide {
+				rect.y + margin
+			} else {
+				rect.y // the output band keeps the overscan row
+			};
+			(top, if sl.has_band { sl.split_y } else { rect.y + rect.h - margin })
+		});
+		Self { rows, region }
+	}
+
+	fn of(&self, screen_row: i32) -> Option<(f32, f32)> {
+		self.region.filter(|_| screen_row >= self.rows.0 && screen_row < self.rows.1)
+	}
+}
+
+// Cut a quad to `clip`. False when nothing of it is left.
+fn clip_quad(quad: &mut RectInstance, clip: Option<(f32, f32)>) -> bool {
+	if let Some((clip_t, clip_b)) = clip {
+		let bottom = (quad.pos[1] + quad.size[1]).min(clip_b);
+		quad.pos[1] = quad.pos[1].max(clip_t);
+		quad.size[1] = (bottom - quad.pos[1]).max(0.0);
+	}
+	quad.size[1] > 0.0
+}
+
+// The pane's content area, cut to `clip`. All pane text takes its bounds from here, so its edges round to the same pixel.
+fn text_bounds(rect: Rect, margin: f32, clip: Option<(f32, f32)>) -> TextBounds {
+	let (clip_t, clip_b) = clip.unwrap_or((f32::MIN, f32::MAX));
+	TextBounds { left: (rect.x + margin) as i32, top: (rect.y + margin).max(clip_t) as i32, right: (rect.x + rect.w - margin) as i32, bottom: (rect.y + rect.h - margin).min(clip_b) as i32 }
+}
+
 // Fingerprint every visible row (FNV-1a over the chars) and, when `styled` is
 // given, snapshot the styled cells too, as the source for the scrolled-off
 // strip. Colors resolve the way build()'s cell loop does, less the bell flash
@@ -854,9 +897,38 @@ fn debold_attrs(src: &AttrsList, weight: Weight) -> AttrsList {
 	out
 }
 
-// One strip row as a buffer line, styled the way build()'s main loop styles a
-// screen row: runs merged by (color, bold, italic). A character the primary
-// mono face lacks is a space placeholder of its width.
+// How a character is drawn. The row's text has a space in place of any that isn't `Row`, so whatever builds that text has to draw the others too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ink {
+	Row,
+	Quads, // see cellshapes.rs
+	Loose, // one by one, since the mono face lacks it or gives it another width, which would shift the rest of the row
+}
+
+fn ink_of(ctx: &mut TextCtx, c: char, cells: u8) -> Ink {
+	if c.is_ascii() {
+		Ink::Row
+	} else if cellshapes::drawn(c) {
+		Ink::Quads
+	} else if ctx.covered_at(c, cells) {
+		Ink::Row
+	} else {
+		Ink::Loose
+	}
+}
+
+// Draw the characters `strip_line` left spaces for in a strip row at `pos`.
+fn strip_gaps(ctx: &mut TextCtx, row: &[StripCell], pos: [f32; 2], size: [f32; 2], clip: Option<(f32, f32)>, quads: &mut Vec<RectInstance>, loose: &mut Vec<LooseCell>) {
+	for (col, cell) in row.iter().enumerate().filter(|(_, cell)| cell.wide > 0) {
+		match ink_of(ctx, cell.c, cell.wide) {
+			Ink::Row => {}
+			Ink::Quads => cellshapes::push(cell.c, config::srgb_f32(cell.fg), [pos[0] + col as f32 * size[0], pos[1]], size, clip, quads),
+			Ink::Loose => loose.push(LooseCell { c: cell.c, fg: cell.fg, bold: cell.bold, italic: cell.italic, col, y: pos[1], cells: cell.wide, slides: true }),
+		}
+	}
+}
+
+// One strip row as a buffer line, styled the way build()'s main loop styles a screen row: runs merged by (color, bold, italic). `strip_gaps` draws what this leaves a space for.
 fn strip_line(ctx: &mut TextCtx, fg: [u8; 3], row: &[StripCell]) -> BufferLine {
 	fn add_run(attrs: &mut AttrsList, (base, bold_weight): (&glyphon::Attrs<'static>, Weight), range: std::ops::Range<usize>, style: ([u8; 3], bool, bool)) {
 		if range.is_empty() {
@@ -883,7 +955,7 @@ fn strip_line(ctx: &mut TextCtx, fg: [u8; 3], row: &[StripCell]) -> BufferLine {
 		if cell.wide == 0 {
 			continue; // wide-char spacer
 		}
-		if !cell.c.is_ascii() && (cellshapes::drawn(cell.c) || !ctx.covered_at(cell.c, cell.wide)) {
+		if ink_of(ctx, cell.c, cell.wide) != Ink::Row {
 			for _ in 0..cell.wide {
 				text.push(' ');
 			}
@@ -1331,6 +1403,28 @@ struct FallbackGlyph {
 	base_dy: f32,
 }
 
+// A character for `Ink::Loose`, before it's fitted to its cells.
+#[derive(Clone, Copy, Debug)]
+struct LooseCell {
+	c: char,
+	fg: [u8; 3],
+	bold: bool,
+	italic: bool,
+	col: usize,
+	y: f32,
+	cells: u8,
+	slides: bool,
+}
+
+// This frame's `Ink::Loose` characters, placed, and the clip they share.
+#[derive(Default)]
+struct LooseGlyphs {
+	glyphs: Vec<((char, bool, bool), f32, f32, GColor, f32)>, // key into `glyph_cache`, x, y, color, and the scale that fits it to its cells
+	// Color (COLRv1) glyphs in absolute screen px, drawn through glyphon's color atlas. See coloremoji.rs.
+	emoji: Vec<CustomGlyph>,
+	clip: Option<(f32, f32)>,
+}
+
 /// The hyperlink under the pointer: the URL, and the grid span it occupies so the
 /// underline can be drawn (inclusive, absolute grid lines, negative in history).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -1424,17 +1518,11 @@ pub struct Pane {
 	// Fallback glyphs, ones not in the primary mono font, pulled out of `buffer`
 	// and drawn one per cell so their font advance can't shift the row.
 	// `glyph_cache` has each distinct glyph shaped once, keyed by char, bold, and
-	// italic. `glyphs` is this frame's placements as (key, x, y, color, scale),
-	// where `scale` shrinks an over-wide fallback glyph to fit its cell. The
-	// cache lasts across frames and is dropped on a font or size rebuild (see
+	// italic. It lasts across frames and is dropped on a font or size rebuild (see
 	// rebuild_buffers).
 	glyph_cache: HashMap<(char, bool, bool), FallbackGlyph>,
-	glyphs: Vec<((char, bool, bool), f32, f32, GColor, f32)>,
-	// Color (COLRv1) glyphs this frame, placed in absolute screen px and drawn
-	// through glyphon's color atlas. See coloremoji.rs. They ride a TextArea
-	// that has no text of its own, hence `empty_buf`.
-	emoji: Vec<CustomGlyph>,
-	empty_buf: Buffer,
+	loose: [LooseGlyphs; 2], // rows that stay, then rows a slide moves. The emoji in each share a text area, which has one clip
+	empty_buf: Buffer,       // for the emoji's text area, which has no text of its own
 	// Scrim source with bold stripped (text_scrim_regular_weight): shaped alongside
 	// the main buffer only on rebuild frames that contain bold runs.
 	// `scrim_debold` says the buffer is valid for the current content.
@@ -1926,6 +2014,8 @@ impl Pane {
 			let strip_text_top = strip_top + strip_rows.start as f32 * cell_h;
 			Some(Slide { strip_top, strip_rows, strip_text_top, top_split_y, split_y, region_clip_t, region_clip_b, band_top, has_band: static_rows > 0, has_top_band: static_top > 0 })
 		};
+		// Region rows shift by voff, and quads and loose glyphs only have the pane's own clip, so each is clipped by its row. That keeps a moving row out of the title and status bands.
+		let clips = RowClips::new(slide.as_ref(), (top_split_row, split_row), self.rect, margin, app_off != 0.0);
 		// Hyperlink under the pointer. The scan wants the grid, which is locked
 		// right here, so it runs on the frame the pointer changed cell and on every
 		// frame that shapes text, since output slides the span out from under a
@@ -1955,7 +2045,10 @@ impl Pane {
 				if last_col < first_col {
 					continue;
 				}
-				link_rects.push(RectInstance { pos: [content_x + first_col as f32 * cell_w, y_of(screen_row) + drop], size: [(last_col - first_col + 1) as f32 * cell_w, thick], color, ..Default::default() });
+				let mut line = RectInstance { pos: [content_x + first_col as f32 * cell_w, y_of(screen_row) + drop], size: [(last_col - first_col + 1) as f32 * cell_w, thick], color, ..Default::default() };
+				if clip_quad(&mut line, clips.of(screen_row)) {
+					link_rects.push(line);
+				}
 			}
 		}
 
@@ -2006,26 +2099,8 @@ impl Pane {
 		let mut rules = std::mem::take(&mut self.last_draw.rules);
 		rules.clear();
 		let (mut unders, mut strikes) = (Vec::new(), Vec::new());
-		// fallback glyphs to draw per-cell: (char, fg, bold, italic, col, screen-row, cells)
-		let mut glyph_specs: Vec<(char, [u8; 3], bool, bool, usize, i32, u8)> = Vec::new();
+		let mut loose_cells: Vec<LooseCell> = Vec::new();
 		let default_attrs = mono_attrs();
-
-		// While a slide eases, region rows shift by voff, but rect quads only get
-		// the per-pane scissor, with no clip per area as text has. So region-row
-		// rects are clamped to the region, which keeps a row with its own
-		// background, such as inverse video, out of the title and status bands.
-		let region_rect_clip = slide.as_ref().map(|sl| {
-			(
-				if sl.has_top_band {
-					sl.top_split_y
-				} else if app_off == 0.0 {
-					self.rect.y // the output band keeps the overscan row
-				} else {
-					self.rect.y + margin
-				},
-				if sl.has_band { sl.split_y } else { self.rect.y + self.rect.h - margin },
-			)
-		});
 
 		// Build attr-runs, but keep them grouped by row (viewport + 1 overscan row)
 		// rather than as one newline-joined blob. Handing cosmic-text the rows one
@@ -2091,8 +2166,8 @@ impl Pane {
 		for screen_row in -1..(lines as i32) {
 			let grid_line = band_row_line(screen_row, display_offset, split_row, ob);
 			// off the top/bottom of real content: blank row (still emitted, so the
-			// row count always matches the buffer's line count)
-			if grid_line < -hist || grid_line > (lines as i32 - 1) {
+			// row count always matches the buffer's line count). The overscan row is blank too when the strip is over it.
+			if grid_line < -hist || grid_line > (lines as i32 - 1) || (screen_row < 0 && strip_over_overscan(app_off, static_top)) {
 				flush_row!();
 				continue;
 			}
@@ -2138,16 +2213,9 @@ impl Pane {
 					None
 				};
 				if let Some(col) = bg_color {
-					let (mut rect_top, mut rect_bot) = (y, y + cell_h);
-					if let Some((clip_t, clip_b)) = region_rect_clip
-						&& screen_row >= top_split_row
-						&& screen_row < split_row
-					{
-						rect_top = rect_top.max(clip_t);
-						rect_bot = rect_bot.min(clip_b);
-					}
-					if rect_bot > rect_top {
-						bg.push(RectInstance { pos: [content_x + column as f32 * cell_w, rect_top], size: [cell_w, rect_bot - rect_top], color: config::srgb_f32(col), ..Default::default() });
+					let mut quad = RectInstance { pos: [content_x + column as f32 * cell_w, y], size: [cell_w, cell_h], color: config::srgb_f32(col), ..Default::default() };
+					if clip_quad(&mut quad, clips.of(screen_row)) {
+						bg.push(quad);
 					}
 				}
 
@@ -2157,39 +2225,33 @@ impl Pane {
 				let bold = flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE));
 				let italic = flags.contains(Flags::ITALIC);
 				saw_bold |= bold;
-				// A glyph the primary mono font lacks renders via a fallback font
-				// whose advance may not equal the grid width, drifting the rest of
-				// the row. Pull it out, draw it per-cell, leave space placeholders.
-				// Same for one the font does have but advances by the wrong number
-				// of cells, since a mono face often has a double-width char at its
-				// ordinary single advance.
 				let w = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
 				push_cell_rules(cell_lines, (&mut unders, &mut strikes), screen_row, y, column, usize::from(w));
-				if !cell.c.is_ascii() && cellshapes::drawn(cell.c) {
-					let clip = region_rect_clip.filter(|_| screen_row >= top_split_row && screen_row < split_row);
-					cellshapes::push(cell.c, config::srgb_f32(fg), [content_x + column as f32 * cell_w, y], [cell_w, cell_h], clip, &mut bg);
-					run.push(' ');
-				} else if !cell.c.is_ascii() && !ctx.covered_at(cell.c, w) {
-					for _ in 0..w {
+				match ink_of(ctx, cell.c, w) {
+					Ink::Row => {
+						if (fg, bold, italic) != (run_color, run_bold, run_italic) {
+							flush_run!();
+							run_color = fg;
+							run_bold = bold;
+							run_italic = italic;
+						}
+						run.push(render_char(cell.c));
+					}
+					Ink::Quads => {
+						cellshapes::push(cell.c, config::srgb_f32(fg), [content_x + column as f32 * cell_w, y], [cell_w, cell_h], clips.of(screen_row), &mut bg);
 						run.push(' ');
 					}
-					glyph_specs.push((cell.c, fg, bold, italic, column, screen_row, w));
-				} else {
-					if (fg, bold, italic) != (run_color, run_bold, run_italic) {
-						flush_run!();
-						run_color = fg;
-						run_bold = bold;
-						run_italic = italic;
+					Ink::Loose => {
+						run.extend(std::iter::repeat_n(' ', usize::from(w)));
+						loose_cells.push(LooseCell { c: cell.c, fg, bold, italic, col: column, y, cells: w, slides: clips.of(screen_row).is_some() });
 					}
-					run.push(render_char(cell.c));
 				}
 			}
 			flush_row!();
 		}
 		rows_out.truncate(rows_used); // drop stale slots from a taller prior frame
 		for span in unders.iter().chain(&strikes) {
-			let clip = region_rect_clip.filter(|_| span.row >= top_split_row && span.row < split_row);
-			span_quads(span, content_x, (cell_w, cell_h), clip, &mut rules);
+			span_quads(span, content_x, (cell_w, cell_h), clips.of(span.row), &mut rules);
 		}
 
 		drop(guard);
@@ -2197,15 +2259,8 @@ impl Pane {
 		// the cursor moves with the sliding region too, so clamp it like the
 		// background rects, only when it's a region row, since nano parks it in
 		// the status band on ^W
-		let cursor_row = cursor_pt.line.0 + display_offset;
-		if let Some((clip_t, clip_b)) = region_rect_clip
-			&& cursor_row >= top_split_row
-			&& cursor_row < split_row
-			&& let Some(q) = &mut cursor
-		{
-			let bot = (q.pos[1] + q.size[1]).min(clip_b);
-			q.pos[1] = q.pos[1].max(clip_t);
-			q.size[1] = (bot - q.pos[1]).max(0.0);
+		if let Some(quad) = &mut cursor {
+			clip_quad(quad, clips.of(cursor_pt.line.0 + display_offset));
 		}
 		// Update the buffer a line at a time rather than through set_rich_text,
 		// which rebuilds every line and drops its cached shaping, so a single
@@ -2259,7 +2314,7 @@ impl Pane {
 		// Strip cells with their own background (inverse video, colored bg) keep it
 		// while revealed: emit their rects at the strip's slide position, clamped to
 		// the region clip like the sliding content's rects above.
-		if let (Some(sl), Some((clip_t, clip_b))) = (&slide, region_rect_clip) {
+		if let (Some(sl), Some((clip_t, clip_b))) = (&slide, clips.region) {
 			for j in sl.strip_rows.clone() {
 				let row = &self.strip.rows[j];
 				let y = sl.strip_top + j as f32 * cell_h;
@@ -2278,13 +2333,10 @@ impl Pane {
 					if let Some(col) = cell.bg {
 						bg.push(RectInstance { pos: [content_x + c as f32 * cell_w, rect_top], size: [cell_w, rect_bot - rect_top], color: config::srgb_f32(col), ..Default::default() });
 					}
-					if cellshapes::drawn(cell.c) {
-						cellshapes::push(cell.c, config::srgb_f32(cell.fg), [content_x + c as f32 * cell_w, y], [cell_w, cell_h], Some((clip_t, clip_b)), &mut bg);
-					}
 				}
+				strip_gaps(ctx, row, [content_x, y], [cell_w, cell_h], clips.region, &mut bg, &mut loose_cells);
 				for span in unders.iter().chain(&strikes) {
-					let clip = Some((clip_t, clip_b));
-					span_quads(span, content_x, (cell_w, cell_h), clip, &mut rules);
+					span_quads(span, content_x, (cell_w, cell_h), clips.region, &mut rules);
 				}
 			}
 		}
@@ -2292,12 +2344,14 @@ impl Pane {
 		// place the per-cell fallback glyphs. Each distinct glyph is shaped once
 		// (harfbuzz fallback matching is the cost) and cached. Every cell drawing it
 		// reuses that buffer, tinted per cell through TextArea.default_color.
-		self.glyphs.clear();
-		self.emoji.clear();
-		let rect_y = self.rect.y;
-		for (ch, color, bold, italic, c, screen_row, cells) in glyph_specs {
+		for loose in &mut self.loose {
+			loose.glyphs.clear();
+			loose.emoji.clear();
+		}
+		self.loose[1].clip = clips.region;
+		for LooseCell { c: ch, fg: color, bold, italic, col: c, y: row_y, cells, slides } in loose_cells {
+			let loose = &mut self.loose[usize::from(slides)];
 			let cell_x = content_x + c as f32 * cell_w;
-			let row_y = rect_y + margin + (screen_row as f32 + voff_of(screen_row)) * cell_h;
 			// A color glyph is a self-contained image, so it goes to the color
 			// atlas whole rather than through the monochrome fallback face below.
 			let color_glyph = if settings.color_emoji { ctx.color_metrics(ch) } else { None };
@@ -2310,7 +2364,7 @@ impl Pane {
 				let w = (metrics.box_w * fit).round().max(1.0);
 				let h = (metrics.box_h * fit).round().max(1.0);
 				ctx.color_warm(metrics.id, w as u16, h as u16);
-				self.emoji.push(CustomGlyph {
+				loose.emoji.push(CustomGlyph {
 					id: metrics.id,
 					left: cell_x + (target_w - w) / 2.0,
 					top: row_y + (cell_h - h) / 2.0,
@@ -2347,7 +2401,7 @@ impl Pane {
 			// plus the shift that puts a fallback face's glyph on the same baseline
 			// as the text beside it
 			let y = row_y + cell_h * (1.0 - scale) / 2.0 + glyph.base_dy * scale;
-			self.glyphs.push((key, x, y, GColor::rgb(color[0], color[1], color[2]), scale));
+			loose.glyphs.push((key, x, y, GColor::rgb(color[0], color[1], color[2]), scale));
 		}
 
 		self.last_draw = PaneDraw { top, bg, links: link_rects, rules, cursor, slide };
@@ -2766,8 +2820,7 @@ impl Pane {
 	/// `scrim_text_area` with the band clip of `text_area_band` (see there).
 	pub fn scrim_text_area_band(&self, top: f32, margin: f32, clip_top: f32, clip_bottom: f32) -> TextArea<'_> {
 		let mut area = self.scrim_text_area(top, margin);
-		area.bounds.top = area.bounds.top.max(clip_top as i32);
-		area.bounds.bottom = area.bounds.bottom.min(clip_bottom as i32);
+		area.bounds = text_bounds(self.rect, margin, Some((clip_top, clip_bottom)));
 		area
 	}
 
@@ -2777,8 +2830,7 @@ impl Pane {
 			left: self.rect.x + margin,
 			top,
 			scale: 1.0,
-			// clip to the content area (pane inset by the margin)
-			bounds: TextBounds { left: (self.rect.x + margin) as i32, top: (self.rect.y + margin) as i32, right: (self.rect.x + self.rect.w - margin) as i32, bottom: (self.rect.y + self.rect.h - margin) as i32 },
+			bounds: text_bounds(self.rect, margin, None),
 			default_color: {
 				// one settings() (RwLock read + Arc clone), not 3
 				let fg = config::settings().fg;
@@ -2797,8 +2849,7 @@ impl Pane {
 	/// current buffer clipped to the scroll region and the static band separately.
 	pub fn text_area_band(&self, top: f32, margin: f32, clip_top: f32, clip_bottom: f32) -> TextArea<'_> {
 		let mut area = self.text_area(top, margin);
-		area.bounds.top = area.bounds.top.max(clip_top as i32);
-		area.bounds.bottom = area.bounds.bottom.min(clip_bottom as i32);
+		area.bounds = text_bounds(self.rect, margin, Some((clip_top, clip_bottom)));
 		area
 	}
 
@@ -2812,8 +2863,7 @@ impl Pane {
 			return None;
 		}
 		let mut area = self.buf_area(&self.strip.buf, slide.strip_text_top, margin);
-		area.bounds.top = area.bounds.top.max(slide.top_split_y as i32);
-		area.bounds.bottom = area.bounds.bottom.min(slide.split_y as i32);
+		area.bounds = text_bounds(self.rect, margin, Some((slide.top_split_y, slide.split_y)));
 		Some(area)
 	}
 
@@ -2822,31 +2872,15 @@ impl Pane {
 	/// An iterator rather than a Vec, since both callers `extend()` into their own
 	/// list, and a Vec in between was 2 throwaway allocations per frame.
 	pub fn glyph_areas(&self, margin: f32) -> impl Iterator<Item = TextArea<'_>> {
-		// content clip, same as buf_area: an edge row's fallback glyph (ink
-		// taller than its cell, or shifted by a scroll fraction) mustn't paint
-		// the margin, as the main buffer's text never can
-		let bounds = TextBounds { left: (self.rect.x + margin) as i32, top: (self.rect.y + margin) as i32, right: (self.rect.x + self.rect.w - margin) as i32, bottom: (self.rect.y + self.rect.h - margin) as i32 };
-		self.glyphs.iter().filter_map(move |&(key, x, y, color, scale)| Some(TextArea { buffer: &self.glyph_cache.get(&key)?.buf, left: x, top: y, scale, bounds, default_color: color, custom_glyphs: &[] }))
+		self.loose.iter().flat_map(move |loose| {
+			let bounds = text_bounds(self.rect, margin, loose.clip);
+			loose.glyphs.iter().filter_map(move |&(key, x, y, color, scale)| Some(TextArea { buffer: &self.glyph_cache.get(&key)?.buf, left: x, top: y, scale, bounds, default_color: color, custom_glyphs: &[] }))
+		})
 	}
 
-	/// This frame's color glyphs (see `Pane::build`). One text area has them all:
-	/// their coordinates are absolute, so it sits at the origin with an empty
-	/// buffer and exists only to hand glyphon the custom-glyph list.
-	pub fn emoji_area(&self, margin: f32) -> Option<TextArea<'_>> {
-		if self.emoji.is_empty() {
-			return None;
-		}
-		Some(TextArea {
-			buffer: &self.empty_buf,
-			left: 0.0,
-			top: 0.0,
-			scale: 1.0,
-			// content clip, same as glyph_areas
-			bounds: TextBounds { left: (self.rect.x + margin) as i32, top: (self.rect.y + margin) as i32, right: (self.rect.x + self.rect.w - margin) as i32, bottom: (self.rect.y + self.rect.h - margin) as i32 },
-			// unused: a color glyph has its own pixels
-			default_color: GColor::rgb(255, 255, 255),
-			custom_glyphs: &self.emoji,
-		})
+	/// This frame's color glyphs (see `Pane::build`), in one text area for the rows that stay and one for those that move. Their coordinates are absolute, so an area sits at the origin with an empty buffer and exists only to hand glyphon the custom-glyph list.
+	pub fn emoji_areas(&self, margin: f32) -> impl Iterator<Item = TextArea<'_>> {
+		self.loose.iter().filter(|loose| !loose.emoji.is_empty()).map(move |loose| TextArea { buffer: &self.empty_buf, left: 0.0, top: 0.0, scale: 1.0, bounds: text_bounds(self.rect, margin, loose.clip), default_color: GColor::rgb(255, 255, 255), custom_glyphs: &loose.emoji })
 	}
 
 	/// Copy-output: Enter was pressed at the shell prompt, so a command may be
@@ -3248,7 +3282,10 @@ impl PaneManager {
 			pane.glyph_cache.clear(); // cached glyphs are tied to the old font/metrics
 			// this frame's keys point into the cache just emptied, and `build` only
 			// clears them past its lock-miss early return
-			pane.glyphs.clear();
+			for loose in &mut pane.loose {
+				loose.glyphs.clear();
+				loose.emoji.clear();
+			}
 			pane.scrim_buf = None; // ditto the de-bold scrim buffer
 			pane.text_built = false; // fresh empty buffer: force a full rebuild next frame
 		}
@@ -3490,7 +3527,7 @@ fn spawn_pane(ctx: &mut TextCtx, proxy: &EventLoopProxy<UserEvent>, id: PaneId, 
 	let (cell_w, cell_h) = ctx.cell_told();
 	let term = TermInstance::spawn(id, cols, lines, cell_w, cell_h, proxy.clone(), argv, cwd, tmux.is_some())?;
 	let buffer = ctx.new_buffer(cw, text_buffer_h(ch, ctx.cell_h));
-	let empty_buf = ctx.new_plain_buffer(); // never given text - see emoji_area
+	let empty_buf = ctx.new_plain_buffer(); // never given text - see emoji_areas
 	Ok(Pane {
 		id,
 		term,
@@ -3524,8 +3561,7 @@ fn spawn_pane(ctx: &mut TextCtx, proxy: &EventLoopProxy<UserEvent>, id: PaneId, 
 		last_alt: false,
 		pending_cut: false,
 		glyph_cache: HashMap::new(),
-		glyphs: Vec::new(),
-		emoji: Vec::new(),
+		loose: Default::default(),
 		empty_buf,
 		readable: palette::Readable::default(),
 		scrim_buf: None,
@@ -4856,6 +4892,11 @@ fn band_row_line(screen_row: i32, display_offset: i32, split_row: i32, ob: usize
 	if ob > 0 && screen_row >= split_row { screen_row } else { screen_row - display_offset }
 }
 
+// Is the strip over the overscan row? Only when the content slides up, since scrolling back puts the strip at the bottom. Without a title band, the overscan row moves with the content and is on top of the strip's last row, which on the normal screen is the same line. Its text is clipped there, but anything else would be drawn twice.
+fn strip_over_overscan(app_off: f32, static_top: usize) -> bool {
+	app_off > 0.0 && static_top == 0
+}
+
 mod find;
 #[cfg(test)]
 pub(crate) mod replay;
@@ -4864,7 +4905,7 @@ mod vhist_probe;
 
 #[cfg(test)]
 mod tests {
-	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, StepRows, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, pair_reach, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_rows, swap_leaves, take_rows, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip, word_reach};
+	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, RowClips, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, Slide, StepRows, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, clip_quad, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, pair_reach, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_gaps, strip_line, strip_over_overscan, strip_rows, swap_leaves, take_rows, text_bounds, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip, word_reach};
 	use crate::{config, palette};
 	use alacritty_terminal::event::{Event, EventListener};
 	use alacritty_terminal::grid::Dimensions;
@@ -8086,6 +8127,132 @@ mod tests {
 		assert_eq!(weld_region_clip(20.0, 160.0, -20.0, 120.0), (20.0, 120.0));
 		// no top band: f32::MIN stays open until the content edge
 		assert_eq!(weld_region_clip(f32::MIN, 160.0, 40.0, 200.0), (40.0, 160.0));
+	}
+
+	// The row's text leaves a space for a character drawn another way, and a strip row's used to stay blank. A wide 'é' is never the face's width, so one is always loose whatever the font has.
+	// Test ID: dh1e3
+	#[test]
+	#[cfg_attr(miri, ignore = "loads the system fonts")]
+	fn a_strip_row_draws_each_character_once() {
+		let mut ctx = crate::text::TextCtx::new_cpu(1.0);
+		let mut row = Vec::new();
+		for (i, (c, wide)) in [('a', 1), ('é', 1), ('中', 2), ('😀', 2), ('█', 1), ('\u{E0B0}', 1), ('é', 2), ('z', 1)].into_iter().enumerate() {
+			row.push(StripCell { c, fg: [i as u8 * 20 + 10; 3], bold: i % 2 == 0, italic: i % 3 == 0, wide, ..strip_row(c)[0] });
+			if wide == 2 {
+				row.push(StripCell { wide: 0, ..strip_row(' ')[0] });
+			}
+		}
+		let (left, y, size) = (30.0, 50.0, [10.0, 20.0]);
+		let (mut quads, mut loose) = (Vec::new(), Vec::new());
+		strip_gaps(&mut ctx, &row, [left, y], size, None, &mut quads, &mut loose);
+		let line = strip_line(&mut ctx, [200; 3], &row);
+		let mut text = line.text().chars();
+		for (col, cell) in row.iter().enumerate().filter(|(_, cell)| cell.wide > 0) {
+			let in_text = text.next() == Some(cell.c);
+			if !in_text && cell.wide == 2 {
+				assert_eq!(text.next(), Some(' '), "{:?} keeps both its columns", cell.c);
+			}
+			let in_quads = quads.iter().filter(|q| q.pos == [left + col as f32 * size[0], y]).count();
+			let drawn: Vec<_> = loose.iter().filter(|l| l.col == col).collect();
+			assert_eq!(usize::from(in_text) + in_quads + drawn.len(), 1, "{:?} at column {col}", cell.c);
+			for l in drawn {
+				assert_eq!((l.c, l.fg, l.bold, l.italic, l.cells, l.y), (cell.c, cell.fg, cell.bold, cell.italic, cell.wide, y));
+				assert!(l.slides, "a strip row always moves");
+			}
+		}
+		assert_eq!(text.next(), None);
+		assert_eq!(quads.len(), 2, "the block and the separator");
+		assert!(loose.iter().any(|l| l.c == 'é' && l.cells == 2));
+	}
+
+	// A row on its way out crosses the region's edge, so its block shapes have to be cut there too, and its loose characters keep the uncut place the shared clip works from.
+	// Test ID: dh1f4
+	#[test]
+	#[cfg_attr(miri, ignore = "loads the system fonts")]
+	fn a_strip_row_is_cut_at_the_edge_it_slides_past() {
+		let mut ctx = crate::text::TextCtx::new_cpu(1.0);
+		let row: Vec<StripCell> = [('█', 1), ('é', 2)].into_iter().map(|(c, wide)| StripCell { wide, ..strip_row(c)[0] }).collect();
+		let (region, size) = ((40.5_f32, 200.25_f32), [10.0, 20.0]);
+		// how far down the row starts, and how much of it is inside
+		for (y, inside) in [(20.0, 0.0), (30.0, 9.5), (100.0, 20.0), (190.0, 10.25), (201.0, 0.0)] {
+			let (mut quads, mut loose) = (Vec::new(), Vec::new());
+			strip_gaps(&mut ctx, &row, [0.0, y], size, Some(region), &mut quads, &mut loose);
+			let tall: f32 = quads.iter().map(|q| q.size[1]).sum();
+			assert!((tall - inside).abs() < 1e-3, "{y}: {quads:?}");
+			assert!(quads.iter().all(|q| q.pos[1] >= region.0 && q.pos[1] + q.size[1] <= region.1), "{y}: {quads:?}");
+			assert_eq!(loose.iter().map(|l| (l.c, l.y)).collect::<Vec<_>>(), [('é', y)]);
+		}
+	}
+
+	// Test ID: dh1e4
+	#[test]
+	fn what_a_slide_moves_stops_at_the_same_pixel_however_it_is_drawn() {
+		let (rect, margin, cell_h) = (Rect { x: 3.0, y: 40.6, w: 300.0, h: 256.0 }, 8.0, 20.3);
+		let y_at = |row: f32| rect.y + margin + row * cell_h;
+		let pane = text_bounds(rect, margin, None);
+		assert_eq!((pane.left, pane.top, pane.right, pane.bottom), (11, 48, 295, 288));
+		// 12 rows, a title row and 2 status rows, and then the same with no bands
+		for (static_top, static_rows) in [(1, 2), (0, 0)] {
+			let (first, end) = (static_top, 12 - static_rows);
+			for voff in [-2.4_f32, 2.4] {
+				let split_y = if static_rows > 0 { y_at(end as f32) } else { rect.y + rect.h };
+				let top_split_y = if static_top > 0 { y_at(first as f32) } else { f32::MIN };
+				let (region_clip_t, region_clip_b) = weld_region_clip(top_split_y, split_y, y_at(first as f32 + voff), y_at(end as f32 + voff));
+				let slide = Slide { strip_top: 0.0, strip_rows: 0..0, strip_text_top: 0.0, top_split_y, split_y, region_clip_t, region_clip_b, band_top: y_at(-1.0), has_band: static_rows > 0, has_top_band: static_top > 0 };
+				let clips = RowClips::new(Some(&slide), (first, end), rect, margin, true);
+				let moving = text_bounds(rect, margin, clips.of(first));
+				let strip = text_bounds(rect, margin, Some((top_split_y, split_y)));
+				let text = text_bounds(rect, margin, Some((region_clip_t, region_clip_b)));
+				assert_eq!(moving, strip);
+				// the text also stops where the strip begins, so only its far edge is the region's
+				if voff > 0.0 {
+					assert_eq!(moving.bottom, text.bottom);
+				} else {
+					assert_eq!(moving.top, text.top);
+				}
+				assert_eq!(clips.of(end - 1), clips.region);
+				if static_top > 0 {
+					assert_eq!((moving.top, moving.bottom), (y_at(1.0) as i32, y_at(10.0) as i32));
+				} else {
+					assert_eq!(moving, pane);
+				}
+				for held in (0..first).chain(end..12) {
+					assert_eq!(text_bounds(rect, margin, clips.of(held)), pane, "row {held} stays put");
+				}
+				// a link's underline, moved past the edge, on it, and inside
+				let line = |y: f32| crate::gfx::RectInstance { pos: [20.0, y], size: [50.0, 2.0], ..Default::default() };
+				let (clip_t, clip_b) = clips.region.unwrap();
+				for (y, left) in [(clip_t - 5.0, 0.0), (clip_t - 1.0, 1.0), (clip_t + 5.0, 2.0), (clip_b - 1.0, 1.0), (clip_b + 5.0, 0.0)] {
+					let mut quad = line(y);
+					assert_eq!(clip_quad(&mut quad, clips.of(first)), left > 0.0);
+					assert!((quad.size[1] - left).abs() < 1e-3, "{y}: {quad:?}");
+					let mut held = line(y);
+					assert!(clip_quad(&mut held, None) && held.pos[1] == y && held.size[1] == 2.0);
+				}
+			}
+		}
+		// output easing over a held block: open to the pane's edge at the top, for the overscan row
+		let split_y = y_at(9.0);
+		let slide = Slide { strip_top: 0.0, strip_rows: 0..0, strip_text_top: 0.0, top_split_y: f32::MIN, split_y, region_clip_t: f32::MIN, region_clip_b: split_y, band_top: y_at(-1.0), has_band: true, has_top_band: false };
+		let clips = RowClips::new(Some(&slide), (0, 9), rect, margin, false);
+		assert_eq!(clips.region, Some((rect.y, split_y)));
+		assert_eq!(text_bounds(rect, margin, clips.of(0)), text_bounds(rect, margin, Some((f32::MIN, split_y))));
+		assert_eq!(clips.of(9), None);
+		assert_eq!(RowClips::new(None, (0, 12), rect, margin, false).of(3), None, "nothing slides");
+		// only an app's slide without a title band puts the strip over the overscan row
+		assert!(strip_over_overscan(0.5, 0) && !strip_over_overscan(0.0, 0) && !strip_over_overscan(0.5, 1));
+	}
+
+	// A program can scroll back while its output still eases, and then the line above the screen is in view with no strip over it.
+	// Test ID: dh1fe
+	#[test]
+	fn the_line_above_the_screen_is_left_out_only_under_the_strip() {
+		for off in [0.01, 0.5, 3.0] {
+			assert!(strip_over_overscan(off, 0), "{off}: the strip is at the top");
+			assert!(!strip_over_overscan(-off, 0), "{off}: the strip is at the bottom");
+			assert!(!strip_over_overscan(off, 1) && !strip_over_overscan(-off, 1), "{off}: a title band is between them");
+		}
+		assert!(!strip_over_overscan(0.0, 0), "no strip");
 	}
 
 	// Test ID: d9kmm

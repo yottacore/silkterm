@@ -78,13 +78,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Fixed: With the git-aware prompt, changing to the folder of a downloaded repository could run a command named in that repository's own config, such as `core.fsmonitor`, a filter, or a partial clone's remote.
 
+- Fixed: In a git repository, the git-aware prompt in PowerShell changed `$LASTEXITCODE`, and could add its own errors to `$Error`.
+
 - Fixed: Scrolling back with the mouse wheel in a full-screen program could smear a message that shows up at the bottom, such as "Jump to bottom", until the scroll settled.
+
+- Fixed: While text was sliding, Chinese characters and emoji could go missing from their row, or be drawn over the rows that stay still, such as an input line.
 
 - Fixed: Double-clicking a path, file name, or web address at the end of a sentence could take the period too.
 
 - Fixed: Double-clicking a path with another path after it, such as in `cp /etc/hosts /tmp/x`, selected both.
 
 - Fixed: Double-clicking a path in backticks took the closing backtick, and a quoted path was cut at a space in its last part.
+
+- Fixed: Double-clicking a path cut the file name off after a version number, as in `/srv/pkg_1.2.3_amd64.deb`.
 
 - Settings marks remembering the window size per monitor as experimental.
 

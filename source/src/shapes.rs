@@ -279,31 +279,88 @@ fn trailing_dots(run: &[char]) -> usize {
 	run.iter().rev().take_while(|&&c| c == '.').count()
 }
 
-// Where the name ends if this run already has a file extension, as an offset into the run. Only the last segment counts, and what comes after the extension decides. Another dot means a second part (`a.tar.gz`), a separator means it was a directory all along, and anything else means the name ended and the `:120:5` after it is somebody's line number.
+// Where the name ends if this run already has a file extension, as an offset into the run. Only the last segment counts, and it depends on what comes after the extension. Another dot means a second part (`a.tar.gz`), and `name_resumes` has what else can be inside a name. Anything else means the name ended and the `:120:5` after it is somebody's line number.
 fn ends_at_extension(run: &[char]) -> Option<usize> {
-	let last_sep = run.iter().rposition(|&c| is_sep(c))?;
-	let mut i = last_sep + 1;
+	let name = run.iter().rposition(|&c| is_sep(c))? + 1;
+	let mut i = name + 1;
 	while i < run.len() {
-		if run[i] != '.' || i == last_sep + 1 {
+		let mut end = if run[i] == '.' { word_end(run, i + 1) } else { i };
+		if end <= i + 1 || end - i - 1 > EXT_MAX {
 			i += 1;
 			continue;
 		}
-		let mut j = i + 1;
-		while j < run.len() && run[j].is_alphanumeric() {
-			j += 1;
+		while let Some(further) = name_resumes(run, name, end) {
+			end = further;
 		}
-		let ext = j - i - 1;
-		if ext == 0 || ext > EXT_MAX {
-			i += 1;
-			continue;
+		if run.get(end) != Some(&'.') {
+			return Some(end);
 		}
-		match run.get(j) {
-			Some(&'.') => i = j,
-			Some(&c) if is_sep(c) => return None,
-			_ => return Some(j),
-		}
+		i = end;
 	}
 	None
+}
+
+// The end of the letters and digits from `at`.
+fn word_end(run: &[char], at: usize) -> usize {
+	at + run[at..].iter().take_while(|&&c| c.is_alphanumeric() || is_combining_mark(c)).count()
+}
+
+// Is the word that ends at `at` only a part of the name, as the version is in `pkg_1.2.3_amd64.deb`? Gives where the next part ends. A `,` or `:` never joins 2 parts, since lists and line numbers use them.
+fn name_resumes(run: &[char], name: usize, at: usize) -> Option<usize> {
+	let word_at = |i: usize| i < run.len() && word_end(run, i) > i;
+	let dotted_at = |i: usize| run.get(i) == Some(&'.') && word_at(i + 1);
+	let past_marks = |i: usize| i + run[i..].iter().take_while(|&&c| matches!(c, '_' | '-' | '+' | '~' | '@' | '=' | '%')).count();
+	let next = past_marks(at);
+	if next > at {
+		// a stack trace writes an offset as `libc.so.6+0x29f74`
+		if is_grep_context(run, at) || run[at..].starts_with(&['+', '0', 'x']) {
+			return None;
+		}
+		if word_at(next) {
+			return Some(word_end(run, next));
+		}
+		// `notes.txt~` is an editor's backup
+		return if dotted_at(next) || run[at..next] == ['~'] { Some(next) } else { bracketed(run, next) };
+	}
+	let c = *run.get(at)?;
+	if let Some(opener) = opener_of(c) {
+		let count = |mark| run[name..at].iter().filter(|&&x| x == mark).count();
+		return (count(opener) > count(c)).then(|| word_end(run, at + 1));
+	}
+	// `app-1.2(1).zip` is a second download, and `main.cs(12)` a line number
+	bracketed(run, at).filter(|&end| dotted_at(end) || (past_marks(end) > end && word_at(past_marks(end))))
+}
+
+// `grep -C` writes the lines around a match as `main.rs-12-text`, and `git grep -p` a function's as `main.rs=12=text`. A number after a number doesn't count, as in `app-1.2-3-beta`, and neither do a date's 8 digits or the names Python gives its modules, as in `x.cpython-313-x86_64.so`.
+fn is_grep_context(run: &[char], at: usize) -> bool {
+	let mark = run[at];
+	let digits = run[at + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+	let close = at + 1 + digits;
+	if !matches!(mark, '-' | '=') || !(1..8).contains(&digits) || run.get(close) != Some(&mark) {
+		return false;
+	}
+	if word_end(run, close + 1) == close + 1 {
+		return true;
+	}
+	let start = at - run[..at].iter().rev().take_while(|c| c.is_alphanumeric()).count();
+	let word = &run[start..at];
+	run[start - 1] == '.' && word.iter().any(|c| c.is_alphabetic()) && !word.iter().copied().eq("cpython".chars())
+}
+
+// The end of a `(...)`, `[...]`, or `{...}` that starts at `at`.
+fn bracketed(run: &[char], at: usize) -> Option<usize> {
+	let opener = *run.get(at).filter(|c| matches!(c, '(' | '[' | '{'))?;
+	let close = run[at..].iter().position(|&c| opener_of(c) == Some(opener))?;
+	(close > 1).then_some(at + close + 1)
+}
+
+fn opener_of(closer: char) -> Option<char> {
+	match closer {
+		')' => Some('('),
+		']' => Some('['),
+		'}' => Some('{'),
+		_ => None,
+	}
 }
 
 // A path loses the sentence punctuation at its end, as a URL does, and the closing bracket or quote of a pair it's inside.
@@ -324,11 +381,11 @@ fn trim_tail(text: &[char], start: usize, mut end: usize) -> usize {
 			continue;
 		}
 		let opener = match c {
-			')' => '(',
-			']' => '[',
-			'}' => '{',
 			'\'' | '`' => c,
-			_ => break,
+			_ => match opener_of(c) {
+				Some(opener) => opener,
+				None => break,
+			},
 		};
 		let body = &text[start..end - 1];
 		let opened = body.iter().filter(|&&x| x == opener).count();
@@ -370,6 +427,79 @@ mod tests {
 	fn a_folder_name_may_have_spaces_in_it() {
 		assert_eq!(at("path C:\\Program Files\\app.exe end", "app").as_deref(), Some("C:\\Program Files\\app.exe"));
 		assert_eq!(at("C:\\Program Files (x86)\\App\\a.exe more", "App").as_deref(), Some("C:\\Program Files (x86)\\App\\a.exe"));
+	}
+
+	// What ends a file name after a dotted word, such as a version or an extension, and what's still part of it.
+	// Test ID: dh1g9
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn a_version_number_does_not_end_a_file_name() {
+		// M stands for each mark that can join 2 parts of a name
+		#[rustfmt::skip]
+		let whole = [
+			"pkg_1.2.3Mamd64.deb", "app-1.2Mbeta", "app-1.2M3", "archive.tar.gzMold", "python3.11Mconfig", "a.comM.svg", "app-1.2M(x64).exe", "app-1.2M[x64].exe", "app-1.2MMbeta",
+			"foo-1.2.3+dfsg-1.tar.xz", "6.12.113+deb13-amd64", "epoch=3-loss=0.12-step=100.ckpt",
+			"x.cpython-313-x86_64-linux-gnu.so", "grub.cfg.bak-20261012-175623", "app-1.2-3-beta", "app-1.2-beta-3-x64.zip",
+			"notes.txt~", "app-1.2-beta~", "app-1.2(1).zip", "app-1.2(1)-x64.zip", "film.2010[1080p].mkv", "app(1.2)", "app(1.2).zip", "app(v1.2)beta", "cafe-1.2-cafe\u{301}.txt", "a.cafe\u{301}",
+			// these were whole before too
+			"notes.txt", "backup.tar.gz", "app-1.2", ".bashrc", "hosts", "my-app_2", ".config-old",
+		];
+		// what follows a name, and isn't in it
+		#[rustfmt::skip]
+		let after = [
+			"", ":12", ":12:5", ": error", ",", ", ok", ",3", ",b.txt", ";", ";1", ".", ". Then", ")", "):", "]", "}", "!", "#L12", "&", "'", "'s", "`", "(12)", "(12,3): error", "[12]:", "-", "_", "+", "=", "%", "@", "--", "->", "=>/x",
+			"-12-", "=12=", "-12-\tlet x", "-12-  let x", "-12-}", " and more", " /tmp/x", "\t12", "\"", "|", "*",
+		];
+		let mut wrong = Vec::new();
+		let mut check = |line: String, want: &str| {
+			let got = at(&line, "srv");
+			if got.as_deref() != Some(want) {
+				wrong.push((line, got));
+			}
+		};
+		for name in whole {
+			let marks: &[&str] = if name.contains('M') { &["_", "-", "+", "~", "@", "=", "%"] } else { &[""] };
+			for mark in marks {
+				let path = format!("/srv/{}", name.replace('M', mark));
+				for tail in after {
+					// without a dot in the name, nothing says where it ends
+					let dotted = path[6..].contains('.');
+					let more_marks = path.trim_end_matches(|c: char| c.is_ascii_digit()).ends_with(['~', '-', '=']) && tail.starts_with(['_', '-', '+', '=', '%', '@']);
+					if (dotted && !more_marks) || matches!(tail, "" | " and more" | " /tmp/x") {
+						check(format!("{path}{tail}"), &path);
+					}
+				}
+				check(format!("'{path}'"), &path);
+				check(format!("({path})"), &path);
+			}
+		}
+		// where the name ends for some other reason
+		for (line, want) in [
+			("/srv/main.rs-12-let x", "/srv/main.rs"),
+			("/srv/main.rs=12=fn x()", "/srv/main.rs"),
+			("/srv/utf8.rs-12-let x", "/srv/utf8.rs"),
+			("/srv/run.ps1-111-function fRun {", "/srv/run.ps1"),
+			("/srv/libxml2.m4-61-dnl", "/srv/libxml2.m4"),
+			("/srv/test1.ps1-12-function x", "/srv/test1.ps1"),
+			("/srv/app-1.2-x/main.rs-12-let x", "/srv/app-1.2-x/main.rs"),
+			// a name, but it reads as line 1 of an `.arch1` file
+			("/srv/linux-6.6.8.arch1-1-x86_64.pkg.tar.zst", "/srv/linux-6.6.8.arch1"),
+			("(/srv/libc.so.6+0x29f74)", "/srv/libc.so.6"),
+			("'/srv/app-1.2-beta.zip:12'", "/srv/app-1.2-beta.zip"),
+			("/srv/app-1.2-beta src/x", "/srv/app-1.2-beta"),
+			("/srv/app-1.2-beta dir/a.txt", "/srv/app-1.2-beta"),
+			("/srv/app-1.2 beta/a.txt", "/srv/app-1.2"),
+			("/srv/my dir/app-1.2-beta.zip:3", "/srv/my dir/app-1.2-beta.zip"),
+			("C:\\srv\\app-1.2-setup.exe,3", "C:\\srv\\app-1.2-setup.exe"),
+			("nas.local:/srv/app-1.2-x.git:dev", "nas.local:/srv/app-1.2-x.git:dev"),
+			("/srv/app-1.2_(x64", "/srv/app-1.2"),
+			("/srv/app-1.2()", "/srv/app-1.2"),
+			// reads as line 3 of a man page or a numbered log
+			("/srv/app-1.2-3- text", "/srv/app-1.2"),
+		] {
+			check(line.to_string(), want);
+		}
+		assert!(wrong.is_empty(), "{} wrong: {:#?}", wrong.len(), &wrong[..wrong.len().min(40)]);
 	}
 
 	// Prose after a path isn't part of it, since there's no separator in it.
@@ -644,11 +774,12 @@ mod tests {
 		use crate::fuzz;
 
 		#[rustfmt::skip]
-		const PIECES: [&str; 27] = [
+		const PIECES: [&str; 32] = [
 			"/home/u", "C:\\Users", "\\\\srv\\share", "http://x.example", "1.2.3.4",
 			"a@b.example", "12:34:56", "2026-09-09", "0x1f", "#ff8800", "1e9",
 			"github.com:jim/x.git:dev", "..", ".", "/", "\\", ":", "-", "_",
 			" ", "'", "\"", "`", "(", ")", "\u{4e2d}", "\u{1f600}",
+			"pkg_1.2.3", "-12-", "~", "+", "=",
 		];
 
 		// Test ID: dcdjf

@@ -2326,7 +2326,7 @@ impl State {
 					None => areas.push(p.text_area(draw.top, margin)),
 				}
 				areas.extend(p.glyph_areas(margin));
-				areas.extend(p.emoji_area(margin));
+				areas.extend(p.emoji_areas(margin));
 			}
 			if self.menu_bar {
 				for (i, buf) in chrome.menubar.iter().enumerate() {
@@ -2411,7 +2411,7 @@ impl State {
 						None => scrim_areas.push(p.scrim_text_area(draw.top, margin)),
 					}
 					scrim_areas.extend(p.glyph_areas(margin));
-					scrim_areas.extend(p.emoji_area(margin));
+					scrim_areas.extend(p.emoji_areas(margin));
 				}
 				let prepared = self.text.prepare_scrim(&gpu.gfx.device, &gpu.gfx.queue, scrim_areas.drain(..));
 				kept_areas = crate::text::reuse_areas(scrim_areas);
