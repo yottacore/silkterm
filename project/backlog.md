@@ -2688,12 +2688,12 @@ Round target: rc.1
 		- 20261223: A hovered link's underline was over the held rows in 67 of 360 frames before, and now 0.
 		- 20261223: dh1e3 fails without the characters of the rows on their way out. dh1e4 fails with no clip, and with one on the held rows too. dh1f4 is new, and fails when block shapes in those rows aren't cut at the edge.
 		- 20261223: One rare case is left, a top row without its plain text when a program scrolls back while its output still eases. It's older, and is in 2026122320573325.
-	- Branch: dec23-1-2026122222423872
-	- Commit: c2749eb6, adee5ff3, cbd03671
+	- Commit: a26b408b
 	- Test case: dh1e3 (a row on its way out has each character once), dh1e4 (the clip and the bounds), dh1f4 (a row on its way out is cut at the edge), dh1fe (the scrollback line is left out in one direction only). What `build` does with them is only checked by pixels, by hand.
 	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and the pixel checks agree.
 	- Closed: 20261223-205751
 	- Closed reason: Done
+	- Branch: dec23
 
 - The PowerShell git-aware prompt resets $LASTEXITCODE
 	- ID: 2026122217550286
@@ -2723,12 +2723,12 @@ Round target: rc.1
 	- Swept: Every function the prompt calls, and the folder report. The folder report and the rest of the prompt added nothing in any case tried. No call in the block runs a program through PowerShell.
 	- Verified: 20261223 with PowerShell 7.6 on Linux, with the preference on and off. That was in and out of a repository, through a link, in a deleted folder, with a broken and an unreadable config, and with git missing. The test fails with the block from dev, and with either half of the fix taken out. Windows PowerShell 5.1 wasn't run.
 	- Verified: 20261223, on a386789d, on b29w with Windows PowerShell 5.1 and PowerShell 7.6. Neither changed in any of the 36 cases, in and out of a repository, with a broken config, and with git missing.
-	- Branch: dec23-1
-	- Commit: 8684df44, after 572fee0e
+	- Commit: a26b408b
 	- Test case: dh1fr
 	- Closed reason: Done
 	- Acceptance signoff: Self-closed: its test passed on Linux and Windows
 	- Closed: 20261223-221252
+	- Branch: dec23
 
 - Double-clicking a path cuts a file name after its version number
 	- ID: 2026122217053439
@@ -2748,8 +2748,7 @@ Round target: rc.1
 	- Actual cause:
 		- `ends_at_extension` in `shapes.rs` took a dotted number for a file extension, and ended the name at any mark after it but a dot.
 	- Actual fix: The mark after a dotted word now decides, in `name_resumes` in `shapes.rs`. The name goes on over `_ - + ~ @ = %` with more of a name after them, and over brackets that belong to it. Everything else still ends it.
-	- Branch: dec23-1-2026122217053439
-	- Commit: 313c4c27
+	- Commit: a26b408b
 	- Test case: dh1g9
 	- Swept: `ends_at_extension` is only called in `path_end`, for paths with and without quotes, and both are in dh1g9. Links and the word rule don't look for an extension.
 	- Verified: 20261223 on b23. dh1g9 failed before the fix and passes after, and the older tests pass unchanged. The quick gate passed. Of 602,671 real file names, 52,343 more are taken whole, and 24 are still cut. Every pick that changed in 24,591 lines of logs and docs was sorted by kind, and one of each was read.
@@ -2767,6 +2766,7 @@ Round target: rc.1
 	- Closed: 20261223-215805
 	- Acceptance signoff: Self-closed: its test fails before the fix and passes after, and real names, logs, and `grep` output give the expected picks.
 	- Closed reason: Done
+	- Branch: dec23
 
 - Double-click cuts a quoted path at a period and a space in a folder name
 	- ID: 2026122123464004
@@ -5985,11 +5985,11 @@ Round target: rc.1
 	- Actual fix: Each shell times its own prompt and prints the seconds, and the limit on that is still 7. The whole shell gets 60 seconds, so a hang still fails.
 	- Verified: 20261223 on b23. With 4 copies of the integration tests on 8 CPUs, dh17g failed in 24 of 24 runs before the fix, and all the tests passed in 8 of 8 after. With the bash prompt from before 2c58c566 it fails in 5 bash rows, 4 of them hangs. With 9 seconds added to the PowerShell prompt it fails in all 7 PowerShell rows.
 	- Swept: dh15h, dh15p, dh15t, dh16d, dh19r, dh19s, dh19t, dh1b2, dh1cj, and dh1fr. None of them times a shell. dh19s had the other fault from 2026122322525515, where a git that's done counts as running if it's slow to go away. It shares dh162's check now.
-	- Branch: dec23-1-2026122322525515
-	- Commit: ca3a1579
+	- Commit: a26b408b
 	- Test case: dh17g, and dh19s for the other fault.
 	- Closed: 20261223-234455
 	- Closed reason: Done
+	- Branch: dec23
 
 - dh162 fails now and then on a busy box
 	- ID: 2026122322525515
@@ -6015,11 +6015,11 @@ Round target: rc.1
 		- 20261223: There's no change to either prompt, so x9ps1-git and shell-integration.md stay as they are.
 	- Verified: 20261223 on b23. With 6 copies of dh162 on 8 CPUs, 5 of 54 runs failed before the fix, and 0 of 54 after. With 4 copies of all the integration tests on 8 CPUs, dh162 failed in 3 of 20 runs before and 0 of 12 after. The crash record from the failure that was filed names this test's row for `.git/index`. dh1kw fails without the setting and passes with it.
 	- Swept: every place in `integration.rs` that starts PowerShell to run a prompt or a script. `query_shell` is the program's own call, so it's as it was. The scripts under `cicd/tests` weren't changed.
-	- Branch: dec23-1-2026122322525515
-	- Commit: b5d79bd3
+	- Commit: a26b408b
 	- Test case: dh162 and dh1kw.
 	- Closed: 20261223-233056
 	- Closed reason: Done
+	- Branch: dec23
 
 - A double-click on a `grep` line takes the line number for a file such as `libxml2.m4`
 	- ID: 2026122321575320
@@ -6047,11 +6047,11 @@ Round target: rc.1
 		- 20261223: `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst` is cut at `arch1` again, as before 2026122217053439. It costs that kind of name, 3 of 699,728 real ones.
 	- Note: 20261223: dh1g9 expected `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst` whole, and now expects `/srv/linux-6.6.8.arch1`. Rows for `libxml2.m4` and `test1.ps1` were added.
 	- Verified: 20261223 on b23. dh1g9 failed before the fix and passes after. All 13 of the 87,046 `grep -nC2` lines that were worse are right again. The quick gate passed.
-	- Branch: dec23-1-2026122217053439
 	- Acceptance signoff: Self-closed: its test fails before the fix and passes after, and the real lines it was filed from are right again.
 	- Closed: 20261223-220426
 	- Closed reason: Done
-	- Commit: aa4a6933
+	- Commit: a26b408b
+	- Branch: dec23
 
 - Double-clicking a path in backticks takes the closing backtick
 	- ID: 2026122123371454
