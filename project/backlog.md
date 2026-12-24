@@ -75,56 +75,91 @@ Round target: rc.1
 		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
 	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
 
-- Wide characters go missing or are drawn over the held rows while a full-screen program slides
-	- ID: 2026122222423872
+- A cell background covers only half of a wide character
+	- ID: 2026122320311241
 	- Type: Bug
 	- Status: Queued
 	- Severity: High
-	- Opened: 20261222-224238
+	- Opened: 20261223-203112
 	- Opened by: CC
-	- Related IDs: 2026122119434618
+	- Related IDs: 2026122222423872
 	- Target OS: Linux (seen), others not checked
 	- Target version: rc.1
-	- Steps to reproduce: In a full-screen program with fixed rows at the bottom, scroll by wheel through text that has Chinese characters in it.
-	- Incorrect behavior: While the text slides, some rows show a blank where their Chinese characters go. Others are drawn on top of the fixed rows under the text, such as the input line, without the rest of their row.
-	- Expected behavior: Wide characters move with their row, and stop at the edge of the text that slides.
-	- Reproduced: 20261222, in the build of dec22-2 and in one of dec22, with software rendering.
-	- Possible cause: Characters the main font lacks are drawn one by one. `glyph_areas` in `pane.rs` clips them to the whole pane rather than to the part that slides, and the rows on their way out seem to have none. Only read, not tested.
-	- Origin: Older than dec22, since dec22 does it too. Found by the checks on dec22-2 (F100). Confirmed.
+	- Steps to reproduce: Print Chinese text or an emoji with a background color.
+	- Incorrect behavior: Each wide character has the color behind its left half only, so the background shows as stripes.
+	- Expected behavior: The color is behind both halves.
+	- Reproduced: 20261223, with software rendering, in the build from before 2026122222423872 and the one with it. Letters on the same row have a full background.
+	- Possible cause: `build` in `pane.rs` skips the second cell of a wide character before it adds the background, and the first cell's is 1 cell wide. Only read, not tested.
+	- Sweep: The strip of rows that slide out does the same. A selection uses the same rectangle, so it may be striped too, which wasn't tried.
+	- Origin: Older than this round. Finding F121. Confirmed.
 
-- The PowerShell git-aware prompt resets $LASTEXITCODE
-	- ID: 2026122217550286
+- A test run doesn't print IDs for tests after a string line that starts with a brace
+	- ID: 2026122322195864
 	- Type: Bug
 	- Status: Queued
-	- Severity: High
-	- Opened: 20261222-175502
+	- Severity: Avg
+	- Opened: 20261223-221958
 	- Opened by: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Steps to reproduce:
-		- In a git repository, with the prompt on, run a program that exits with 7.
-		- Type `$LASTEXITCODE`.
-	- Incorrect behavior: It says 0, since the prompt's own git calls set it. With `$PSNativeCommandUseErrorActionPreference` on, they also add entries to `$Error`.
-	- Expected behavior: The prompt leaves both as they were.
-	- Reproduced: 20261222, with PowerShell 7.6 on Linux, with the block from before and after the filter fix.
-	- Note: Saving the value around `__SilkTermGitState` and putting it back would do. The copy in shell-integration.md needs the same.
-	- Origin: The PowerShell prompt since it was added. Confirmed. Finding F74.
+	- Related IDs: 2026122217550286
+	- Target version: rc.2
+	- Steps to reproduce: In a test module, add a test with a string that has a line starting with `}` in the first column, and run the tests through `cicd/utility/test-id.py --annotate`.
+	- Incorrect behavior: Every test after it in that file shows `-----` for its ID and is counted as having none. `--check` still passes.
+	- Expected behavior: Each test shows its own ID, or `--check` fails.
+	- Reproduced: 20261223 on b23. The script in dh1fr had such a line, and 25 tests in `integration.rs` lost their IDs in a quick run.
+	- Possible cause: `rust_tests` in `test-id.py` ends a module at any line that starts with `}` at the module's own indent, inside a string too.
+	- Origin: Finding F128. The rule is older than this round, and a386789d was the first to run into it. Confirmed.
+	- Note: 20261223: The script in dh1fr is indented now, so the IDs are back. Only the rule itself is left.
 
-- Double-clicking a path cuts a file name after its version number
-	- ID: 2026122217053439
+- Double-clicking a path takes the line number after a long file extension
+	- ID: 2026122321510081
 	- Type: Bug
 	- Status: Queued
-	- Severity: High
-	- Opened: 20261222-170534
+	- Severity: Avg
+	- Opened: 20261223-215100
 	- Opened by: CC
-	- Related IDs: 2026122123464004
-	- Target version: rc.1
-	- Steps to reproduce: Print `/srv/pkg_1.2.3_amd64.deb` and double-click "srv".
-	- Incorrect behavior: `/srv/pkg_1.2.3` is selected. `/srv/app-1.2-beta` gives `/srv/app-1.2`.
-	- Expected behavior: The whole file name is selected.
-	- Reproduced: 20261222 on b23, by a probe of `span_at` on dec22-1.
-	- Possible cause: `ends_at_extension` in `shapes.rs` takes the number after a dot for a file extension, and ends the path at any mark after it but a dot or a separator. It's there to leave off a line number such as `:12`.
-	- Origin: Finding F69, seen while planning 2026122123464004. Older than this round.
+	- Related IDs: 2026122217053439
+	- Target version: rc.2
+	- Steps to reproduce: Print `/etc/log4j.properties:12:5` and double-click "etc".
+	- Incorrect behavior: `/etc/log4j.properties:12:5` is selected. `/srv/app-1.2-x.msixbundle:12` is too.
+	- Expected behavior: The path is selected without its line number, as with `/srv/a.txt:12`.
+	- Reproduced: 20261223 on b23, by a probe of `span_at`.
+	- Possible cause: `EXT_MAX` in `shapes.rs` takes at most 8 characters for an extension, and a name without one has no known end.
+	- Origin: Finding F125. Older than this round for a plain name. A name with a version in it was cut at the number before 2026122217053439.
+
+- The background of the line above the screen shows in the top margin
+	- ID: 2026122320573988
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261223-205739
+	- Opened by: CC
+	- Related IDs: 2026122222423872
+	- Target OS: Linux (seen), others not checked
+	- Target version: rc.2
+	- Steps to reproduce: Print lines with a background color until they scroll, and wait for the scroll to stop.
+	- Incorrect behavior: The margin over the first row shows a strip of the background of the line that scrolled off last. Its text isn't drawn there.
+	- Expected behavior: The margin is empty when nothing is moving.
+	- Reproduced: 20261223, with software rendering, in the build from before 2026122222423872 and the one with it.
+	- Possible cause: `build` in `pane.rs` adds that line's backgrounds even at rest, and they're only clipped to the pane, while text stops at the margin. Only read, not tested.
+	- Origin: Older than this round. Finding F124. Confirmed.
+
+- The top row loses its text when a program scrolls back while its output is still easing
+	- ID: 2026122320573325
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261223-205733
+	- Opened by: CC
+	- Related IDs: 2026122222423872
+	- Target OS: Linux (seen), others not checked
+	- Target version: rc.2
+	- Steps to reproduce: On the normal screen, have a program without fixed rows at the top print several lines, then repaint the screen 1 or 2 rows back within about 0.1 seconds.
+	- Incorrect behavior: For a few frames, up to a whole row at the top is missing its plain text. Its backgrounds and wide characters are drawn.
+	- Expected behavior: The scrollback line above the screen fills it, as it does when output eases by itself.
+	- Reproduced: 20261223, with software rendering, in 11 of 335 frames and 18 of 360. The build from before 2026122222423872 does it too.
+	- Possible cause: `weld_region_clip` in `pane.rs` starts the text at the content's top edge, so the line above the screen is cut off even when the rows on their way out are at the bottom. Only read, not tested.
+	- Origin: Older than this round. Finding F123. Confirmed.
+	- Note: 20261223: The backgrounds and wide characters were missing too for a while, from c2749eb6. That part is fixed in 2026122222423872.
 
 - Double-clicking a shell-quoted path with an apostrophe in it stops at the apostrophe
 	- ID: 2026122217251298
@@ -2616,6 +2651,122 @@ Round target: rc.1
 	- Test case: `a_hidden_window_that_cannot_draw_is_shown_anyway` (ddc9r), seen failing without the fix. The memory side doesn't have a unit test, since it needs a GPU.
 	- Closed: 20261001-155746
 	- Closed reason: Done
+
+- Wide characters go missing or are drawn over the held rows while a full-screen program slides
+	- ID: 2026122222423872
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261222-224238
+	- Opened by: CC
+	- Related IDs: 2026122119434618
+	- Target OS: Linux (seen), others not checked
+	- Target version: rc.1
+	- Steps to reproduce: In a full-screen program with fixed rows at the bottom, scroll by wheel through text that has Chinese characters in it.
+	- Incorrect behavior: While the text slides, some rows show a blank where their Chinese characters go. Others are drawn on top of the fixed rows under the text, such as the input line, without the rest of their row.
+	- Expected behavior: Wide characters move with their row, and stop at the edge of the text that slides.
+	- Reproduced: 20261222, in the build of dec22-2 and in one of dec22, with software rendering.
+	- Possible cause: Characters the main font lacks are drawn one by one. `glyph_areas` in `pane.rs` clips them to the whole pane rather than to the part that slides, and the rows on their way out seem to have none. Only read, not tested.
+	- Origin: Older than dec22, since dec22 does it too. Found by the checks on dec22-2 (F100). Confirmed.
+	- Actual cause:
+		- Characters the font lacks, emoji included, are drawn apart from their row's text. They were clipped to the whole pane, so a row that slid took them over the held rows.
+		- The rows on their way out left a space for such a character, and nothing drew it.
+		- A third fault turned up. When a program repaints the normal screen from its first row, the scrollback line just above the screen moved with the slide, and its wide characters and backgrounds were drawn over the text. Finding F122.
+	- Actual fix: Everything placed by row now gets its clip from one rule, `RowClips`, and all pane text gets its bounds from `text_bounds`. One function, `ink_of`, decides how each character is drawn, for the screen and for the rows on their way out. The scrollback line above the screen is left out only while the rows on their way out cover it.
+	- Decisions:
+		- 20261223: A powerline separator is still left out while it crosses the edge, as before. A cut one would be squashed.
+		- 20261223: The scrollback line wasn't in the plan. Without that part, the rows on their way out would have been drawn under it.
+		- 20261223: A link's underline is clipped the same way now. That was only read in the code, never seen.
+		- 20261223: The first commit, c2749eb6, broke one case. It left out the scrollback line's backgrounds and wide characters when a program scrolls back while its output still eases, so the top row was blank. Now it's only left out when the rows on their way out cover it.
+	- Swept: Everything in `build` placed by row: cell backgrounds, block shapes, underlines, strikes, the cursor, link underlines, fallback characters, and emoji. The text areas for the screen, the held rows, the rows on their way out, and their halos. Output easing over a block redrawn in place had the same fault, and has the same fix.
+	- Verified: 20261223, on X11 with software rendering, by pixels over about 280 frames each.
+		- Fallback characters were over the held rows in 263 frames and missing in 259, and emoji in 213 and 249. Now it's 0 for all 4. Over eased output it was 157, and now 0.
+		- The scrollback line's characters were over the text in 107 frames, and now 0.
+		- The halo follows the characters, by eye. All 15 X11 scroll scenes pass, and so do the pane tests and ddkre.
+		- The new tests fail with their part of the fix taken out. Wayland, Windows, and macOS weren't run.
+		- 20261223: Checked again, and it passes. The same pixel checks, all 15 X11 scroll scenes, ddkre, and the pane tests pass. In 2 stacked panes with 2 held rows at the top and 3 at the bottom, the characters were in the held rows in all 360 frames before, and now they aren't in any. Nothing is missing or out of place while scrolling back through history by wheel, half-row lags included.
+		- 20261223: A hovered link's underline was over the held rows in 67 of 360 frames before, and now 0.
+		- 20261223: dh1e3 fails without the characters of the rows on their way out. dh1e4 fails with no clip, and with one on the held rows too. dh1f4 is new, and fails when block shapes in those rows aren't cut at the edge.
+		- 20261223: One rare case is left, a top row without its plain text when a program scrolls back while its output still eases. It's older, and is in 2026122320573325.
+	- Commit: a26b408b
+	- Test case: dh1e3 (a row on its way out has each character once), dh1e4 (the clip and the bounds), dh1f4 (a row on its way out is cut at the edge), dh1fe (the scrollback line is left out in one direction only). What `build` does with them is only checked by pixels, by hand.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and the pixel checks agree.
+	- Closed: 20261223-205751
+	- Closed reason: Done
+	- Branch: dec23
+
+- The PowerShell git-aware prompt resets $LASTEXITCODE
+	- ID: 2026122217550286
+	- Type: Bug
+	- Status: Closed
+	- Needs external testing: No
+	- Severity: High
+	- Opened: 20261222-175502
+	- Opened by: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Steps to reproduce:
+		- In a git repository, with the prompt on, run a program that exits with 7.
+		- Type `$LASTEXITCODE`.
+	- Incorrect behavior: It says 0, since the prompt's own git calls set it. With `$PSNativeCommandUseErrorActionPreference` on, they also add entries to `$Error`.
+	- Expected behavior: The prompt leaves both as they were.
+	- Reproduced: 20261222, with PowerShell 7.6 on Linux, with the block from before and after the filter fix.
+	- Note: Saving the value around `__SilkTermGitState` and putting it back would do. The copy in shell-integration.md needs the same.
+	- Origin: The PowerShell prompt since it was added. Confirmed. Finding F74.
+	- Actual cause [Bug]:
+		- `$LASTEXITCODE`: PowerShell ran the prompt's own git calls. 572fee0e fixed that part by starting git through .NET.
+		- `$Error`: PowerShell adds an error to it even when the script catches it. That was still so after 572fee0e, with a git that can't be started or a config that can't be read. With no git at all, loading the profile added one too.
+	- Decisions:
+		- 20261223: The prompt puts `$Error` back as it was, rather than avoiding each error. A full list drops its oldest entry for a new one, so taking out the new ones wouldn't be enough. If it's wrong, an error in our own git code is harder to see.
+		- 20261223: `$LASTEXITCODE` isn't saved and put back, since nothing in the block sets it now. The test fails if something does.
+	- Actual fix [Bug]: The prompt restores `$Error` after its git part, and the lookup of git at load ignores a missing one. `shell-integration.md` has the same.
+	- Swept: Every function the prompt calls, and the folder report. The folder report and the rest of the prompt added nothing in any case tried. No call in the block runs a program through PowerShell.
+	- Verified: 20261223 with PowerShell 7.6 on Linux, with the preference on and off. That was in and out of a repository, through a link, in a deleted folder, with a broken and an unreadable config, and with git missing. The test fails with the block from dev, and with either half of the fix taken out. Windows PowerShell 5.1 wasn't run.
+	- Verified: 20261223, on a386789d, on b29w with Windows PowerShell 5.1 and PowerShell 7.6. Neither changed in any of the 36 cases, in and out of a repository, with a broken config, and with git missing.
+	- Commit: a26b408b
+	- Test case: dh1fr
+	- Closed reason: Done
+	- Acceptance signoff: Self-closed: its test passed on Linux and Windows
+	- Closed: 20261223-221252
+	- Branch: dec23
+
+- Double-clicking a path cuts a file name after its version number
+	- ID: 2026122217053439
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261222-170534
+	- Opened by: CC
+	- Related IDs: 2026122123464004
+	- Target version: rc.1
+	- Steps to reproduce: Print `/srv/pkg_1.2.3_amd64.deb` and double-click "srv".
+	- Incorrect behavior: `/srv/pkg_1.2.3` is selected. `/srv/app-1.2-beta` gives `/srv/app-1.2`.
+	- Expected behavior: The whole file name is selected.
+	- Reproduced: 20261222 on b23, by a probe of `span_at` on dec22-1.
+	- Possible cause: `ends_at_extension` in `shapes.rs` takes the number after a dot for a file extension, and ends the path at any mark after it but a dot or a separator. It's there to leave off a line number such as `:12`.
+	- Origin: Finding F69, seen while planning 2026122123464004. Older than this round.
+	- Actual cause:
+		- `ends_at_extension` in `shapes.rs` took a dotted number for a file extension, and ended the name at any mark after it but a dot.
+	- Actual fix: The mark after a dotted word now decides, in `name_resumes` in `shapes.rs`. The name goes on over `_ - + ~ @ = %` with more of a name after them, and over brackets that belong to it. Everything else still ends it.
+	- Commit: a26b408b
+	- Test case: dh1g9
+	- Swept: `ends_at_extension` is only called in `path_end`, for paths with and without quotes, and both are in dh1g9. Links and the word rule don't look for an extension.
+	- Verified: 20261223 on b23. dh1g9 failed before the fix and passes after, and the older tests pass unchanged. The quick gate passed. Of 602,671 real file names, 52,343 more are taken whole, and 24 are still cut. Every pick that changed in 24,591 lines of logs and docs was sorted by kind, and one of each was read.
+	- Verified: 20261223: Checked again. dh1g9 fails on the code from before and passes now. Of 685,157 real file names, 33,824 more are taken whole, and none that was whole before is cut. 1,906 are still cut, 1,865 of them at a `:` or a `,`. In 203,753 lines of logs and command output, 32 have a new pick, and each is a whole name. Of 87,034 lines from `grep -nC2`, 13 are worse, which 2026122321575320 fixes. Without line numbers it is 4,021 of 180,698, as decided below.
+	- Decisions:
+		- 20261223: A `:` or a `,` always ends the name, since line numbers and lists use them. It costs a name such as `libc6-2.41:amd64.list`, which is cut as before.
+		- 20261223: `main.rs-12-text` and `main.rs=12=text` are lines from `grep`, so the path ends before the mark. It costs a name such as `vnd.lotus-1-2-3.xml`, which is cut as before.
+		- 20261223: `main.rs-text`, from `grep -C` without line numbers, is now taken with the first word of the text. It can't be told from `archive.tar.gz-old`.
+		- 20261223: `/x/agent.jar=opts` is taken with its options now. It can't be told from a name such as `loss=0.12-step=100.ckpt`.
+		- 20261223: Names with brackets, such as `app-1.2(1).zip`, and backups such as `notes.txt~` weren't in the report. They were cut by the same rule, so they're fixed too.
+		- 20261223: In quotes, `'/srv/app-1.2-beta.zip:12'` loses its line number now, as `'/src/main.rs:12'` did.
+		- 20261223: After a word with a digit in it, `-12-` is still a line number, as in `run.ps1-111-function`. The plan had only words that are all letters. It cuts a name such as `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst`, as before. An exception for those was dropped in 2026122321575320.
+		- 20261223: Python module names such as `x.cpython-313-x86_64-linux-gnu.so` are an exception by name, which the plan didn't have. It's one word in the code, and 908 of 685,157 real file names need it.
+		- 20261223: A date such as `app.log-2026-12-23` still looks like a `grep` line, so the name is cut before it, as before. No real file name on b23 had one.
+	- Closed: 20261223-215805
+	- Acceptance signoff: Self-closed: its test fails before the fix and passes after, and real names, logs, and `grep` output give the expected picks.
+	- Closed reason: Done
+	- Branch: dec23
 
 - Double-click cuts a quoted path at a period and a space in a folder name
 	- ID: 2026122123464004
@@ -5814,6 +5965,93 @@ Round target: rc.1
 	- Acceptance signoff: Self-closed: the numbers are in the design doc and nothing is left to judge.
 	- Closed: 20261004-194634
 	- Closed reason: Done
+
+- dh17g fails when PowerShell is slow to start
+	- ID: 2026122323310641
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261223-233106
+	- Opened by: CC
+	- Related IDs: 2026122322525515
+	- Target version: rc.1
+	- Steps to reproduce: Run 4 copies of the integration tests side by side on 8 CPUs.
+	- Incorrect behavior: Every PowerShell row fails with "still busy after 7 seconds". The bash rows pass.
+	- Expected behavior: The limit covers the prompt's own work, and not how long PowerShell takes to start.
+	- Reproduced: 20261223 on b23, 12 of 12 runs, with a load of 75 to 125. It passes in an ordinary run.
+	- Possible cause: The 7 seconds are wall time from the start of the shell. It wasn't looked into further.
+	- Origin: Finding F133. Confirmed.
+	- Actual cause: The 7 seconds counted from the start of the shell. With enough else running, PowerShell takes longer than that to start.
+	- Actual fix: Each shell times its own prompt and prints the seconds, and the limit on that is still 7. The whole shell gets 60 seconds, so a hang still fails.
+	- Verified: 20261223 on b23. With 4 copies of the integration tests on 8 CPUs, dh17g failed in 24 of 24 runs before the fix, and all the tests passed in 8 of 8 after. With the bash prompt from before 2c58c566 it fails in 5 bash rows, 4 of them hangs. With 9 seconds added to the PowerShell prompt it fails in all 7 PowerShell rows.
+	- Swept: dh15h, dh15p, dh15t, dh16d, dh19r, dh19s, dh19t, dh1b2, dh1cj, and dh1fr. None of them times a shell. dh19s had the other fault from 2026122322525515, where a git that's done counts as running if it's slow to go away. It shares dh162's check now.
+	- Commit: a26b408b
+	- Test case: dh17g, and dh19s for the other fault.
+	- Closed: 20261223-234455
+	- Closed reason: Done
+	- Branch: dec23
+
+- dh162 fails now and then on a busy box
+	- ID: 2026122322525515
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261223-225255
+	- Opened by: CC
+	- Target version: rc.1
+	- Steps to reproduce: Run `cargo test integration::tests` several times on a busy box.
+	- Incorrect behavior: Once, the PowerShell row for a pipe at `.git/index` failed with "asked again 1 times".
+	- Expected behavior: It passes every time.
+	- Reproduced: 20261223 on b23, with a load of about 25. It was 1 of 4 runs of those tests. The test passed 3 of 3 by itself, and in the quick gate.
+	- Possible cause: Not known. Either the test is too tight for a busy box, or PowerShell can ask a slow repository again within the minute.
+	- Origin: Finding F132. Confirmed.
+	- Actual cause: 2 faults in the test. The prompts were right.
+		- The one seen: PowerShell crashed before its first prompt, so the log was empty, and the test counted that as one more question. The crash is in .NET, on the thread that reads PowerShell's startup profile. Every PowerShell the tests start shared one profile, in `~/.cache/powershell`.
+		- The other, more common under load: The bash prompt can be done with an answer a moment before its git has gone away, and the test counted that git as still running.
+	- Actual fix: The tests start every shell through `a_shell`, which turns the startup profile off. The test says how the shell ended, and tells no second prompt from a second question. A git that's done gets up to 5 seconds to go away. One that waits on a pipe never does.
+	- Decisions:
+		- 20261223: The wait for git to go away isn't a retry, and nothing is asked twice. With the prompts changed to leave git running, or to forget a slow repository, the test fails in every row it should.
+		- 20261223: The setting that turns the profile off is .NET's own, `DOTNET_MultiCoreJitMinNumCpus`. If a later .NET drops it, dh1kw fails.
+		- 20261223: There's no change to either prompt, so x9ps1-git and shell-integration.md stay as they are.
+	- Verified: 20261223 on b23. With 6 copies of dh162 on 8 CPUs, 5 of 54 runs failed before the fix, and 0 of 54 after. With 4 copies of all the integration tests on 8 CPUs, dh162 failed in 3 of 20 runs before and 0 of 12 after. The crash record from the failure that was filed names this test's row for `.git/index`. dh1kw fails without the setting and passes with it.
+	- Swept: every place in `integration.rs` that starts PowerShell to run a prompt or a script. `query_shell` is the program's own call, so it's as it was. The scripts under `cicd/tests` weren't changed.
+	- Commit: a26b408b
+	- Test case: dh162 and dh1kw.
+	- Closed: 20261223-233056
+	- Closed reason: Done
+	- Branch: dec23
+
+- A double-click on a `grep` line takes the line number for a file such as `libxml2.m4`
+	- ID: 2026122321575320
+	- Type: Bug
+	- Status: Closed
+	- Severity: Avg
+	- Opened: 20261223-215753
+	- Opened by: CC
+	- Related IDs: 2026122217053439
+	- Target version: rc.2
+	- Steps to reproduce: Print `/usr/share/aclocal/libxml2.m4-61-dnl`, as `grep -HnC2` does, and double-click "libxml2".
+	- Incorrect behavior: `/usr/share/aclocal/libxml2.m4-61-dnl` is selected. `/srv/test1.ps1-12-function` is too. Before 2026122217053439 only the file was.
+	- Expected behavior: Only the file is selected, as with `/srv/run.ps1-111-function`.
+	- Reproduced: 20261223 on b23, by a probe of `span_at` before and after 313c4c27. It was 13 of 87,034 lines from `grep -nC2`.
+	- Possible cause: `is_grep_context` in `shapes.rs` takes an extension with a digit in it for a version when a digit comes before its dot. That's there for `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst`.
+	- Probable fix: Drop that check, so any letter in the word makes it an extension. It gives up 3 of 685,157 real file names, and names such as the Arch one, which were cut before too. The rule is then easier to follow.
+	- Caused by: 2026122217053439
+	- Origin: Finding F126, seen while checking 2026122217053439. Confirmed.
+	- Actual cause:
+		- `is_grep_context` took an extension with a digit in it for part of a version when a digit came before its dot, so `2.m4` read like `8.arch1`.
+	- Actual fix: That check is gone. Any letter in the word makes it an extension.
+	- Test case: dh1g9
+	- Swept: `is_grep_context` is only called in `name_resumes`, and nothing else looks for the digit.
+	- Decisions:
+		- 20261223: `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst` is cut at `arch1` again, as before 2026122217053439. It costs that kind of name, 3 of 699,728 real ones.
+	- Note: 20261223: dh1g9 expected `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst` whole, and now expects `/srv/linux-6.6.8.arch1`. Rows for `libxml2.m4` and `test1.ps1` were added.
+	- Verified: 20261223 on b23. dh1g9 failed before the fix and passes after. All 13 of the 87,046 `grep -nC2` lines that were worse are right again. The quick gate passed.
+	- Acceptance signoff: Self-closed: its test fails before the fix and passes after, and the real lines it was filed from are right again.
+	- Closed: 20261223-220426
+	- Closed reason: Done
+	- Commit: a26b408b
+	- Branch: dec23
 
 - Double-clicking a path in backticks takes the closing backtick
 	- ID: 2026122123371454

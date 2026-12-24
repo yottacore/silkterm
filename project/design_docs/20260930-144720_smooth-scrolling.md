@@ -339,6 +339,8 @@ A sliding frame is built from 4 parts:
 
 - The readability scrim, which follows the whole thing, strip included.
 
+Some things are drawn by themselves rather than as part of a row's text. Those are characters the font lacks, such as Chinese or emoji, and also block shapes, cell backgrounds, underlines, and the cursor. How each one is clipped depends on its row. In a row that slides, it's cut off at the bands. In a row that stays still, it isn't clipped. That rule is `RowClips` in `pane.rs`, and `ink_of` there picks the characters that are drawn apart. The strip uses both, so a row still has all its characters on the way out.
+
 A full-screen program's start or end is an instant swap rather than a scroll. The slide is canceled on the spot, and the detectors start over.
 
 #### What makes this hard

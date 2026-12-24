@@ -101,7 +101,11 @@ A double-click in SilkTerm tries to grab what a person meant, which is a whole p
 
 - A path right after a quote or a backtick ends where that mark closes, so spaces and periods in between are part of the name. `'/srv/St. John Smith/a'` and `"/srv/my dir"` are taken whole. Only a line number or a sentence's punctuation at the end is left off. The rules above apply instead when the same quotes also have another path in them, an option such as `--norc`, or a colon and a space.
 
-- A path also ends at a file extension, which is what leaves a `:120:5` line number behind.
+- A path also ends at a file extension, so a line number such as `:120:5` is left off. A version number looks the same as an extension, so it depends on what comes next:
+	- `_`, `-`, `+`, `~`, `@`, `=`, or `%` with more of a name after it is part of the name. `pkg_1.2.3_amd64.deb`, `app-1.2-beta`, and `archive.tar.gz-old` are taken whole, and so is a backup such as `notes.txt~`.
+	- Brackets in the middle of a name are part of it too, as in `app-1.2(1).zip` and `app(1.2).zip`. At the end they're a line number, as in `main.cs(12)` and `main.cs(12,3)`.
+	- `main.rs-12-text` and `main.rs=12=text` are lines from `grep`, so the path ends before the mark. That cuts a few names, such as `linux-6.6.8.arch1-1-x86_64.pkg.tar.zst`. After a number, the mark is part of the name, as in `app-1.2-3-beta`. The `+0x29f74` after a library in a stack trace is left off too.
+	- Anything else ends the path. A `:` or a `,` always does, since line numbers and lists use them. That cuts a name such as `libc6-2.41:amd64.list`.
 
 - A trailing period, comma, or bracket is dropped the same way it is for a link. Paths and links use the same trimming idea but not the same code, because a path can have characters a URL can't.
 

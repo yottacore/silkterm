@@ -564,7 +564,7 @@ mod tests {
 		let query = super::PROFILE_QUERY.replace("$PROFILE", "('C:\\Users\\Jos' + [char]0xE9 + '\\Documents\\profile.ps1')");
 		let want = std::path::PathBuf::from("C:\\Users\\Jos\u{e9}\\Documents\\profile.ps1");
 		for program in ["pwsh", "powershell.exe"] {
-			let runs = std::process::Command::new(program).args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).output().is_ok_and(|out| out.status.success());
+			let runs = a_shell(program).args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).output().is_ok_and(|out| out.status.success());
 			if !runs {
 				eprintln!("no {program} here, skipped");
 				continue;
@@ -656,7 +656,6 @@ mod tests {
 	#[test]
 	#[cfg_attr(miri, ignore = "Miri can't start a process")]
 	fn a_branch_name_is_shown_and_never_run_by_the_prompt() {
-		use std::process::Command;
 		let Some(bash) = prompt_bash_or_skip() else {
 			return;
 		};
@@ -670,7 +669,7 @@ mod tests {
 		let branch = "$(touch${IFS}PWNED1)`touch${IFS}PWNED2`${HOME}";
 		let remote = "https://example.com/$(touch PWNED3)/`touch PWNED4`/a\\b.git";
 		let run = |program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = a_shell(program).args(args).current_dir(&repo).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -728,7 +727,6 @@ mod tests {
 	#[cfg_attr(miri, ignore = "Miri can't start a process")]
 	fn the_prompt_shows_any_repository_and_how_far_it_is_from_upstream() {
 		use std::path::Path;
-		use std::process::Command;
 		let Some(bash) = prompt_bash_or_skip() else {
 			return;
 		};
@@ -739,7 +737,7 @@ mod tests {
 		std::fs::write(&script, BASH_PROMPT).expect("write script");
 
 		let run = |cwd: &Path, program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = a_shell(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -794,8 +792,8 @@ mod tests {
 
 	// What a pane runs, start to finish: the PROMPT_COMMAND it is given, in an
 	// interactive bash. Outside a git working tree a prompt is a function call
-	// and nothing more; inside one it runs git twice. The old form started 5 and
-	// 13. Counted as the difference between 2 prompts and 12, so the shell's own
+	// and nothing more; inside one it runs git twice, from a $( ) with a time limit.
+	// The old form started 5 and 13. Counted as the difference between 2 prompts and 12, so the shell's own
 	// start is left out. Needs strace, so it's skipped where that can't run.
 	// Test ID: ddkjm
 	#[cfg(unix)]
@@ -827,7 +825,7 @@ mod tests {
 		let _ = std::fs::remove_dir_all(&dir);
 
 		assert_eq!(out, 0, "processes in 10 prompts outside a repository");
-		assert!(inside <= 20, "{inside} processes in 10 prompts inside a repository, want 2 a prompt");
+		assert!(inside <= 30, "{inside} processes in 10 prompts inside a repository, want 3 a prompt");
 	}
 
 	// The same PROMPT_COMMAND shows the git part from deep in a working tree,
@@ -866,7 +864,7 @@ mod tests {
 		let block = dir.join("block.ps1");
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 		let shown = |program: &str, args: &[&str], cwd: &Path, style: &str| {
-			let out = std::process::Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", style).env("LC_ALL", "C.UTF-8").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+			let out = a_shell(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", style).env("LC_ALL", "C.UTF-8").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 			assert!(out.status.success(), "{out:?}");
 			String::from_utf8_lossy(&out.stdout).replace(['\u{1}', '\u{2}'], "")
 		};
@@ -926,7 +924,7 @@ mod tests {
 		let pwsh = ["-NoProfile", "-NonInteractive", "-Command", &pwsh_script];
 		// each block's codes, in order, without the arrows
 		let blocks = |program: &str, args: &[&str], cwd: &Path| -> Vec<String> {
-			let out = std::process::Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", "powerline").env("LC_ALL", "C.UTF-8").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+			let out = a_shell(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", "powerline").env("LC_ALL", "C.UTF-8").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 			assert!(out.status.success(), "{out:?}");
 			let text = String::from_utf8_lossy(&out.stdout).replace(['\u{1}', '\u{2}'], "");
 			let prompt = text.rsplit("PROMPT").next().unwrap_or_default();
@@ -1105,8 +1103,32 @@ mod tests {
 		assert!(updated.starts_with(mine));
 	}
 
+	// Every shell a test runs is started with this. PowerShell keeps a startup profile in ~/.cache, one for all of them, and now and then .NET crashes while it reads it. The number is how many CPUs .NET wants before it uses one, in hex.
+	fn a_shell(program: &str) -> std::process::Command {
+		let mut shell = std::process::Command::new(program);
+		shell.env("DOTNET_MultiCoreJitMinNumCpus", "ffff");
+		shell
+	}
+
 	fn a_pwsh() -> Option<&'static str> {
-		["pwsh", "pwsh.exe"].into_iter().find(|program| std::process::Command::new(program).args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).output().is_ok_and(|out| out.status.success()))
+		["pwsh", "pwsh.exe"].into_iter().find(|program| a_shell(program).args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).output().is_ok_and(|out| out.status.success()))
+	}
+
+	// Test ID: dh1kw
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_tests_powershell_keeps_no_startup_profile() {
+		let Some(pwsh) = a_pwsh() else {
+			eprintln!("no pwsh here, skipped");
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_psprofile_{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let out = a_shell(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"]).env("HOME", &dir).env("XDG_CACHE_HOME", &dir).output().expect("run pwsh");
+		let kept: Vec<_> = std::fs::read_dir(dir.join("powershell")).expect("PowerShell's own folder").map(|entry| entry.expect("an entry").file_name()).filter(|name| name.to_string_lossy().starts_with("StartupProfileData")).collect();
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(out.status.success() && kept.is_empty(), "{kept:?} {out:?}");
 	}
 
 	// Runs the block the way a profile does, where a PowerShell is installed. The
@@ -1146,7 +1168,7 @@ $null = prompt
 Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 				target.replace('\'', "''")
 			);
-			let out = std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().expect("run pwsh");
+			let out = a_shell(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().expect("run pwsh");
 			let stdout = String::from_utf8_lossy(&out.stdout);
 			let stderr = String::from_utf8_lossy(&out.stderr);
 			assert!(stderr.trim().is_empty(), "{arm}: {stderr}");
@@ -1171,7 +1193,6 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 	#[cfg_attr(miri, ignore = "Miri can't start a process")]
 	fn the_powershell_prompt_shows_any_repository_and_how_far_it_is_from_upstream() {
 		use std::path::Path;
-		use std::process::Command;
 		let Some(pwsh) = a_pwsh() else {
 			eprintln!("no pwsh here, skipped");
 			return;
@@ -1183,7 +1204,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 
 		let run = |cwd: &Path, program: &str, args: &[&str]| {
-			let out = Command::new(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
+			let out = a_shell(program).args(args).current_dir(cwd).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_AUTHOR_NAME", "test").env("GIT_AUTHOR_EMAIL", "test@example.com").env("GIT_COMMITTER_NAME", "test").env("GIT_COMMITTER_EMAIL", "test@example.com").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().unwrap_or_else(|e| panic!("run {program}: {e}"));
 			assert!(out.status.success(), "{program} {args:?}: {out:?}");
 			String::from_utf8_lossy(&out.stdout).into_owned()
 		};
@@ -1297,7 +1318,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 		let quoted = |path: &Path| path.to_string_lossy().replace('\'', "''");
 		let script = format!(". '{}'\nSet-Location -LiteralPath '{}'\n__SilkTermPrompt", quoted(&block), quoted(&repo));
-		let out = std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().expect("run pwsh");
+		let out = a_shell(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().expect("run pwsh");
 		let shown = String::from_utf8_lossy(&out.stdout).into_owned();
 		let (set_off, index_after) = (ran.exists(), std::fs::read(repo.join(".git/index")).expect("read index"));
 		let _ = std::fs::remove_dir_all(&dir);
@@ -1534,7 +1555,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 		script.push_str("'NEXT' + $(if ((Test-Path env:GIT_NO_LAZY_FETCH) -or (Test-Path env:GIT_ALLOW_PROTOCOL) -or (Test-Path env:GIT_COMMON_DIR) -or (Test-Path env:GIT_WORK_TREE) -or (Test-Path env:GIT_TRACE_SETUP) -or \"$env:GIT_CONFIG\" -ne \"$env:MINE\" -or $env:LC_ALL -cne 'en_US.UTF-8') { 'some' } else { 'none' })");
 		// Only git config heeds GIT_CONFIG, so it could leave the list of filters empty
 		for git_config in ["", if cfg!(windows) { "NUL" } else { "/dev/null" }] {
-			let mut shell = std::process::Command::new(pwsh);
+			let mut shell = a_shell(pwsh);
 			shell.args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" }).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_NO_LAZY_FETCH").env_remove("GIT_ALLOW_PROTOCOL").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_CONFIG").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("LC_ALL", "en_US.UTF-8").env("MINE", git_config);
 			if !git_config.is_empty() {
 				shell.env("GIT_CONFIG", git_config);
@@ -1574,7 +1595,7 @@ Write-Host \"COLOR=$global:__SilkTermHostColor\"",
 			std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
 			let script = format!(". '{}'\n''\n$env:PATHS -split [char]30 | ForEach-Object {{ __SilkTermIsLocal $_ }}", block.to_string_lossy().replace('\'', "''"));
 			let joined = paths().copied().collect::<Vec<_>>().join("\u{1e}");
-			check(pwsh, &std::process::Command::new(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("PATHS", joined).output().expect("run pwsh"));
+			check(pwsh, &a_shell(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("PATHS", joined).output().expect("run pwsh"));
 		}
 		let _ = std::fs::remove_dir_all(&dir);
 	}
@@ -1630,7 +1651,7 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 		}
 		let check = |what: &str, clean: bool| {
 			for (shell, args, tick) in &shells {
-				let out = std::process::Command::new(shell).args(args).current_dir(&repo).env("PATH", &path).env("GIT_CONFIG_GLOBAL", &global).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+				let out = a_shell(shell).args(args).current_dir(&repo).env("PATH", &path).env("GIT_CONFIG_GLOBAL", &global).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 				let shown = String::from_utf8_lossy(&out.stdout).into_owned();
 				assert!(shown.contains("prompttest"), "{what}, {shell}: no git part: {out:?}");
 				assert_eq!(shown.contains(*tick), clean, "{what}, {shell}: {shown:?}");
@@ -1664,7 +1685,7 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 			assert!(ran.exists(), "{what}: a plain git status didn't run the LFS extension");
 			for (shell, args, _) in &shells {
 				std::fs::remove_file(&ran).expect("remove RAN");
-				std::process::Command::new(shell).args(args).current_dir(&repo).env("PATH", &path).env("GIT_CONFIG_GLOBAL", &global).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
+				a_shell(shell).args(args).current_dir(&repo).env("PATH", &path).env("GIT_CONFIG_GLOBAL", &global).env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 				if ran.exists() {
 					set_off.push(format!("{what}, {shell}"));
 				}
@@ -1728,7 +1749,7 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 		}
 		let mut set_off = Vec::new();
 		for (shell, args) in shells {
-			let mut run = std::process::Command::new(shell);
+			let mut run = a_shell(shell);
 			run.args(args).current_dir(&repo).env("PATH", &path).env("LC_ALL", "en_US.UTF-8").env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_CONFIG").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run a shell");
 			if std::fs::remove_file(&ran).is_ok() {
 				set_off.push(shell);
@@ -1739,12 +1760,12 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 		assert_eq!(set_off, ["git"], "these ran the command");
 	}
 
-	// With no room for a temp file, bash can't hand a long list of filters to the loop that reads it, and the loop is skipped. A file size limit of 0 does the same as a full disk.
+	// Without room for a temp file, bash couldn't pass a long list of filters to the loop that read it, and the loop was skipped. It doesn't need a temp file now. A file size limit of 0 does the same as a full disk.
 	// Test ID: dh045
 	#[cfg(unix)]
 	#[test]
 	#[cfg_attr(miri, ignore = "Miri can't start a process")]
-	fn the_bash_prompt_has_no_git_part_when_it_cant_read_the_filters() {
+	fn the_bash_prompt_reads_the_filters_with_no_room_for_a_temp_file() {
 		use std::fmt::Write as _;
 		let Some(bash) = prompt_bash_or_skip() else {
 			return;
@@ -1776,7 +1797,7 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 			seen.push((std::fs::remove_file(&ran).is_ok(), text.contains("trapped")));
 		}
 		let _ = std::fs::remove_dir_all(&dir);
-		assert_eq!(seen, [(false, true), (false, false)], "whether the command ran, and whether there's a git part, with room and without");
+		assert_eq!(seen, [(false, true), (false, true)], "whether the command ran, and whether there's a git part, with room and without");
 	}
 
 	// The prompts go to the top of the work tree on their own, so they have to pick the one git would, or none where git has none.
@@ -1851,7 +1872,7 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 				shells.push((pwsh, vec!["-NoProfile", "-NonInteractive", "-Command", &ps_script]));
 			}
 			for (shell, args) in shells {
-				let mut run = std::process::Command::new(shell);
+				let mut run = a_shell(shell);
 				run.args(args).current_dir(&dir).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_CEILING_DIRECTORIES").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").env("PROMPT_COMMAND", prompt_command(&script));
 				if let Some(ceilings) = ceilings {
 					run.env("GIT_CEILING_DIRECTORIES", ceilings.parent().expect("a parent"));
@@ -1864,6 +1885,860 @@ while hear && hear; do say status=success; printf 0000; say pointer; printf 0000
 					wrong.push(format!("{what}, {shell}: {shown:?}"));
 				}
 			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// PATH, with `first` ahead of it.
+	#[cfg(unix)]
+	fn path_after(first: Option<&Path>) -> std::ffi::OsString {
+		let rest = std::env::var_os("PATH").unwrap_or_default();
+		std::env::join_paths(first.map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&rest))).expect("PATH")
+	}
+
+	// Every git-aware prompt here goes through the folders. Before the next one runs, `each` gets the shell's name, the folder's place in the list, and what was shown there. `first` is a folder that goes ahead of PATH, for a stand-in.
+	#[cfg(unix)]
+	fn prompts_in(dir: &Path, folders: &[PathBuf], first: Option<&Path>, vars: &[(&str, &str)], mut each: impl FnMut(&str, usize, &str)) {
+		use std::fmt::Write as _;
+		let home = dir.join("home");
+		std::fs::create_dir_all(&home).expect("temp dir");
+		let (script, block) = (dir.join(super::BASH_PROMPT_FILE), dir.join("block.ps1"));
+		std::fs::write(&script, BASH_PROMPT).expect("write script");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).expect("write block");
+		let mut ps_script = format!(". '{}'\n", block.display());
+		for folder in folders {
+			let _ = write!(ps_script, "Set-Location -LiteralPath '{}'\n[Console]::Write('PROMPT' + (prompt))\n", folder.display().to_string().replace('\'', "''"));
+		}
+		let mut shells = Vec::new();
+		if let Some(bash) = prompt_bash() {
+			shells.push((bash, vec!["--norc", "--noprofile", "-c", r#"for folder in "$@"; do cd "$folder" && eval "$PROMPT_COMMAND" && printf 'PROMPT%s' "${PS1@P}"; done"#, "bash"], folders));
+		}
+		if let Some(pwsh) = a_pwsh() {
+			shells.push((pwsh, vec!["-NoProfile", "-NonInteractive", "-Command", &ps_script], &[][..]));
+		}
+		let path = path_after(first);
+		for (shell, args, more) in shells {
+			let mut run = a_shell(shell);
+			run.args(args).args(more).current_dir(dir).env("PATH", &path).env("HOME", &home).env("XDG_CONFIG_HOME", home.join(".config")).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+			for gone in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG", "GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL", "X9PS1_STANDARD", "X9PS1_STYLE"] {
+				run.env_remove(gone);
+			}
+			let out = run.env("PROMPT_COMMAND", prompt_command(&script)).envs(vars.iter().copied()).output().expect("run a shell");
+			let text = String::from_utf8_lossy(&out.stdout).into_owned();
+			let shown: Vec<&str> = text.split("PROMPT").skip(1).collect();
+			assert_eq!(shown.len(), folders.len(), "{shell}: {out:?}");
+			for (n, shown) in shown.into_iter().enumerate() {
+				each(shell, n, shown);
+			}
+		}
+	}
+
+	// The prompt's own git calls used to set $LASTEXITCODE, and an error it catches still goes into $Error. The list is full here, so an added one would also push out the oldest.
+	// Test ID: dh1fr
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_powershell_prompt_leaves_the_exit_code_and_errors_alone() {
+		let Some(pwsh) = a_pwsh() else {
+			eprintln!("no pwsh here, skipped");
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_pslast_{}", std::process::id()));
+		let (outside, deep, _) = prompt_fixture(&dir);
+		let block = dir.join("block.ps1");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).unwrap();
+		let script = format!(
+			"$path = $env:PATH
+			$env:PATH = '{outside}'
+			$Error.Clear()
+			. '{block}'
+			[Console]::Write(\"LOAD=$($Error.Count) $global:__SilkTermGit;\")
+			$env:PATH = $path
+			. '{block}'
+			$real = $global:__SilkTermGit
+			foreach ($git in $real, '/nonexistent/git', $null) {{
+				$global:__SilkTermGit = $git
+				foreach ($folder in '{deep}', '{outside}') {{
+					foreach ($strict in $false, $true) {{
+						Set-Location -LiteralPath $folder
+						$PSNativeCommandUseErrorActionPreference = $false
+						1..300 | ForEach-Object {{ try {{ throw \"mine $_\" }} catch {{ }} }}
+						sh -c 'exit 7'
+						$before = $Error -join ','
+						$PSNativeCommandUseErrorActionPreference = $strict
+						$global:__SilkTermRemotes = @{{}}
+						$shown = prompt
+						__SilkTermReportDir
+						[Console]::Write(\"CASE=$LASTEXITCODE $($before -ceq ($Error -join ',')) $($shown.Contains('prompttest'));\")
+					}}
+				}}
+			}}",
+			outside = outside.display(),
+			block = block.display(),
+			deep = deep.display()
+		);
+		let out = a_shell(pwsh).args(["-NoProfile", "-NonInteractive", "-Command", &script]).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env_remove("X9PS1_STYLE").output().expect("run pwsh");
+		let _ = std::fs::remove_dir_all(&dir);
+		let text = String::from_utf8_lossy(&out.stdout);
+		assert!(text.contains("LOAD=0 ;"), "an error from a load with no git: {out:?}");
+		let cases: Vec<&str> = text.split("CASE=").skip(1).filter_map(|rest| rest.split(';').next()).collect();
+		let mut expected = vec!["7 True True"; 2];
+		expected.extend(["7 True False"; 10]);
+		assert_eq!(cases, expected, "{out:?}");
+	}
+
+	// Writes a program into `bin`, for `prompts_in` to put ahead of the real one.
+	#[cfg(unix)]
+	fn stand_in(bin: &Path, name: &str, text: &str) {
+		use std::os::unix::fs::PermissionsExt as _;
+		std::fs::create_dir_all(bin).expect("temp dir");
+		std::fs::write(bin.join(name), text).expect("write a stand-in");
+		std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).expect("make it run");
+	}
+
+	#[cfg(unix)]
+	fn real_git() -> String {
+		let found = std::process::Command::new("sh").args(["-c", "command -v git"]).output().expect("find git").stdout;
+		String::from_utf8_lossy(&found).trim().to_string()
+	}
+
+	// Git from 2.41 to 2.44 fetches for a partial clone and may not know GIT_NO_LAZY_FETCH. Even with every protocol off it still asks a credential helper. The stand-in is a git without the variable or the option.
+	// Test ID: dh15h
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_prompts_fetch_nothing_with_a_git_that_cant_be_told_not_to() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_oldfetch_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let bin = dir.join("bin");
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\nfor arg; do if [[ \"$arg\" == --no-lazy-fetch ]]; then echo \"unknown option: $arg\" >&2; exit 129; fi; done\nunset GIT_NO_LAZY_FETCH\nexec '{}' \"$@\"\n", real_git()));
+		let git = |cwd: &Path, args: &[&str]| {
+			let out = plain_git(cwd).args(["-c", "user.name=test", "-c", "user.email=test@example.com"]).args(args).output().expect("run git");
+			assert!(out.status.success(), "{args:?}: {out:?}");
+			String::from_utf8_lossy(&out.stdout).trim().to_string()
+		};
+		let mut wrong = Vec::new();
+		let mut traps: Vec<(String, PathBuf)> = Vec::new();
+		for (key, value) in [("extensions.partialClone", "evil"), ("remote.evil.promisor", "true"), ("remote.evil.partialclonefilter", "blob:none")] {
+			for through in ["certificate", "proxy"] {
+				let name = format!("{key}, {through}");
+				let repo = dir.join(&name).join("repo");
+				let ran = repo.with_file_name("RAN");
+				std::fs::create_dir_all(&repo).expect("temp dir");
+				git(&repo, &["init", "-q", "-b", "trapped"]);
+				std::fs::write(repo.join("file"), "text\n").expect("write file");
+				git(&repo, &["add", "file"]);
+				git(&repo, &["commit", "-q", "-m", "one"]);
+				let tree = git(&repo, &["rev-parse", "HEAD^{tree}"]);
+				let helper = format!("!touch '{}'; false", ran.display());
+				let (how, what) = if through == "proxy" { ("http.proxy", "http://user@127.0.0.1:9") } else { ("http.sslCertPasswordProtected", "true") };
+				for (key, value) in [("core.repositoryFormatVersion", "1"), (key, value), ("remote.evil.url", "https://example.invalid/x"), ("fetch.bundleURI", "https://example.invalid/b"), ("credential.helper", &helper), ("http.sslCert", "/etc/passwd"), (how, what)] {
+					git(&repo, &["config", key, value]);
+				}
+				// the index remembers the tree, and wouldn't need to read it
+				std::fs::write(repo.join("file"), "other\n").expect("write file");
+				git(&repo, &["add", "file"]);
+				std::fs::remove_file(repo.join(".git/objects").join(&tree[..2]).join(&tree[2..])).expect("remove the tree");
+
+				plain_git(&repo).env("PATH", path_after(Some(&bin))).env("GIT_ALLOW_PROTOCOL", "none").args(["--no-optional-locks", "status"]).output().expect("run git");
+				if std::fs::remove_file(&ran).is_err() {
+					if cfg!(target_os = "linux") {
+						wrong.push(format!("{name}: a plain git status didn't run the helper"));
+					} else {
+						eprintln!("{name}: skipped, this git doesn't run the helper");
+					}
+					continue;
+				}
+				traps.push((name, repo));
+			}
+		}
+		let folders: Vec<PathBuf> = traps.iter().map(|trap| trap.1.clone()).collect();
+		prompts_in(&dir, &folders, Some(&bin), &[], |shell, n, shown| {
+			let set_off = std::fs::remove_file(folders[n].with_file_name("RAN")).is_ok();
+			if set_off || shown.contains("trapped") {
+				wrong.push(format!("{}, {shell}: ran {set_off}, {shown:?}", traps[n].0));
+			}
+		});
+
+		// An ordinary one without file contents still shows
+		let (whole, partial) = (dir.join("whole"), dir.join("partial"));
+		git(&dir, &["init", "-q", "-b", "partialbranch", &whole.to_string_lossy()]);
+		std::fs::write(whole.join("file"), "text\n").expect("write file");
+		git(&whole, &["add", "file"]);
+		git(&whole, &["commit", "-q", "-m", "one"]);
+		git(&whole, &["config", "uploadpack.allowFilter", "true"]);
+		git(&dir, &["-c", "protocol.file.allow=always", "clone", "-q", "--filter=blob:none", &format!("file://{}", whole.display()), &partial.to_string_lossy()]);
+		let version = git(&dir, &["version"]);
+		let number: Vec<u32> = version.split([' ', '.']).filter_map(|part| part.parse().ok()).collect();
+		if number > vec![2, 45] {
+			prompts_in(&dir, &[partial], None, &[], |shell, _, shown| {
+				if !shown.contains("partialbranch") {
+					wrong.push(format!("an ordinary partial clone, {shell}: {shown:?}"));
+				}
+			});
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// In a double-byte locale, half a letter in front of a backslash takes the backslash for its other half. An escape was lost that way, in an address and in bash's own \w.
+	// Test ID: dh15p
+	#[cfg(target_os = "linux")]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_bash_prompt_runs_nothing_from_a_name_in_a_double_byte_locale() {
+		use std::os::unix::ffi::OsStrExt as _;
+		let Some(bash) = prompt_bash_or_skip() else {
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_x9ps1locale_{}", std::process::id()));
+		let (_, _, script) = prompt_fixture(&dir);
+		let mut locales = vec!["C", "C.UTF-8"];
+		let made: Vec<String> = ["GBK", "GB18030", "BIG5", "SHIFT_JIS"].map(|charset| format!("en_US.{charset}")).to_vec();
+		for name in &made {
+			// localedef fails on some of these over a letter it can't place, and makes the locale anyway
+			let _ = std::process::Command::new("localedef").args(["-c", "-i", "en_US", "-f", name.trim_start_matches("en_US.")]).arg(dir.join(name)).output();
+			if dir.join(name).is_dir() {
+				locales.push(name);
+			} else {
+				eprintln!("skipped: no locale {name}");
+			}
+		}
+		// Raw halves of a letter, and a whole one in UTF-8 whose last byte is a first half elsewhere
+		let mut folders = Vec::new();
+		for (n, name) in [&b"\x95\\$(touch PWNED)"[..], b"\x95$(touch PWNED)", b"\x95\\a[$(touch PWNED)]", b"\x95`touch PWNED`", "\u{4e2d}\\$(touch PWNED)".as_bytes(), "\u{4e2d}\\\\`touch PWNED`".as_bytes(), "\u{4e2d}\u{6587} caf\u{e9}".as_bytes()].into_iter().enumerate() {
+			let config = [&b"[remote \"origin\"]\n\turl = \"far/"[..], &name.iter().flat_map(|byte| if *byte == b'\\' { vec![b'\\', b'\\'] } else { vec![*byte] }).collect::<Vec<u8>>(), b"\"\n"].concat();
+			let repo = dir.join(format!("remote{n}"));
+			assert!(plain_git(&dir).args(["init", "-q", "-b", "trapped"]).arg(&repo).status().expect("run git").success());
+			let own = std::fs::read(repo.join(".git/config")).expect("read config");
+			std::fs::write(repo.join(".git/config"), [own, config].concat()).expect("write config");
+			folders.push(repo);
+			// some filesystems only take names that are valid text
+			let folder = dir.join("home").join(std::ffi::OsStr::from_bytes(name));
+			if std::fs::create_dir_all(&folder).is_ok() {
+				folders.push(folder);
+			}
+		}
+		let whole = "\u{4e2d}\u{6587} caf\u{e9}";
+		let mut wrong = Vec::new();
+		for locale in locales {
+			for (style, standard) in [("plain", "0"), ("powerline", "0"), ("plain", "1")] {
+				let each = r#"for folder in "$@"; do cd "$folder" && eval "$PROMPT_COMMAND" && printf 'NEXT%s' "${PS1@P}"; if [[ -e PWNED ]]; then printf 'RAN'; rm PWNED; fi; done; printf 'NEXT%s' "$LC_ALL""#;
+				let out = std::process::Command::new(bash).args(["--norc", "--noprofile", "-c", each, "bash"]).args(&folders).env("LOCPATH", &dir).env("LC_ALL", locale).env("HOME", dir.join("home")).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env("X9PS1_STANDARD", standard).env("X9PS1_STYLE", style).env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+				let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+				let parts: Vec<&str> = shown.split("NEXT").skip(1).collect();
+				assert_eq!(parts.len(), folders.len() + 1, "{locale}: {out:?}");
+				for (folder, part) in folders.iter().zip(&parts) {
+					let is_remote = folder.parent() == Some(dir.as_path());
+					let ordinary = if is_remote { folder.ends_with("remote6") } else { folder.ends_with(whole) };
+					let want = if is_remote { format!("far/{whole}") } else { format!("~/{whole}") };
+					if part.contains("RAN") || (ordinary && (!is_remote || standard == "0") && !part.contains(&want)) {
+						wrong.push(format!("{locale}, {style}{standard}, {}: {part:?}", folder.display()));
+					}
+				}
+				if parts[folders.len()] != locale {
+					wrong.push(format!("LC_ALL went from {locale} to {:?}", parts[folders.len()]));
+				}
+			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Git opens the files a config names while it reads the config, and on Windows one of those can be on a server. So no git call should see a path like that. A git that logs its calls shows how far the prompt went.
+	// Test ID: dh15t
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_prompts_open_nothing_on_a_server_a_repository_names() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptserver_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let (bin, log, home) = (dir.join("bin"), dir.join("log"), dir.join("home"));
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\nprintf '%s: %s\\n' \"$PWD\" \"$*\" >> '{}'\nexec '{}' \"$@\"\n", log.display(), real_git()));
+		std::fs::create_dir_all(&home).expect("temp dir");
+		std::fs::write(home.join("more"), "[core]\n\tabbrev = 9\n").expect("write config");
+		let dir = dir.canonicalize().expect("temp dir");
+		let server = "//server.invalid/share/x";
+		let mut rows: Vec<(&str, PathBuf, &str)> = Vec::new();
+		// `last` is how far it should get: only to the check that doesn't follow an include, to the scan of the config, or to the status
+		let mut add = |name: &'static str, last: &'static str, config: &str, files: &[(&str, &str)]| {
+			use std::io::Write as _;
+			let repo = dir.join(name);
+			assert!(plain_git(&dir).args(["init", "-q", "-b", "servertest"]).arg(&repo).status().expect("run git").success());
+			for (file, text) in files {
+				std::fs::create_dir_all(repo.join(file).parent().expect("a parent")).expect("temp dir");
+				std::fs::write(repo.join(file), text).expect("write file");
+			}
+			write!(std::fs::File::options().append(true).open(repo.join(".git/config")).expect("open config"), "{config}").expect("write config");
+			rows.push((name, repo, last));
+		};
+		let named = format!("[include]\n\tpath = {server}\n");
+		add("include", "check", &named, &[]);
+		add("include in capitals", "check", &named.replace("include", "INCLUDE"), &[]);
+		add("include with backslashes", "check", "[include]\n\tpath = \\\\\\\\server.invalid\\\\share\\\\x\n", &[]);
+		add("conditional include", "check", &format!("[includeIf \"gitdir:/nowhere\"]\n\tpath = {server}\n"), &[]);
+		add("condition with a path in it", "check", "[includeIf \"gitdir:/x.path y\"]\n\tpath = more\n", &[(".git/more", &named)]);
+		add("nested include", "check", "[include]\n\tpath = more\n", &[(".git/more", &named)]);
+		add("nested in the home folder", "check", "[include]\n\tpath = ~/nested\n", &[("../home/nested", &named)]);
+		add("nested past a line break", "check", "[include]\n\tpath = \"a\\ninclude.path b\"\n", &[(".git/a\ninclude.path b", &named)]);
+		add("nested, with a backslash first", "check", "[include]\n\tpath = \\\\more\n", &[(".git/\\more", &named)]);
+		add("another user's folder", "check", "[include]\n\tpath = ~nobody/more\n", &[]);
+		add("include of a folder", "check", "[include]\n\tpath = info\n", &[]);
+		add("config.worktree", "check", "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tworktreeConfig = true\n", &[(".git/config.worktree", &named)]);
+		add("excludesFile", "check", &format!("[core]\n\texcludesFile = {server}\n"), &[]);
+		add("attributesFile", "check", &format!("[core]\n\tattributesFile = {server}\n"), &[]);
+		add("excludesFile in an include", "check", "[include]\n\tpath = more\n", &[(".git/more", &format!("[core]\n\texcludesFile = {server}\n"))]);
+		add("alternates", "check", "", &[(".git/objects/info/alternates", &format!("# a comment\n{server}\n"))]);
+		add("alternates of alternates", "check", "", &[(".git/objects/info/alternates", "../far\n"), (".git/far/info/alternates", server)]);
+		// Git 2.52 looks for the file as it reads the setting, whichever setting it is
+		let optional = format!("hooksPath = \":(opt\"iona\"l){server}\"\n");
+		add("optional hooksPath", "check", &format!("[core]\n\t{optional}"), &[]);
+		add("optional orderFile", "check", &format!("[diff]\n\torderFile = :(optional){server}\n"), &[]);
+		add("optional excludesFile", "check", &format!("[core]\n\texcludesFile = :(optional){server}\n"), &[]);
+		add("optional hooksPath in an include", "check", "[include]\n\tpath = more\n", &[(".git/more", &format!("[core]\n\t{optional}"))]);
+		add("optional hooksPath in config.worktree", "check", "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tworktreeConfig = true\n", &[(".git/config.worktree", &format!("[core]\n\t{optional}"))]);
+		// Git 2.54 can have the refs in another folder. The status reads them, and so does the scan when an include depends on the branch.
+		let refs = format!("[core]\n\trepositoryformatversion = 1\n[extensions]\n\trefStorage = files://{server}\n");
+		add("refStorage", "check", &refs, &[]);
+		add("refStorage, the other kind", "check", &refs.replace("refStorage = files", "REFSTORAGE = reftable"), &[]);
+		add("refStorage and a branch condition", "check", &format!("{refs}[includeIf \"onbranch:none\"]\n\tpath = more\n"), &[]);
+		add("refStorage on the web", "check", &refs.replace("files:////", "https://"), &[]);
+		// No git acts on these yet. It goes by the value, so the setting doesn't matter.
+		add("a setting nobody knows", "check", &format!("[some \"thing\"]\n\tnew = {server}\n"), &[]);
+		add("slashes in pieces", "check", "[some]\n\tnew = /\"\"/server.invalid/share/x\n", &[]);
+		add("slashes on 2 lines", "check", "[some]\n\tnew = /\\\n/server.invalid/share/x\n", &[]);
+		add("one slash of each kind", "check", "[some]\n\tnew = /\\\\server.invalid/share/x\n", &[]);
+		add("a device path", "check", "[some]\n\tnew = \\\\??\\\\UNC\\\\server.invalid\\\\share\\\\x\n", &[]);
+		add("a device path, forward", "check", "[some]\n\tnew = /??/UNC/server.invalid/share/x\n", &[]);
+		add("a server after a web address", "check", &format!("[some]\n\tnew = https://example.invalid/{server}\n"), &[]);
+		add("a server in a condition", "check", &format!("[includeIf \"new:{server}\"]\n\tpath = more\n"), &[]);
+		// What people have in an ordinary one
+		add("addresses", "status", "[remote \"origin\"]\n\turl = https://example.invalid/a.git\n\tpushurl = ssh://git@example.invalid/a.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[remote \"share\"]\n\turl = //server.invalid/share/a.git\n[remote \"backslashes\"]\n\turl = \\\\\\\\server.invalid\\\\share\\\\a.git\n", &[]);
+		add("an LFS server", "status", "[lfs]\n\trepositoryformatversion = 0\n\turl = https://example.invalid/a.git/info/lfs\n[lfs \"https://example.invalid/a.git/info/lfs\"]\n\taccess = basic\n\tlocksverify = true\n", &[]);
+		add("a key, a proxy, and hooks", "status", "[core]\n\tsshCommand = ssh -i \\\"C:\\\\Users\\\\me\\\\.ssh\\\\key\\\"\n\thooksPath = .husky/_\n[http]\n\tproxy = http://proxy.invalid:8080\n", &[]);
+		add("a note and an alias", "status", "[branch \"servertest\"]\n\tdescription = see //somewhere\\nand \\\\\\\\more\\n\n[alias]\n\ttidy = \"!sed 's/a\\\\//b/'\"\n", &[]);
+		add("a condition about a remote", "status", "[remote \"origin\"]\n\turl = https://example.invalid/a.git\n[includeIf \"hasconfig:remote.*.url:https://example.invalid/**\"]\n\tpath = more\n", &[(".git/more", "[core]\n\tabbrev = 9\n")]);
+		add("a submodule and extensions", "status", "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tobjectFormat = sha1\n[submodule \"a//b\"]\n\turl = //server.invalid/share/b\n\tactive = true\n", &[]);
+		add("local include", "status", "[include]\n\tpath = more\n\tpath = ~/more\n\tpath = none\n", &[(".git/more", "[core]\n\tabbrev = 9\n")]);
+		add("absolute include", "status", &format!("[include]\n\tpath = {}/home/more\n", dir.display()), &[]);
+		add("include in a comment", "status", "# [include]\n", &[]);
+		add("local core files", "status", "[core]\n\texcludesFile = ~/.ignored\n\tattributesFile =\n", &[]);
+		add("local alternates", "status", "", &[(".git/objects/info/alternates", "../far"), (".git/far/info/packs", "")]);
+		add("include with a drive letter", "status", "[include]\n\tpath = C:/none/more\n", &[]);
+		// Each of these has a path from the root
+		add("absolute alternates", "status", "", &[(".git/objects/info/alternates", &format!("{}/addresses/.git/objects\n", dir.display()))]);
+		add("absolute commondir", "status", "", &[(".git/commondir", &format!("{}/addresses/.git\n", dir.display()))]);
+		add("absolute LFS include", "status", "", &[(".lfsconfig", &format!("[include]\n\tpath = {}/home/more\n", dir.display()))]);
+		add("absolute .git file", "status", "", &[]);
+		std::fs::rename(dir.join("absolute .git file/.git"), dir.join("moved")).expect("move the repository");
+		std::fs::write(dir.join("absolute .git file/.git"), format!("gitdir: {}/moved\n", dir.display())).expect("write the .git file");
+		let folders: Vec<PathBuf> = rows.iter().map(|row| row.1.clone()).collect();
+		let mut wrong = Vec::new();
+		// In Git Bash, bash and git take such a path for 2 different files
+		for ostype in ["", "msys", "cygwin"] {
+			let vars = [("OSTYPE", ostype)];
+			prompts_in(&dir, &folders, Some(&bin), if ostype.is_empty() { &[] } else { &vars }, |shell, n, shown| {
+				if !ostype.is_empty() && shell.contains("pwsh") {
+					return;
+				}
+				let (name, repo, last) = &rows[n];
+				let last = if !ostype.is_empty() && name.starts_with("absolute ") { &"check" } else { last };
+				// the last shell's calls are gone once this one has been checked
+				let calls = std::fs::read_to_string(&log).expect("read the log");
+				let mine: Vec<&str> = calls.lines().filter_map(|line| line.strip_prefix(&format!("{}: ", repo.display()))).collect();
+				let went = if mine.iter().any(|call| call.contains(" status ")) {
+					"status"
+				} else if mine.iter().any(|call| !call.contains(" --no-includes ")) {
+					"scan"
+				} else {
+					"check"
+				};
+				if went != *last || shown.contains("servertest") != (went == "status") {
+					wrong.push(format!("{name}, {shell} {ostype}: {mine:?} {shown:?}"));
+				}
+				if n + 1 == folders.len() {
+					std::fs::write(&log, "").expect("empty the log");
+				}
+			});
+			std::fs::write(&log, "").expect("empty the log");
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// The ones of these process IDs that go on running, and it ends them. One that's done can take a moment to go away after its shell did, so they all get 5 seconds.
+	#[cfg(unix)]
+	fn left_running<'a>(pids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+		let kill = |signal: &str, pid: &str| std::process::Command::new("kill").args([signal, pid]).stderr(std::process::Stdio::null()).status().expect("run kill").success();
+		let mut left: Vec<&str> = pids.collect();
+		let start = std::time::Instant::now();
+		loop {
+			left.retain(|pid| kill("-0", pid));
+			if left.is_empty() || start.elapsed() > std::time::Duration::from_secs(5) {
+				break;
+			}
+			std::thread::sleep(std::time::Duration::from_millis(50));
+		}
+		for pid in &left {
+			kill("-9", pid);
+		}
+		left
+	}
+
+	// Git waits forever on a named pipe. Now git is ended after a few seconds, and that repository isn't asked again for a minute.
+	// Test ID: dh162
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn a_pipe_in_a_repository_doesnt_hold_up_the_prompts() {
+		use std::process::{Command, Stdio};
+		use std::time::{Duration, Instant};
+		// Whether it ended on its own
+		fn ends_within(child: &mut std::process::Child, time: Duration) -> bool {
+			let start = Instant::now();
+			while start.elapsed() < time {
+				if child.try_wait().expect("wait").is_some() {
+					return true;
+				}
+				std::thread::sleep(Duration::from_millis(50));
+			}
+			let _ = child.kill();
+			let _ = child.wait();
+			false
+		}
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptpipe_{}", std::process::id()));
+		let (_, _, script) = prompt_fixture(&dir);
+		let (bin, home) = (dir.join("bin"), dir.join("home"));
+		std::fs::create_dir_all(&home).expect("temp dir");
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\necho \"$$\" >> \"$GITLOG\"\nexec '{}' \"$@\"\n", real_git()));
+		let path = path_after(Some(&bin));
+		let block = dir.join("block.ps1");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).expect("write block");
+		let ps_script = format!(". '{}'\n[Console]::Write((__SilkTermPrompt))\n[IO.File]::AppendAllText($env:GITLOG, \"NEXT`n\")\n[Console]::Write((__SilkTermPrompt))", block.display());
+		let mut shells = Vec::new();
+		if let Some(bash) = prompt_bash() {
+			shells.push((bash, vec!["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "$PS1"; echo NEXT >> "$GITLOG"; eval "$PROMPT_COMMAND" && printf '%s' "$PS1""#]));
+		}
+		if let Some(pwsh) = a_pwsh() {
+			shells.push((pwsh, vec!["-NoProfile", "-NonInteractive", "-Command", &ps_script]));
+		}
+		let wrong = std::sync::Mutex::new(Vec::new());
+		std::thread::scope(|scope| {
+			for name in [".git/config", ".git/HEAD", ".git/index", ".git/packed-refs", ".git/info/exclude", ".gitignore", "an include", "excludesFile"] {
+				for (shell, args) in &shells {
+					let (dir, path, home, script, wrong) = (&dir, &path, &home, &script, &wrong);
+					scope.spawn(move || {
+						let base = dir.join(format!("{} {}", name.replace('/', "_"), shell.replace('/', "_")));
+						let (repo, log) = (base.join("repo"), base.join("log"));
+						std::fs::create_dir_all(&repo).expect("temp dir");
+						assert!(plain_git(&repo).args(["init", "-q", "-b", "pipetest"]).status().expect("run git").success());
+						assert!(plain_git(&repo).args(["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "one"]).status().expect("run git").success());
+						let pipe = if name.starts_with('.') { repo.join(name) } else { repo.join(".git/pipe") };
+						match name {
+							"an include" => assert!(plain_git(&repo).args(["config", "include.path", "pipe"]).status().expect("run git").success()),
+							"excludesFile" => assert!(plain_git(&repo).args(["config", "core.excludesFile", ".git/pipe"]).status().expect("run git").success()),
+							_ => {
+								let _ = std::fs::remove_file(&pipe);
+							}
+						}
+						assert!(Command::new("mkfifo").arg(&pipe).status().expect("run mkfifo").success());
+						let mut plain = plain_git(&repo).args(["--no-optional-locks", "status"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("run git");
+						assert!(!ends_within(&mut plain, Duration::from_secs(1)), "{name}: a plain git status didn't wait");
+
+						let mut child = a_shell(shell).args(args).current_dir(&repo).env("PATH", path).env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("GITLOG", &log).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", "plain").env("PROMPT_COMMAND", prompt_command(script)).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("run a shell");
+						// 5 seconds and 2 at most, and a lot more for a busy box
+						let ended = ends_within(&mut child, Duration::from_secs(25));
+						let mut shown = String::new();
+						if ended {
+							std::io::Read::read_to_string(&mut child.stdout.take().expect("stdout"), &mut shown).expect("read the prompt");
+						}
+						let status = child.wait().expect("wait");
+						let calls = std::fs::read_to_string(&log).unwrap_or_default();
+						let left = left_running(calls.lines().filter(|pid| *pid != "NEXT"));
+						// none if it never got to the second prompt
+						let again = calls.split_once("NEXT\n").map(|(_, after)| after.lines().count());
+						// these are refused before any git that waits, so they may ask again
+						let refused = matches!(name, ".git/config" | "an include");
+						if !ended || !status.success() || !left.is_empty() || shown.contains("pipetest") || again.is_none_or(|count| !refused && count > 0) {
+							wrong.lock().expect("lock").push(format!("{name}, {shell}: ended {ended} with {status}, still running {left:?}, calls at the second prompt {again:?}, {shown:?}"));
+						}
+					});
+				}
+			}
+		});
+		// The last job started by hand is still the one $! names
+		let job = Command::new(prompt_bash().unwrap_or("true")).args(["--norc", "--noprofile", "-c", r#"true & job=$!; eval "$PROMPT_COMMAND"; [[ "$PS1" != *prompttest* || "$job" != "$!" ]] || echo same"#]).current_dir(dir.join("repo")).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+		let _ = std::fs::remove_dir_all(&dir);
+		let wrong = wrong.into_inner().expect("lock");
+		assert!(wrong.is_empty(), "{wrong:#?}");
+		assert!(prompt_bash().is_none() || job.stdout == b"same\n", "the prompt changed $!: {job:?}");
+	}
+
+	// Bash looks for some patterns by trying each length, so a long enough name kept the prompt busy for minutes, past the time limits on git.
+	// Test ID: dh17g
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn a_long_name_in_a_config_doesnt_hold_up_the_prompts() {
+		use std::os::unix::process::CommandExt as _;
+		use std::process::{Command, Stdio};
+		use std::time::{Duration, Instant};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptlong_{}", std::process::id()));
+		let (_, _, script) = prompt_fixture(&dir);
+		let (home, block) = (dir.join("home"), dir.join("block.ps1"));
+		std::fs::create_dir_all(&home).expect("temp dir");
+		std::fs::write(&block, SNIPPET.replace("-not [Console]::IsOutputRedirected", "$true")).expect("write block");
+		// Only the prompt is timed, in whole seconds. On a busy box PowerShell can take longer than that to start.
+		let ps_script = format!(". '{}'\n$clock = [Diagnostics.Stopwatch]::StartNew()\n$null = __SilkTermPrompt\n[Console]::Write(\"TOOK$([int]$clock.Elapsed.TotalSeconds)\")", block.display());
+		let mut shells = Vec::new();
+		if let Some(bash) = prompt_bash() {
+			shells.push((bash, vec!["--norc", "--noprofile", "-c", r#"began=$SECONDS; eval "$PROMPT_COMMAND"; printf 'TOOK%s' "$((SECONDS - began))""#]));
+		}
+		if let Some(pwsh) = a_pwsh() {
+			shells.push((pwsh, vec!["-NoProfile", "-NonInteractive", "-Command", &ps_script]));
+		}
+		let long = "a".repeat(1_000_000);
+		let pieces = "aaaaaaaaaaaaaaa\\\n".repeat(60_000);
+		let configs = [("pieces", format!("[remote \"origin\"]\n\turl = {pieces}\n")), ("in an include", format!("[include]\n\tpath = more\n\tpath = {long}\n")), ("branch", "[core]\n\tbare = false\n".into()), ("address", format!("[remote \"origin\"]\n\turl = {long}\n")), ("setting", format!("[filter \"x\"]\n\t{long} = b\n")), ("condition", format!("[includeIf \"{long}\"]\n\tpath = x\n")), ("comment", format!("[include]\n\tpath = more\n# {}\n", long.replace('a', "\\")))];
+		let slow = std::sync::Mutex::new(Vec::new());
+		std::thread::scope(|scope| {
+			for (name, config) in &configs {
+				for (shell, args) in &shells {
+					let (dir, home, script, slow, long) = (&dir, &home, &script, &slow, &long);
+					scope.spawn(move || {
+						let repo = dir.join(format!("{name} {}", shell.replace('/', "_")));
+						assert!(plain_git(dir).args(["init", "-q"]).arg(&repo).status().expect("run git").success());
+						std::fs::write(repo.join(".git/config"), config).expect("write config");
+						std::fs::write(repo.join(".git/more"), format!("[remote \"origin\"]\n\turl = {long}\n")).expect("write config");
+						if *name == "branch" {
+							std::fs::write(repo.join(".git/HEAD"), format!("ref: refs/heads/{long}\n")).expect("write HEAD");
+						}
+						let mut child = a_shell(shell).args(args).current_dir(&repo).process_group(0).env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD").env("X9PS1_STYLE", "plain").env("PROMPT_COMMAND", prompt_command(script)).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("run a shell");
+						// For a hang, so it has room for a busy box
+						let start = Instant::now();
+						while child.try_wait().expect("wait").is_none() {
+							if start.elapsed() > Duration::from_mins(1) {
+								// the subshell too, or it would go on for minutes
+								let _ = Command::new("kill").args(["-9", "--", &format!("-{}", child.id())]).status();
+								break;
+							}
+							std::thread::sleep(Duration::from_millis(50));
+						}
+						let out = child.wait_with_output().expect("wait");
+						let took = String::from_utf8_lossy(&out.stdout).rsplit_once("TOOK").and_then(|(_, seconds)| seconds.parse::<u64>().ok());
+						if took.is_none_or(|seconds| seconds > 7) {
+							slow.lock().expect("lock").push(format!("{name}, {shell}: {took:?} seconds, {}", out.status));
+						}
+					});
+				}
+			}
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+		let slow = slow.into_inner().expect("lock");
+		assert!(slow.is_empty(), "over 7 seconds, or none if it never got that far: {slow:#?}");
+	}
+
+	// Git LFS has git read .lfsconfig with its includes, and one can name a server.
+	// Test ID: dh19r
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_prompts_look_at_no_server_an_lfs_config_names() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptserver2_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let (bin, log, home, global) = (dir.join("bin"), dir.join("log"), dir.join("home"), dir.join("global"));
+		std::fs::create_dir_all(&home).expect("temp dir");
+		let dir = dir.canonicalize().expect("temp dir");
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\nprintf '%s: %s\\n' \"$PWD\" \"$*\" >> '{}'\nexec '{}' \"$@\"\n", log.display(), real_git()));
+		stand_in(&bin, "git-lfs", &LFS_CONFIG_STAND_IN.replace("LOG", &log.display().to_string()));
+		std::fs::write(&global, LFS_SET_UP).expect("write config");
+		let path = path_after(Some(&bin));
+		let server = "//server.invalid/share/x";
+		let with_lfs = |name: &str, config: &str| {
+			let repo = dir.join(name);
+			assert!(plain_git(&dir).args(["init", "-q", "-b", "servertest"]).arg(&repo).status().expect("run git").success());
+			an_old_lfs_file(&repo, &path, &global);
+			std::fs::write(repo.join(".lfsconfig"), config).expect("write config");
+			repo
+		};
+		let local = with_lfs("local", "[include]\n\tpath = more\n");
+		std::fs::write(local.join("more"), "[lfs]\n\tfetchexclude = big\n").expect("write config");
+		let nested = with_lfs("nested", "[include]\n\tpath = more\n");
+		std::fs::write(nested.join("more"), format!("[include]\n\tpath = {server}\n")).expect("write config");
+		let rows = [("a server", with_lfs("lfs", &format!("[include]\n\tpath = {server}\n")), false), ("a server in an included file", nested, false), ("an ordinary one", with_lfs("plain lfs", "[lfs]\n\turl = https://example.invalid/a.git/info/lfs\n"), true), ("a local include", local, true)];
+		let folders: Vec<PathBuf> = rows.iter().map(|row| row.1.clone()).collect();
+		let mut wrong = Vec::new();
+		prompts_in(&dir, &folders, Some(&bin), &[("GIT_CONFIG_GLOBAL", global.to_str().expect("a path"))], |shell, n, shown| {
+			let (name, repo, shows) = &rows[n];
+			let calls = std::fs::read_to_string(&log).expect("read the log");
+			let mine: Vec<&str> = calls.lines().filter_map(|line| line.strip_prefix(&format!("{}: ", repo.display()))).collect();
+			let is_right = if *shows { shown.contains("servertest") } else { !mine.iter().any(|call| call.ends_with(" reads .lfsconfig")) };
+			if !is_right {
+				wrong.push(format!("{name}, {shell}: {mine:?} {shown:?}"));
+			}
+			if n + 1 == folders.len() {
+				std::fs::write(&log, "").expect("empty the log");
+			}
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Git Bash rewrites a path inside an argument, and the /dev/null in the command for Git LFS turned into a path with a space in it, which broke the command.
+	// Test ID: dh1b2
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn git_bash_has_nothing_to_rewrite_in_the_bash_prompts_git_calls() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptrewrite_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let (bin, log, global) = (dir.join("bin"), dir.join("log"), dir.join("global"));
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let dir = dir.canonicalize().expect("temp dir");
+		let rewrites = r#"#!/usr/bin/env bash
+args=()
+for arg; do
+	if [[ "${MSYS2_ARG_CONV_EXCL:-}" != "*" ]]; then arg="${arg//=\/dev\/null/=C:/Program Files/Git/dev/null}"; fi
+	if [[ "$arg" == /* ]]; then echo "$PWD: needs a rewrite: $arg" >> 'LOG'; fi
+	args+=("$arg")
+done
+exec 'GIT' "${args[@]}"
+"#;
+		stand_in(&bin, "git", &rewrites.replace("LOG", &log.display().to_string()).replace("GIT'", &format!("{}'", real_git())));
+		stand_in(&bin, "git-lfs", &LFS_CONFIG_STAND_IN.replace("LOG", &log.display().to_string()));
+		std::fs::write(&global, LFS_SET_UP).expect("write config");
+		let path = path_after(Some(&bin));
+		let (repo, linked) = (dir.join("repo"), dir.join("linked"));
+		assert!(plain_git(&dir).args(["init", "-q", "-b", "rewritetest"]).arg(&repo).status().expect("run git").success());
+		an_old_lfs_file(&repo, &path, &global);
+		stand_in(&repo.join("Files/Git/dev"), "null", &format!("#!/bin/sh\ntouch '{}'\n", dir.join("RAN").display()));
+		// With a backslash in it, git has to list the config first
+		assert!(plain_git(&repo).args(["config", "core.sshCommand", r"ssh -i C:\Users\me\key"]).status().expect("run git").success());
+		assert!(plain_git(&repo).args(["worktree", "add", "-q", "-b", "linkedtest"]).arg(&linked).status().expect("run git").success());
+		let _ = std::fs::write(&log, "");
+		let mut wrong = Vec::new();
+		prompts_in(&dir, &[repo, linked], Some(&bin), &[("GIT_CONFIG_GLOBAL", global.to_str().expect("a path"))], |shell, n, shown| {
+			// PowerShell starts git itself, and changes nothing
+			if shell.contains("pwsh") {
+				return;
+			}
+			if !shown.contains(["rewritetest", "linkedtest"][n]) {
+				wrong.push(format!("no git part: {shown:?}"));
+			}
+			if n == 0 {
+				wrong.extend(std::fs::read_to_string(&log).expect("read the log").lines().filter(|line| line.contains("needs a rewrite")).map(str::to_string));
+				if dir.join("RAN").exists() {
+					wrong.push("the repository's own file was run".to_string());
+				}
+			}
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Ending git doesn't end the git-lfs it started, or the git that git-lfs started. Those could keep a core busy, and another one every minute.
+	// Test ID: dh19s
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_prompts_leave_no_git_running_under_git_lfs() {
+		use std::process::Command;
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptleft_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let (bin, log, global) = (dir.join("bin"), dir.join("log"), dir.join("global"));
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let dir = dir.canonicalize().expect("temp dir");
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\necho \": $$ \" >> '{}'\nexec '{}' \"$@\"\n", log.display(), real_git()));
+		stand_in(&bin, "git-lfs", &LFS_CONFIG_STAND_IN.replace("LOG", &log.display().to_string()));
+		std::fs::write(&global, LFS_SET_UP).expect("write config");
+		let path = path_after(Some(&bin));
+		let repo = dir.join("repo");
+		assert!(plain_git(&dir).args(["init", "-q"]).arg(&repo).status().expect("run git").success());
+		an_old_lfs_file(&repo, &path, &global);
+		assert!(Command::new("mkfifo").arg(repo.join(".lfsconfig")).status().expect("run mkfifo").success());
+		let slow = dir.join("slow");
+		assert!(plain_git(&dir).args(["init", "-q"]).arg(&slow).status().expect("run git").success());
+		an_old_lfs_file(&slow, &path, &global);
+		std::fs::write(slow.join("wait"), "").expect("write file");
+		let mut wrong = Vec::new();
+		prompts_in(&dir, &[repo, slow], Some(&bin), &[("GIT_CONFIG_GLOBAL", global.to_str().expect("a path"))], |shell, n, _| {
+			// All of them are drawn by the first call
+			if n > 0 {
+				return;
+			}
+			let calls = std::fs::read_to_string(&log).unwrap_or_default();
+			assert!(calls.contains(" waits"), "{shell}: no git-lfs was slow: {calls}");
+			let left = left_running(calls.lines().filter_map(|line| line.rsplit_once(": ")?.1.split(' ').next()));
+			if !left.is_empty() {
+				wrong.push(format!("{shell}: still running {left:?}"));
+			}
+			let _ = std::fs::write(&log, "");
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// Only the slow git and what it started are ended, so a git the user runs in the same folder goes on. Nothing the prompt sets for its own git stays in the shell either.
+	// Test ID: dh1cj
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_bash_prompt_ends_only_its_own_git() {
+		let Some(bash) = prompt_bash_or_skip() else { return };
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptown_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		let (bin, log, repo, script) = (dir.join("bin"), dir.join("log"), dir.join("repo"), dir.join(super::BASH_PROMPT_FILE));
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		stand_in(&bin, "git", &format!("#!/usr/bin/env bash\ncase \" $* \" in *\" status \"*) sleep 60 & echo \"$$ $!\" >> '{}'; wait ;; esac\nexec '{}' \"$@\"\n", log.display(), real_git()));
+		assert!(plain_git(&dir).args(["init", "-q"]).arg(&repo).status().expect("run git").success());
+		std::fs::write(&script, BASH_PROMPT).expect("write script");
+		let path = path_after(Some(&bin));
+		let run = r#"
+git status & mine=$!
+until [[ -s "$LOG" ]]; do sleep 0.1; done
+before="$(export -p)"
+eval "$PROMPT_COMMAND"
+[[ "$before" == "$(export -p)" ]] || echo "the environment changed"
+[[ "$!" == "$mine" ]] || echo "the last job changed"
+{ read -r own child; read -r other grandchild; } < "$LOG"
+[[ -n "$grandchild" ]] || echo "the prompt's git wasn't slow"
+for pid in "$own" "$child"; do kill -0 "$pid" 2> /dev/null || echo "the user's git was ended"; done
+for pid in $other $grandchild; do
+	# One that was ended stays as a zombie until init gets to it
+	for try in 1 2 3 4 5 6 7 8 9 10; do state="$(ps -o stat= -p "$pid")"; case "$state" in ""|Z*) break ;; esac; sleep 0.2; done
+	case "$state" in ""|Z*) ;; *) echo "the prompt's git was left, $state" ;; esac
+done
+case "$(ps -o stat= -p "$own")" in T*) echo "the user's git was stopped" ;; esac
+kill -9 "$own" "$child" $other $grandchild 2> /dev/null
+echo end
+"#;
+		let mut wrong = Vec::new();
+		for excluded in [None, Some("/x")] {
+			let _ = std::fs::remove_file(&log);
+			let mut shell = std::process::Command::new(bash);
+			shell.args(["--norc", "--noprofile", "-c", run]).current_dir(&repo).env("PATH", &path).env("HOME", &dir).env("LOG", &log).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("PROMPT_COMMAND", prompt_command(&script)).env_remove("MSYS2_ARG_CONV_EXCL").env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("X9PS1_STANDARD");
+			if let Some(excluded) = excluded {
+				shell.env("MSYS2_ARG_CONV_EXCL", excluded);
+			}
+			let out = shell.output().expect("run bash");
+			let said = String::from_utf8_lossy(&out.stdout);
+			if said != "end\n" {
+				wrong.push(format!("{excluded:?}: {said} {}", String::from_utf8_lossy(&out.stderr)));
+			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// An address of 1 MB was printed whole, at every prompt.
+	// Test ID: dh19t
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn a_very_long_address_isnt_written_out() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptwide_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let long = format!("[remote \"origin\"]\n\turl = {}\n", "a".repeat(1_000_000));
+		let folders: Vec<PathBuf> = ["config", "include"]
+			.iter()
+			.map(|name| {
+				let repo = dir.join(name);
+				assert!(plain_git(&dir).args(["init", "-q"]).arg(&repo).status().expect("run git").success());
+				std::fs::write(repo.join(".git/more"), &long).expect("write config");
+				std::fs::write(repo.join(".git/config"), if *name == "config" { &long } else { "[include]\n\tpath = more\n" }).expect("write config");
+				repo
+			})
+			.collect();
+		let mut wrong = Vec::new();
+		prompts_in(&dir, &folders, None, &[], |shell, n, shown| {
+			if shown.len() > 10_000 {
+				wrong.push(format!("{}, {shell}: {} bytes", folders[n].display(), shown.len()));
+			}
+		});
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// What `git lfs install` puts in the global config.
+	#[cfg(unix)]
+	const LFS_SET_UP: &str = "[filter \"lfs\"]\n\tprocess = git-lfs filter-process\n\tclean = git-lfs clean -- %f\n\trequired = true\n";
+
+	// Git LFS 3 has git read .lfsconfig, with the files it includes. It's logged here, since git puts its own folder first on PATH for what it starts. The rest is as little of a filter as git takes.
+	#[cfg(unix)]
+	const LFS_CONFIG_STAND_IN: &str = r#"#!/usr/bin/env bash
+say() { printf '%04x%s\n' "$((${#1} + 5))" "$1"; }
+hear() { while IFS= read -r -d '' -n4 size; do [[ "$size" != 0000 ]] || return 0; IFS= read -r -d '' -n$((16#$size - 4)) _; done; return 1; }
+if [[ -e .lfsconfig ]]; then
+	git config --includes -l -f .lfsconfig > /dev/null &
+	echo "$PWD: $! reads .lfsconfig" >> 'LOG'
+	wait
+fi
+if [[ -e wait ]]; then
+	sleep 60 &
+	printf '%s: %s waits\n' "$PWD" "$$" "$PWD" "$!" >> 'LOG'
+	wait
+fi
+hear; say git-filter-server; say version=2; printf 0000
+hear; say capability=clean; printf 0000
+while hear && hear; do say status=success; printf 0000; say pointer; printf 00000000; done
+"#;
+
+	// A committed LFS file that git has to read again
+	#[cfg(unix)]
+	fn an_old_lfs_file(repo: &Path, path: &std::ffi::OsStr, global: &Path) {
+		std::fs::write(repo.join(".git/info/attributes"), "big filter=lfs -text\n").expect("write attributes");
+		std::fs::write(repo.join("big"), "all the text\n").expect("write file");
+		for args in [&["add", "big"][..], &["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "one"]] {
+			assert!(plain_git(repo).env("PATH", path).env("GIT_CONFIG_GLOBAL", global).args(args).status().expect("run git").success(), "{args:?}");
+		}
+		let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+		std::fs::File::options().write(true).open(repo.join("big")).expect("open file").set_modified(old).expect("set date");
+	}
+
+	// A name from a repository, or a folder's own, could have an escape sequence in it, and the terminal would act on it.
+	// Test ID: dh16d
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn no_control_character_in_a_name_gets_out_of_the_prompts() {
+		// What's left once the prompt's own colors and PowerShell's folder report are gone
+		fn strays(shown: &str) -> bool {
+			let mut parts = shown.split('\u{1b}');
+			let first = parts.next().unwrap_or_default();
+			let is_own = |part: &str| part == "\\" || part.starts_with("\\\n") || part.starts_with("]9;9;\"") || part.strip_prefix('[').is_some_and(|code| code.trim_start_matches(|c: char| c.is_ascii_digit() || c == ';').starts_with('m'));
+			!parts.clone().all(is_own) || std::iter::once(first).chain(parts).any(|part| part.contains(|c: char| c.is_control() && c != '\n'))
+		}
+		assert!(strays("a\u{1b}]0;x") && strays("a\u{7}") && strays("a\u{9b}31m") && !strays("\u{1b}[0;31ma\u{1b}[0m\n"));
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptctl_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let bad = "ctl\u{1b}]52;c;aGk=\u{7}\u{9b}31m\u{c2}x";
+		let repo = |name: &str| {
+			let repo = dir.join(name);
+			assert!(plain_git(&dir).args(["init", "-q", "-b", "ctlbranch"]).arg(&repo).status().expect("run git").success());
+			repo
+		};
+		let (remote, branch) = (repo("remote"), repo("branch"));
+		let config = std::fs::read_to_string(remote.join(".git/config")).expect("read config");
+		std::fs::write(remote.join(".git/config"), format!("{config}[remote \"origin\"]\n\turl = \"far/{bad}\"\n")).expect("write config");
+		// git takes U+0080 to U+009F in a branch name, and nothing below
+		std::fs::write(branch.join(".git/HEAD"), "ref: refs/heads/ctlbranch\u{9b}31m\n").expect("write HEAD");
+		let folders = [remote, branch, repo(bad), dir.clone()];
+		let mut wrong = Vec::new();
+		for vars in [&[("X9PS1_STYLE", "plain")][..], &[("X9PS1_STYLE", "powerline")], &[("X9PS1_STANDARD", "1")], &[("X9PS1_STYLE", "plain"), ("LC_ALL", "C")], &[("X9PS1_STANDARD", "1"), ("LC_ALL", "C")]] {
+			prompts_in(&dir, &folders, None, vars, |shell, n, shown| {
+				// the folder is there in all of them, and the names wherever there's a git part
+				let shows = match n {
+					_ if vars[0].0 == "X9PS1_STANDARD" => shown.contains(["remote", "branch", "ctl", "silkterm"][n]),
+					0 => shown.contains("far/ctl"),
+					_ => n == 3 || shown.contains("ctlbranch"),
+				};
+				if strays(shown) || !shows {
+					wrong.push(format!("{vars:?} {n} {shell}: {shown:?}"));
+				}
+			});
 		}
 		let _ = std::fs::remove_dir_all(&dir);
 		assert!(wrong.is_empty(), "{wrong:#?}");
