@@ -36,6 +36,60 @@ Round target: rc.1
 
 ## Issues
 
+- The late-message scroll scene fails now and then on slow frames
+	- ID: 2026122417015325
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261224-170153
+	- Opened by: CC
+	- Related IDs: 2026122118102800
+	- Target OS: Linux
+	- Target version: rc.2
+	- Steps to reproduce: On a busy box, run `cicd/tests/scroll/run.bash --only pilllate` a few times.
+	- Incorrect behavior: It fails with "held rows dropped back into a running slide", with a count of 4 in the middle of a run of 5s.
+	- Expected behavior: It passes, since the held rows never drop during one slide.
+	- Reproduced: 20261224, on X11 with software rendering. It failed 8 times in 24 on the code before round dec24-1, and 8 in 24 on dec24-1.
+	- Possible cause: `analyze.py` splits slides only at a resting frame. In a failing trace, one slide was 0.07 rows from its end, and the next frame was already the first of a new slide, 3 rows out. So 2 slides are read as one, and the new one starts with 4 held rows, before its message is drawn. A frame where the offset is the same as its own step starts a new slide.
+	- Estimated effort: Low
+	- Origin: The scene came in with 2026122118102800, so it's older than this round. Finding F169. Confirmed.
+
+- A copy leaves out a line that starts with half of a wide character
+	- ID: 2026122416234301
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261224-162343
+	- Opened by: CC
+	- Related IDs: 2026122320311241
+	- Target OS: All
+	- Target version: rc.2
+	- Steps to reproduce: Print a line that starts with a Chinese character, delete its first half with `ESC [ P` at column 1, select the line, and copy it.
+	- Incorrect behavior: Nothing from that line is copied, though all of it shows as selected. Past column 1, a selection that starts on a leftover second half also copies the character before it.
+	- Expected behavior: The copy has the text that shows as selected.
+	- Reproduced: 20261224, in a unit test on dec24-1, built for release. A line with 2 more characters on it copied as empty, by itself, under another line, and in a block selection.
+	- Possible cause: `line_to_string` in the engine fork steps back 1 cell from any second half, without checking that the first half is there. At column 1 that wraps below 0, so the range is empty. A debug build should stop there instead, which wasn't tried. `cells_of` in `pane.rs` has the check it needs.
+	- Estimated effort: Low
+	- Origin: The fault is in the engine's own code, so it's older than this round. Finding F168. Confirmed.
+
+- Find marks a blank cell beside half of a wide character
+	- ID: 2026122416033944
+	- Type: Bug
+	- Status: Queued
+	- Severity: Avg
+	- Opened: 20261224-160339
+	- Opened by: CC
+	- Related IDs: 2026122320311241
+	- Target OS: All
+	- Target version: rc.2
+	- Steps to reproduce: Print a Chinese character, erase its second half with `ESC [ X`, and search for the character.
+	- Incorrect behavior: The match covers the character's 1 cell and the cell after it.
+	- Expected behavior: The match covers only the character.
+	- Reproduced: 20261224, in a unit test on dec24-1. The match ended at column 1 rather than 0.
+	- Possible cause: `find_step` in `pane/find.rs` adds a cell for any character marked wide, without checking that its second half is still there. `cells_of` in `pane.rs` has that check.
+	- Estimated effort: Low
+	- Origin: It came in with a65d09f1, so it's older than this round. Finding F167. Confirmed.
+
 - Add a contributor license agreement, like nano-git-db's
 	- ID: 2026101906582193
 	- Type: Task
@@ -78,7 +132,7 @@ Round target: rc.1
 - A cell background covers only half of a wide character
 	- ID: 2026122320311241
 	- Type: Bug
-	- Status: Queued
+	- Status: Closed
 	- Severity: High
 	- Opened: 20261223-203112
 	- Opened by: CC
@@ -89,9 +143,32 @@ Round target: rc.1
 	- Incorrect behavior: Each wide character has the color behind its left half only, so the background shows as stripes.
 	- Expected behavior: The color is behind both halves.
 	- Reproduced: 20261223, with software rendering, in the build from before 2026122222423872 and the one with it. Letters on the same row have a full background.
-	- Possible cause: `build` in `pane.rs` skips the second cell of a wide character before it adds the background, and the first cell's is 1 cell wide. Only read, not tested.
 	- Sweep: The strip of rows that slide out does the same. A selection uses the same rectangle, so it may be striped too, which wasn't tried.
 	- Origin: Older than this round. Finding F121. Confirmed.
+	- Estimated effort: Low
+	- Actual cause:
+		- `build` in `pane.rs` skips the second half of a wide character, and the background it adds for the first half is 1 cell wide. The rows that slide out did the same. The selection uses that background, so it was striped too. The block cursor was always 1 cell wide.
+	- Actual fix: One function, `cells_of`, returns how many cells each character takes, both on the screen and in the rows that slide out. The background is one rectangle of that width. A selection or a block cursor on either half covers both.
+	- Decisions:
+		- 20261224: A selection that starts or ends on one half of a character shows both halves, since that's what a copy takes.
+		- 20261224: The block cursor is fixed too, since it had the same fault. A cursor set narrower than its cell stays as narrow as it was. If that's wrong, `cursor_span` is the one place to change.
+		- 20261224: A program can erase or push away half of a wide character. The half that's left has its own background now, and takes 1 column. Before, the rest of its row was drawn a column off. A character cut that way is drawn smaller, inside its 1 cell, rather than over the one beside it.
+	- Swept: On the screen, I checked the backgrounds, the selection, the underlines, the strikes, and the cursor, which is everything `build` draws by cell. Find marks its match with the selection. In the rows that slide out, I checked the backgrounds, the underlines, and the characters. Underlines were already 2 cells wide, and now they stop at the last column. A link's underline is only ever under ASCII. The preview column draws each cell on its own, so it doesn't have the fault. For links and the preview column, I only read the code.
+	- Verified: 20261224, on X11 with software rendering.
+		- Before, every other column was bare behind wide characters, inverse ones, a selection, and the cursor, and a sliding row was striped in all 200 frames. Now none are, and the last column doesn't spill into the margin.
+		- The checks on wide characters in a slide from 2026122222423872 still pass, and so do ddkre and the quick pipeline.
+		- Both new tests fail with the old widths put back.
+		- There isn't a new pass over the cells, and a wide character is still one rectangle. Wayland, Windows, and macOS weren't run.
+		- 20261224: The builds from before and after the fix were checked a second time. The fault was there before and gone after, as in the first check.
+		- 20261224: Building a full screen of wide characters takes about 0.4 ms a frame before and after, and letters take about 2 ms in both.
+		- 20261224: The match that Find marks has a full background now, but it was striped before. Accents, joined emoji, right-to-left text beside wide characters, a wide character that wraps, and one in a window made narrower and wider again all have a full background. The underline stops at the last column.
+		- 20261224: dh2jw is new. It writes, erases, shifts, and resizes at random, and passed 14,787 cases. It fails when the fix is broken, in each of the 5 ways that were tried.
+		- 20261224: After a shift, halves of 2 different characters can end up side by side. They get the first one's background, since they can't be told apart from a whole character.
+	- Branch: dec24-1
+	- Test case: dh2je (the background, for the screen and the rows on their way out), dh2jf (the selection and the cursor), dh2jw (all of them, whatever a program does). What `build` draws with them is only checked by hand.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and what's drawn on the screen is right. The cursor goes past what was asked, but it's the same fault.
+	- Closed: 20261224-155352
+	- Closed reason: Done
 
 - A test run doesn't print IDs for tests after a string line that starts with a brace
 	- ID: 2026122322195864

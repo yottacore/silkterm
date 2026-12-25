@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use alacritty_terminal::grid::{BidirectionalIterator, Dimensions, Grid, Row, Scroll as GridScroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
-use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::TermMode;
@@ -527,7 +527,7 @@ fn snapshot_rows_into(grid: &Grid<Cell>, lines: usize, cols: usize, styled: Opti
 		if let Some((colors, settings, out, readable)) = &mut styled {
 			let out_row = &mut out[i as usize];
 			out_row.clear();
-			out_row.extend((0..cols).map(|c| strip_cell(&row[Column(c)], colors, settings, readable)));
+			out_row.extend((0..cols).map(|c| strip_cell(row, c, colors, settings, readable)));
 		}
 	}
 }
@@ -555,12 +555,53 @@ fn ink_color(c: char, fg: [u8; 3], behind: [u8; 3], settings: &config::Settings,
 	if cellshapes::keeps_color(c) { fg } else { readable.get(fg, behind, settings.min_contrast()) }
 }
 
-// One styled cell for the strip. Colors resolve the way build()'s cell loop
-// does, minus the transient bell flash and selection, which don't belong in a
-// retained row.
-fn strip_cell(cell: &Cell, colors: &Colors, settings: &config::Settings, readable: &mut palette::Readable) -> StripCell {
+// How many cells a character takes: 2 for a wide one, and 0 for its second half. An erase or a shift can take either half away, and what's left is 1 cell like any other, so a row always adds up to its columns.
+fn cells_of(row: &Row<Cell>, col: usize) -> u8 {
+	let half = |at: usize, flag: Flags| at < row.len() && row[Column(at)].flags.contains(flag);
+	if half(col, Flags::WIDE_CHAR) {
+		1 + u8::from(half(col + 1, Flags::WIDE_CHAR_SPACER))
+	} else if half(col, Flags::WIDE_CHAR_SPACER) {
+		u8::from(col == 0 || !half(col - 1, Flags::WIDE_CHAR))
+	} else {
+		1
+	}
+}
+
+// Whether a character shows as selected. A copy takes a wide one whole when either half is in the range, so both halves show it.
+fn is_selected(range: Option<&SelectionRange>, at: Point, cells: u8) -> bool {
+	range.is_some_and(|range| range.contains(at) || (cells == 2 && range.contains(Point::new(at.line, at.column + 1))))
+}
+
+// The background behind a character, all its cells in one quad.
+fn push_back(color: [u8; 3], pos: [f32; 2], cells: u8, (cell_w, cell_h): (f32, f32), clip: Option<(f32, f32)>, out: &mut Vec<RectInstance>) {
+	let mut quad = RectInstance { pos, size: [f32::from(cells) * cell_w, cell_h], color: config::srgb_f32(color), ..Default::default() };
+	if clip_quad(&mut quad, clip) {
+		out.push(quad);
+	}
+}
+
+// Where the cursor is drawn, and over how many cells. On either half of a wide character it covers both.
+fn cursor_cells(grid: &Grid<Cell>, mut at: Point) -> (Point, u8) {
+	let row = &grid[at.line];
+	if at.column.0 > 0 && cells_of(row, at.column.0) == 0 {
+		at.column -= 1;
+	}
+	(at, cells_of(row, at.column.0))
+}
+
+// How far into its cell the cursor starts, and how wide it is. Only one as wide as its cell stretches over a wide character, so a bar stays a bar.
+fn cursor_span(cell_w: f32, cells: u8, full_w: f32, w_frac: f32, pulsing: bool) -> (f32, f32) {
+	let room = if full_w >= 1.0 { cell_w * f32::from(cells) } else { cell_w };
+	// A pulsing width grows from the middle and may shrink to nothing for a moment, so it skips the 2px floor.
+	if pulsing { ((room - room * w_frac) / 2.0, room * w_frac) } else { (0.0, (room * w_frac).max(2.0)) }
+}
+
+// One styled cell for the strip. Colors resolve the way build()'s cell loop does, minus the transient bell flash and selection, which don't belong in a retained row.
+fn strip_cell(row: &Row<Cell>, col: usize, colors: &Colors, settings: &config::Settings, readable: &mut palette::Readable) -> StripCell {
+	let cell = &row[Column(col)];
 	let flags = cell.flags;
-	if flags.contains(Flags::WIDE_CHAR_SPACER) {
+	let wide = cells_of(row, col);
+	if wide == 0 {
 		return StripCell { c: ' ', fg: [0; 3], bg: None, bold: false, italic: false, wide: 0, rules: CellRules::default() };
 	}
 	let mut fg = palette::resolve(cell.fg, colors, settings);
@@ -576,13 +617,12 @@ fn strip_cell(cell: &Cell, colors: &Colors, settings: &config::Settings, readabl
 	}
 	fg = ink_color(cell.c, fg, cell_bg, settings, readable);
 	let rules = cell_rules(cell, fg, cell_bg, colors, settings, readable);
-	StripCell { c: cell.c, fg, rules, bg: (cell_bg != settings.bg).then_some(cell_bg), bold: flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE)), italic: flags.contains(Flags::ITALIC), wide: if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 } }
+	StripCell { c: cell.c, fg, rules, bg: (cell_bg != settings.bg).then_some(cell_bg), bold: flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE)), italic: flags.contains(Flags::ITALIC), wide }
 }
 
-// The engine's record of the rows a scroll pushed off its region, styled for
-// the strip. A row of another width (a resize in between) is left out.
+// The engine's record of the rows a scroll pushed off its region, styled for the strip. A row of another width (a resize in between) is left out.
 fn strip_rows(rows: &std::collections::VecDeque<Row<Cell>>, cols: usize, colors: &Colors, settings: &config::Settings, readable: &mut palette::Readable) -> Vec<Vec<StripCell>> {
-	rows.iter().filter(|row| row.len() == cols).map(|row| (0..cols).map(|c| strip_cell(&row[Column(c)], colors, settings, readable)).collect()).collect()
+	rows.iter().filter(|row| row.len() == cols).map(|row| (0..cols).map(|c| strip_cell(row, c, colors, settings, readable)).collect()).collect()
 }
 
 // Whether to draw a cursor at all, and as what. DECTCEM (CSI ?25 l/h) is in
@@ -2052,9 +2092,8 @@ impl Pane {
 			}
 		}
 
-		// Cursor position/shape as plain values (no lasting borrow of the lock), so
-		// the fast path below can drop the term lock immediately.
-		let cursor_pt = guard.grid().cursor.point;
+		// Cursor position/shape as plain values (no lasting borrow of the lock), so the fast path below can drop the term lock immediately.
+		let (cursor_pt, cursor_wide) = cursor_cells(guard.grid(), guard.grid().cursor.point);
 		let cursor_shape = if self.held {
 			CursorShape::Hidden // nothing is reading; a blinking cursor would lie
 		} else {
@@ -2077,7 +2116,7 @@ impl Pane {
 		// that wasn't shaped again, so text drew a row off its own backgrounds.
 		if !force_rebuild && self.text_built && delta == 0 {
 			drop(guard);
-			let cursor = self.cursor_quad(cursor_pt, cursor_shape, cursor_geom, display_offset, lines, following, content_x, cell_w, cell_h, margin, voff, dt, &settings, active);
+			let cursor = self.cursor_quad((cursor_pt, cursor_wide), cursor_shape, cursor_geom, display_offset, lines, following, content_x, cell_w, cell_h, margin, voff, dt, &settings, active);
 			// the fast path only animates the cursor and is never taken while a
 			// slide eases, since that forces a rebuild, so there's never a slide here
 			self.last_draw.top = top;
@@ -2176,7 +2215,8 @@ impl Pane {
 			for column in 0..cols {
 				let cell = &row[Column(column)];
 				let flags = cell.flags;
-				if flags.contains(Flags::WIDE_CHAR_SPACER) {
+				let w = cells_of(row, column);
+				if w == 0 {
 					continue;
 				}
 				let mut fg = palette::resolve(cell.fg, colors, &settings);
@@ -2190,7 +2230,7 @@ impl Pane {
 				if flags.contains(Flags::DIM) {
 					fg = [fg[0] / 2 + fg[0] / 4, fg[1] / 2 + fg[1] / 4, fg[2] / 2 + fg[2] / 4];
 				}
-				let selected = sel_range.is_some_and(|r| r.contains(Point::new(Line(grid_line), Column(column))));
+				let selected = is_selected(sel_range.as_ref(), Point::new(Line(grid_line), Column(column)), w);
 				// What is painted behind the glyph, which is the selection quad
 				// where there is one. The bell flash rides on top of the result, so
 				// a flash can brighten but never undoes the lift.
@@ -2213,10 +2253,7 @@ impl Pane {
 					None
 				};
 				if let Some(col) = bg_color {
-					let mut quad = RectInstance { pos: [content_x + column as f32 * cell_w, y], size: [cell_w, cell_h], color: config::srgb_f32(col), ..Default::default() };
-					if clip_quad(&mut quad, clips.of(screen_row)) {
-						bg.push(quad);
-					}
+					push_back(col, [content_x + column as f32 * cell_w, y], w, (cell_w, cell_h), clips.of(screen_row), &mut bg);
 				}
 
 				// reverse-video (dark-on-light) text renders visually thinner than the
@@ -2225,7 +2262,6 @@ impl Pane {
 				let bold = flags.contains(Flags::BOLD) || (settings.embolden_inverse && flags.contains(Flags::INVERSE));
 				let italic = flags.contains(Flags::ITALIC);
 				saw_bold |= bold;
-				let w = if flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
 				push_cell_rules(cell_lines, (&mut unders, &mut strikes), screen_row, y, column, usize::from(w));
 				match ink_of(ctx, cell.c, w) {
 					Ink::Row => {
@@ -2255,7 +2291,7 @@ impl Pane {
 		}
 
 		drop(guard);
-		let mut cursor = self.cursor_quad(cursor_pt, cursor_shape, cursor_geom, display_offset, lines, following, content_x, cell_w, cell_h, margin, voff_of(cursor_pt.line.0 + display_offset), dt, &settings, active);
+		let mut cursor = self.cursor_quad((cursor_pt, cursor_wide), cursor_shape, cursor_geom, display_offset, lines, following, content_x, cell_w, cell_h, margin, voff_of(cursor_pt.line.0 + display_offset), dt, &settings, active);
 		// the cursor moves with the sliding region too, so clamp it like the
 		// background rects, only when it's a region row, since nano parks it in
 		// the status band on ^W
@@ -2311,15 +2347,12 @@ impl Pane {
 			self.strip_dirty = false;
 			self.strip.shape(ctx, settings.fg, self.rect.w, sl.strip_rows.clone());
 		}
-		// Strip cells with their own background (inverse video, colored bg) keep it
-		// while revealed: emit their rects at the strip's slide position, clamped to
-		// the region clip like the sliding content's rects above.
+		// Strip cells with their own background (inverse video, colored bg) keep it while revealed, so their rects are drawn at the strip's slide position and cut to the region clip, like the sliding content's rects above.
 		if let (Some(sl), Some((clip_t, clip_b))) = (&slide, clips.region) {
 			for j in sl.strip_rows.clone() {
 				let row = &self.strip.rows[j];
 				let y = sl.strip_top + j as f32 * cell_h;
-				let (rect_top, rect_bot) = (y.max(clip_t), (y + cell_h).min(clip_b));
-				if rect_bot <= rect_top {
+				if y >= clip_b || y + cell_h <= clip_t {
 					continue;
 				}
 				// the grid's span lists are drawn already, so their capacity is reused
@@ -2331,7 +2364,7 @@ impl Pane {
 					}
 					push_cell_rules(cell.rules, (&mut unders, &mut strikes), j as i32, y, c, usize::from(cell.wide));
 					if let Some(col) = cell.bg {
-						bg.push(RectInstance { pos: [content_x + c as f32 * cell_w, rect_top], size: [cell_w, rect_bot - rect_top], color: config::srgb_f32(col), ..Default::default() });
+						push_back(col, [content_x + c as f32 * cell_w, y], cell.wide, (cell_w, cell_h), clips.region, &mut bg);
 					}
 				}
 				strip_gaps(ctx, row, [content_x, y], [cell_w, cell_h], clips.region, &mut bg, &mut loose_cells);
@@ -2712,7 +2745,7 @@ impl Pane {
 	// cursor-only fast path included. Runs after the term lock is dropped, since
 	// it takes &mut self.
 	#[allow(clippy::too_many_arguments)]
-	fn cursor_quad(&mut self, cursor_pt: Point, cursor_shape: CursorShape, cursor_geom: (f32, f32), display_offset: i32, lines: usize, following: bool, content_x: f32, cell_w: f32, cell_h: f32, margin: f32, voff: f32, dt: f32, settings: &config::Settings, active: bool) -> Option<RectInstance> {
+	fn cursor_quad(&mut self, (cursor_pt, cells): (Point, u8), cursor_shape: CursorShape, cursor_geom: (f32, f32), display_offset: i32, lines: usize, following: bool, content_x: f32, cell_w: f32, cell_h: f32, margin: f32, voff: f32, dt: f32, settings: &config::Settings, active: bool) -> Option<RectInstance> {
 		let cursor_screen_row = cursor_pt.line.0 + display_offset;
 		let shown = following && cursor_shape != CursorShape::Hidden && cursor_screen_row >= 0 && (cursor_screen_row as usize) < lines;
 		self.cursor_animating = false;
@@ -2794,14 +2827,11 @@ impl Pane {
 		cursor_color[3] = alpha;
 		let cell_y = self.rect.y + margin + (cursor_screen_row as f32 + voff) * cell_h;
 		let cell_x = content_x + self.cursor_x * cell_w;
-		// Width grows from the left and height from the bottom, but a pulsing
-		// dimension grows from the cell center and may shrink to nothing for the
-		// brief disappear, so it skips the 2px floor.
-		let w = if pulsing_w { cell_w * w_frac } else { (cell_w * w_frac).max(2.0) };
+		let (inset, w) = cursor_span(cell_w, cells, cursor_geom.0, w_frac, pulsing_w);
+		// height grows from the bottom, or from the middle while it pulses
 		let h = if pulsing_h { cell_h * h_frac } else { (cell_h * h_frac).max(2.0) };
-		let x = if pulsing_w { cell_x + (cell_w - w) / 2.0 } else { cell_x };
 		let y = if pulsing_h { cell_y + (cell_h - h) / 2.0 } else { cell_y + cell_h - h };
-		Some(RectInstance { pos: [x, y], size: [w, h], color: cursor_color, ..Default::default() })
+		Some(RectInstance { pos: [cell_x + inset, y], size: [w, h], color: cursor_color, ..Default::default() })
 	}
 
 	/// Same as `text_area` but for the scrim source pass: uses the de-bolded buffer
@@ -4905,7 +4935,7 @@ mod vhist_probe;
 
 #[cfg(test)]
 mod tests {
-	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, RowClips, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, Slide, StepRows, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, child_areas, clip_quad, cursor_alpha, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, pair_reach, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_gaps, strip_line, strip_over_overscan, strip_rows, swap_leaves, take_rows, text_bounds, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip, word_reach};
+	use super::{APP_SCROLL_MAX, AttrsList, BAR_MIN_THUMB, BRACKET_REACH_ROWS, CURSOR_ALPHA, CURSOR_ALPHA_LIGHT, CURSOR_MAX_LAG, CellRules, CursorAnimation, DepthSampler, Dir, GColor, HandleGrab, LinkHit, Node, OffStrip, Output, PROMPT_SKEL_MIN, PauseState, Rect, RowClips, Rule, RuleSpan, SLIDE_TOP_BAND_APPS, Slide, StepRows, StripCell, Style, Weight, adopt_band, alloc_pane_id, band_row_line, bar_applies_to, bar_drag_lines, bar_pos_to_lines, bar_thumb_span, bar_track, bell_brighten, blank_went_up, bracket_reach, capture_grid_text, capture_start, cell_rules, cells_of, child_areas, clip_quad, cursor_alpha, cursor_cells, cursor_cycle, cursor_envelope, cursor_geometry, cursor_plate, cursor_slide_step, cursor_span, cursor_wake_after, debold_attrs, distinct_pair, divider_at, drop_hold_over, ease_output, edge_scroll_rate, equalize_dir_run, fingerprint_frame, fnv_row, fnv_row_skel, glide_to_full, grid_point, handle_is_dragged, handle_pos, has_ink, ink_color, is_selected, layout, ledger_makes_room, ledger_step, link_at, lock_for_frame, logical_line_bounds, minimap, mono_attrs, move_is_input, next_capture_poll, output_advance, output_band, pair_inside, pair_reach, paste_bytes, paste_payload, place_split, prompt_strip, pulse_env, push_back, push_cell_rules, pushed_since, render_char, repaint_shift, repainted_edge, resume_delay, same_char_pair, scroll_shift_signed, set_buffer_rows, set_ratio, shape_reach, shift_makes_room, shown_cursor_shape, skel_rows, slide_bands, slide_is_visible, snapshot_rows, span_quads, static_bands, strip_cell, strip_gaps, strip_line, strip_over_overscan, strip_rows, swap_leaves, take_rows, text_bounds, text_buffer_h, translate_span, underline_metrics, vanished_range, weld_region_clip, word_reach};
 	use crate::{config, palette};
 	use alacritty_terminal::event::{Event, EventListener};
 	use alacritty_terminal::grid::Dimensions;
@@ -5124,16 +5154,16 @@ mod tests {
 		assert_ne!(shape(&term), CursorShape::Hidden, "shown until an app says otherwise");
 
 		// hide, then park at the bottom-right the way a repaint leaves it
-		feed(&mut term, "[?25l[6;20H");
+		feed(&mut term, "\x1b[?25l\x1b[6;20H");
 		assert_eq!(shape(&term), CursorShape::Hidden, "hidden while the app repaints");
-		feed(&mut term, "[?25h");
+		feed(&mut term, "\x1b[?25h");
 		assert_ne!(shape(&term), CursorShape::Hidden, "back when the app shows it again");
 
 		// a shape the app set (DECSCUSR) survives while shown and is still hidden
 		// while the cursor is, since the 2 are independent
-		feed(&mut term, "[5 q");
+		feed(&mut term, "\x1b[5 q");
 		assert_eq!(shape(&term), CursorShape::Beam, "DECSCUSR beam");
-		feed(&mut term, "[?25l");
+		feed(&mut term, "\x1b[?25l");
 		assert_eq!(shape(&term), CursorShape::Hidden, "hidden outranks the shape");
 	}
 
@@ -8184,6 +8214,141 @@ mod tests {
 		}
 	}
 
+	// A wide character's background was 1 cell wide, so a row of them came out striped, and a selection or a block cursor too.
+	// Test ID: dh2je
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn what_is_behind_a_wide_character_covers_both_halves() {
+		let settings = config::Settings::default();
+		let (cw, ch) = (10.5, 20.0);
+		// '#' for a column with the red background and '.' for one without, for the grid and then the strip
+		let behind = |input: &str| {
+			let term = term_fed(8, 3, 0, input);
+			let row = &term.grid()[Line(0)];
+			let mut readable = palette::Readable::default();
+			let strip: Vec<StripCell> = (0..8).map(|col| strip_cell(row, col, term.colors(), &settings, &mut readable)).collect();
+			let of = |cells: &dyn Fn(usize) -> u8| {
+				assert_eq!((0..8).map(|col| usize::from(cells(col))).sum::<usize>(), 8, "{input:?} fills its columns");
+				let mut quads = Vec::new();
+				for (col, cell) in strip.iter().enumerate().filter(|&(col, _)| cells(col) > 0) {
+					if let Some(color) = cell.bg {
+						push_back(color, [col as f32 * cw, 0.0], cells(col), (cw, ch), Some((5.0, 100.0)), &mut quads);
+					}
+				}
+				assert!(quads.iter().all(|q| q.pos[1] == 5.0 && q.size[1] == 15.0), "cut to the clip");
+				(0..9).map(|col| if quads.iter().any(|q| (q.pos[0]..q.pos[0] + q.size[0]).contains(&((col as f32 + 0.5) * cw))) { '#' } else { '.' }).collect::<String>()
+			};
+			let (grid, strip) = (of(&|col| cells_of(row, col)), of(&|col| strip[col].wide));
+			assert_eq!(grid, strip, "{input:?}");
+			grid
+		};
+		let red = "\x1b[48;2;200;0;0m";
+		assert_eq!(behind(&format!("{red}中文\x1b[0mab")), "####.....");
+		assert_eq!(behind(&format!("{red}😀\x1b[0m {red}a\x1b[0m")), "##.#.....");
+		assert_eq!(behind("\x1b[38;2;200;0;0;7m中\x1b[0m"), "##.......");
+		// a letter typed over a half blanks the other one, which keeps its color
+		assert_eq!(behind(&format!("{red}中文\x1b[0m\x1b[1;2Hx")), "#.##.....");
+		// either half erased, and the second one pushed off the end of the row
+		assert_eq!(behind(&format!("{red}中文\x1b[0m\x1b[1;2H\x1b[X")), "#.##.....");
+		assert_eq!(behind(&format!("{red}中文\x1b[0m\x1b[1;1H\x1b[X")), ".###.....");
+		assert_eq!(behind(&format!("\x1b[1;7H{red}中\x1b[0m\x1b[1;1H\x1b[@")), ".......#.");
+		// one that doesn't fit goes to the next row, and the column it left has the color, as in the engine
+		assert_eq!(behind(&format!("\x1b[1;8H{red}中\x1b[0m")), ".......#.");
+	}
+
+	// Test ID: dh2jf
+	#[test]
+	fn a_selection_and_a_cursor_take_a_wide_character_whole() {
+		let mut term = term_fed(8, 2, 0, "a中文b");
+		let at = |col: usize| Point::new(Line(0), Column(col));
+		for (from, to, shown, copied) in [(1, 1, "12", "中"), (2, 2, "12", "中"), (2, 3, "1234", "中文"), (0, 2, "012", "a中"), (4, 5, "345", "文b"), (5, 5, "5", "b")] {
+			let mut selection = Selection::new(SelectionType::Simple, at(from), Side::Left);
+			selection.update(at(to), Side::Right);
+			term.selection = Some(selection);
+			let range = term.selection.as_ref().and_then(|s| s.to_range(&term));
+			let row = &term.grid()[Line(0)];
+			let marked: String = (0..8).filter(|&col| cells_of(row, col) > 0 && is_selected(range.as_ref(), at(col), cells_of(row, col))).flat_map(|col| (col..col + usize::from(cells_of(row, col))).map(|c| c.to_string())).collect();
+			assert_eq!((marked.as_str(), term.selection_to_string().as_deref()), (shown, Some(copied)), "{from} to {to}");
+		}
+		let on = |col: usize| {
+			let (pt, cells) = cursor_cells(term.grid(), at(col));
+			(pt.column.0, cells)
+		};
+		assert_eq!([on(0), on(1), on(2), on(3), on(4), on(5), on(7)], [(0, 1), (1, 2), (1, 2), (3, 2), (3, 2), (5, 1), (7, 1)]);
+		assert_eq!(cursor_span(10.0, 1, 1.0, 1.0, false), (0.0, 10.0));
+		assert_eq!(cursor_span(10.0, 2, 1.0, 1.0, false), (0.0, 20.0));
+		assert_eq!(cursor_span(10.0, 2, 1.0, 0.5, true), (5.0, 10.0), "a pulse stays in the middle of both");
+		assert_eq!(cursor_span(10.0, 1, 1.0, 0.5, true), (2.5, 5.0));
+		assert_eq!(cursor_span(10.0, 2, 0.15, 0.15, false), (0.0, 2.0), "a bar stays a bar");
+	}
+
+	// Whatever a program writes, erases, shifts, or resizes, each column has the background the engine has there, and a selection shows all that a copy takes.
+	// Test ID: dh2jw
+	#[test]
+	#[cfg_attr(miri, ignore = "too slow under Miri")]
+	fn every_column_keeps_its_own_background_whatever_a_program_does() {
+		const TEXT: [&str; 9] = ["a", "xy ", "中", "文字", "😀", "e\u{301}", "中\u{301}", "👩\u{200d}👧", "שלום"];
+		let settings = config::Settings::default();
+		let halves = std::cell::Cell::new(0);
+		crate::fuzz::soak("every_column_keeps_its_own_background", |seed| {
+			let mut rng = crate::fuzz::Rng::new(seed);
+			let mut term = term_fed(3 + rng.below(12), 4, 20, "");
+			for _ in 0..60 {
+				let (cols, n) = (term.columns(), 1 + rng.below(3));
+				match rng.below(12) {
+					0..=4 => feed(&mut term, rng.pick(&TEXT)),
+					5 => feed(&mut term, &format!("\x1b[{}m", rng.pick(&["0", "41", "44", "48;2;9;99;9"]))),
+					6 | 7 => feed(&mut term, &format!("\x1b[{};{}H", 1 + rng.below(4), 1 + rng.below(cols))),
+					8 => feed(&mut term, &format!("\x1b[{n}{}", rng.pick(&["X", "@", "P", "K", "L", "M", "J"]))),
+					9 => feed(&mut term, rng.pick(&["\x1b[?1049h", "\x1b[?1049l", "\x1b[4h", "\x1b[4l", "\x1b[?7l", "\x1b[?7h"])),
+					10 => feed(&mut term, "\r\n"),
+					_ => term.resize(crate::term::TermDimensions { columns: 2 + rng.below(13), screen_lines: 4 }),
+				}
+				let cols = term.columns();
+				let mut selection = Selection::new(*rng.pick(&[SelectionType::Simple, SelectionType::Block]), Point::new(Line(rng.below(4) as i32), Column(rng.below(cols))), Side::Left);
+				selection.update(Point::new(Line(rng.below(4) as i32), Column(rng.below(cols))), Side::Right);
+				let range = selection.to_range(&term);
+				let mut readable = palette::Readable::default();
+				for line in (0..4).map(Line) {
+					let row = &term.grid()[line];
+					let strip: Vec<StripCell> = (0..cols).map(|col| strip_cell(row, col, term.colors(), &settings, &mut readable)).collect();
+					let mut quads = Vec::new();
+					let mut next = 0;
+					for (col, cell) in strip.iter().enumerate() {
+						let cells = cells_of(row, col);
+						assert_eq!(cell.wide, cells, "the strip agrees");
+						if cells == 0 {
+							continue;
+						}
+						assert_eq!(next, col, "no gap and no overlap");
+						next = col + usize::from(cells);
+						halves.set(halves.get() + usize::from(cells == 1 && row[Column(col)].flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)));
+						if let Some(color) = cell.bg {
+							push_back(color, [col as f32, 0.0], cells, (1.0, 1.0), None, &mut quads);
+						}
+						let taken = range.is_some_and(|range| (col..next).any(|c| range.contains(Point::new(line, Column(c)))));
+						assert_eq!(is_selected(range.as_ref(), Point::new(line, Column(col)), cells), taken);
+					}
+					assert_eq!(next, cols, "the row is full");
+					for col in 0..cols {
+						// halves of 2 different characters can be shifted together, and look like one to the engine too
+						let second = col > 0 && row[Column(col)].flags.contains(Flags::WIDE_CHAR_SPACER) && row[Column(col - 1)].flags.contains(Flags::WIDE_CHAR);
+						let own = palette::resolve(row[Column(col - usize::from(second))].bg, term.colors(), &settings);
+						let drawn = quads.iter().find(|q| (q.pos[0]..q.pos[0] + q.size[0]).contains(&(col as f32 + 0.5))).map(|q| q.color);
+						assert_eq!(drawn, (own != settings.bg).then(|| config::srgb_f32(own)), "line {line} column {col}");
+					}
+				}
+				for line in 0..4 {
+					for col in 0..cols {
+						let (at, cells) = cursor_cells(term.grid(), Point::new(Line(line), Column(col)));
+						assert!(cells > 0 && (at.column.0..at.column.0 + usize::from(cells)).contains(&col) && at.column.0 + usize::from(cells) <= cols, "the cursor is over its own cell");
+					}
+				}
+			}
+		});
+		assert!(halves.get() > 0 || std::env::var_os("SILK_FUZZ_SEED").is_some(), "some were cut in half");
+	}
+
 	// Test ID: dh1e4
 	#[test]
 	fn what_a_slide_moves_stops_at_the_same_pixel_however_it_is_drawn() {
@@ -8508,7 +8673,7 @@ mod tests {
 	fn inverse_video_is_drawn_bold_unless_turned_off() {
 		let term = term_fed(8, 2, 100, "\x1b[7mX\x1b[0mY");
 		let grid = term.grid();
-		let cell = |settings: &config::Settings, col: usize| strip_cell(&grid[Line(0)][Column(col)], term.colors(), settings, &mut crate::palette::Readable::default());
+		let cell = |settings: &config::Settings, col: usize| strip_cell(&grid[Line(0)], col, term.colors(), settings, &mut crate::palette::Readable::default());
 		let on = config::Settings::default();
 		assert!(on.embolden_inverse, "on by default");
 		assert_eq!((cell(&on, 0).c, cell(&on, 0).bold), ('X', true));
@@ -8940,7 +9105,7 @@ mod tests {
 		assert_eq!(colors[..5], [[200; 3]; 5]);
 		assert_eq!(colors[5], red);
 		assert_eq!(strikes[0].color, [200; 3]);
-		let strip = strip_cell(&row[Column(6)], term.colors(), &settings, &mut readable);
+		let strip = strip_cell(row, 6, term.colors(), &settings, &mut readable);
 		assert_eq!(strip.rules.under.map(|(rule, _)| rule), Some(Rule::Curly));
 	}
 
