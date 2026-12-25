@@ -36,6 +36,45 @@ Round target: rc.1
 
 ## Issues
 
+- Add a contributor license agreement, like nano-git-db's
+	- ID: 2026101906582193
+	- Type: Task
+	- Status: Stalled
+		- Held for a first pull request from someone else, to prove the check.
+	- Priority: Avg
+	- Opened: 20261019-065821
+	- Opened by: JC
+	- Assigned to: CC
+	- Target OS: All
+	- Target version: rc.1
+	- Requirements:
+		- A `CLA.md`, a section on it in contributing.md, and a check on pull requests that blocks a merge until the author has signed. Same as nano-git-db.
+	- Notes:
+		- Pre-next-cut.
+	- Progress log:
+		- 20261019: Added `CLA.md`, a section in contributing.md, and `.github/workflows/cla.yml`, the same as nano-git-db's. Both files need JC's review. The check still needs a first pull request from someone else to prove it.
+		- 20261023: Neither a full run nor Mac CI runs `cla.yml`, which runs only on pull requests.
+		- 20261117: JC asked for it in the next release. `CLA.md`, the contributing.md section and `cla.yml` are on `dev`, not yet on `main`. They'll go to `main` with the rc.1 merge. The first outside pull request after that proves the check.
+		- 20261118: It's held for the rc.1 merge to main, since cla.yml runs from main, and then for a first pull request from someone else to prove the check. The files and the pull_request_target and issue_comment triggers are on dev.
+		- 20261126: The files and `cla.yml` went to `main` with the beta4 cut. Only the first outside pull request is left.
+
+- ttf-parser is unmaintained, and the advisory scan ignores that until the crates that pull it in move off it
+	- ID: 2026101715240000
+	- Type: Task
+	- Status: Stalled
+	- Priority: Low
+	- Opened: 20261017-152400
+	- Opened by: CC
+	- Related IDs: 2026101714445001
+	- Target version: rc.1
+	- Requirements:
+		- RUSTSEC-2026-0192 says ttf-parser is unmaintained. It comes in through fontdb under glyphon's cosmic-text, and through winit's sctk-adwaita. Neither has a release that drops it yet.
+		- `deny.toml` ignores the advisory with this ID beside it. On a glyphon, cosmic-text, or winit bump, check whether ttf-parser is still in the tree, and take the ignore out once it's gone. The scan fails on an ignore that doesn't match anything, so a stale one shows up by itself.
+	- Progress log:
+		- 20261019: It's still stuck upstream. `cargo update --dry-run` doesn't move any of fontdb, cosmic-text, ab_glyph, sctk-adwaita, glyphon, or winit, and ttf-parser 0.25.1 still comes in both ways. On crates.io, fontdb 0.24.0 drops it, but the newest cosmic-text, 0.19.0, still asks for fontdb 0.23. sctk-adwaita 0.12.0 still pulls in ab_glyph. Even glyphon 0.12, a breaking bump, still brings cosmic-text 0.19.
+		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
+	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
+
 - The late-message scroll scene fails now and then on slow frames
 	- ID: 2026122417015325
 	- Type: Bug
@@ -89,86 +128,6 @@ Round target: rc.1
 	- Possible cause: `find_step` in `pane/find.rs` adds a cell for any character marked wide, without checking that its second half is still there. `cells_of` in `pane.rs` has that check.
 	- Estimated effort: Low
 	- Origin: It came in with a65d09f1, so it's older than this round. Finding F167. Confirmed.
-
-- Add a contributor license agreement, like nano-git-db's
-	- ID: 2026101906582193
-	- Type: Task
-	- Status: Stalled
-		- Held for a first pull request from someone else, to prove the check.
-	- Priority: Avg
-	- Opened: 20261019-065821
-	- Opened by: JC
-	- Assigned to: CC
-	- Target OS: All
-	- Target version: rc.1
-	- Requirements:
-		- A `CLA.md`, a section on it in contributing.md, and a check on pull requests that blocks a merge until the author has signed. Same as nano-git-db.
-	- Notes:
-		- Pre-next-cut.
-	- Progress log:
-		- 20261019: Added `CLA.md`, a section in contributing.md, and `.github/workflows/cla.yml`, the same as nano-git-db's. Both files need JC's review. The check still needs a first pull request from someone else to prove it.
-		- 20261023: Neither a full run nor Mac CI runs `cla.yml`, which runs only on pull requests.
-		- 20261117: JC asked for it in the next release. `CLA.md`, the contributing.md section and `cla.yml` are on `dev`, not yet on `main`. They'll go to `main` with the rc.1 merge. The first outside pull request after that proves the check.
-		- 20261118: It's held for the rc.1 merge to main, since cla.yml runs from main, and then for a first pull request from someone else to prove the check. The files and the pull_request_target and issue_comment triggers are on dev.
-		- 20261126: The files and `cla.yml` went to `main` with the beta4 cut. Only the first outside pull request is left.
-
-- ttf-parser is unmaintained, and the advisory scan ignores that until the crates that pull it in move off it
-	- ID: 2026101715240000
-	- Type: Task
-	- Status: Stalled
-	- Priority: Low
-	- Opened: 20261017-152400
-	- Opened by: CC
-	- Related IDs: 2026101714445001
-	- Target version: rc.1
-	- Requirements:
-		- RUSTSEC-2026-0192 says ttf-parser is unmaintained. It comes in through fontdb under glyphon's cosmic-text, and through winit's sctk-adwaita. Neither has a release that drops it yet.
-		- `deny.toml` ignores the advisory with this ID beside it. On a glyphon, cosmic-text, or winit bump, check whether ttf-parser is still in the tree, and take the ignore out once it's gone. The scan fails on an ignore that doesn't match anything, so a stale one shows up by itself.
-	- Progress log:
-		- 20261019: It's still stuck upstream. `cargo update --dry-run` doesn't move any of fontdb, cosmic-text, ab_glyph, sctk-adwaita, glyphon, or winit, and ttf-parser 0.25.1 still comes in both ways. On crates.io, fontdb 0.24.0 drops it, but the newest cosmic-text, 0.19.0, still asks for fontdb 0.23. sctk-adwaita 0.12.0 still pulls in ab_glyph. Even glyphon 0.12, a breaking bump, still brings cosmic-text 0.19.
-		- It's stalled until a cosmic-text release takes fontdb 0.24 or later, and winit's sctk-adwaita drops ab_glyph.
-	- Held for a cosmic-text release on fontdb 0.24 or later, and an sctk-adwaita without ab_glyph.
-
-- A cell background covers only half of a wide character
-	- ID: 2026122320311241
-	- Type: Bug
-	- Status: Closed
-	- Severity: High
-	- Opened: 20261223-203112
-	- Opened by: CC
-	- Related IDs: 2026122222423872
-	- Target OS: Linux (seen), others not checked
-	- Target version: rc.1
-	- Steps to reproduce: Print Chinese text or an emoji with a background color.
-	- Incorrect behavior: Each wide character has the color behind its left half only, so the background shows as stripes.
-	- Expected behavior: The color is behind both halves.
-	- Reproduced: 20261223, with software rendering, in the build from before 2026122222423872 and the one with it. Letters on the same row have a full background.
-	- Sweep: The strip of rows that slide out does the same. A selection uses the same rectangle, so it may be striped too, which wasn't tried.
-	- Origin: Older than this round. Finding F121. Confirmed.
-	- Estimated effort: Low
-	- Actual cause:
-		- `build` in `pane.rs` skips the second half of a wide character, and the background it adds for the first half is 1 cell wide. The rows that slide out did the same. The selection uses that background, so it was striped too. The block cursor was always 1 cell wide.
-	- Actual fix: One function, `cells_of`, returns how many cells each character takes, both on the screen and in the rows that slide out. The background is one rectangle of that width. A selection or a block cursor on either half covers both.
-	- Decisions:
-		- 20261224: A selection that starts or ends on one half of a character shows both halves, since that's what a copy takes.
-		- 20261224: The block cursor is fixed too, since it had the same fault. A cursor set narrower than its cell stays as narrow as it was. If that's wrong, `cursor_span` is the one place to change.
-		- 20261224: A program can erase or push away half of a wide character. The half that's left has its own background now, and takes 1 column. Before, the rest of its row was drawn a column off. A character cut that way is drawn smaller, inside its 1 cell, rather than over the one beside it.
-	- Swept: On the screen, I checked the backgrounds, the selection, the underlines, the strikes, and the cursor, which is everything `build` draws by cell. Find marks its match with the selection. In the rows that slide out, I checked the backgrounds, the underlines, and the characters. Underlines were already 2 cells wide, and now they stop at the last column. A link's underline is only ever under ASCII. The preview column draws each cell on its own, so it doesn't have the fault. For links and the preview column, I only read the code.
-	- Verified: 20261224, on X11 with software rendering.
-		- Before, every other column was bare behind wide characters, inverse ones, a selection, and the cursor, and a sliding row was striped in all 200 frames. Now none are, and the last column doesn't spill into the margin.
-		- The checks on wide characters in a slide from 2026122222423872 still pass, and so do ddkre and the quick pipeline.
-		- Both new tests fail with the old widths put back.
-		- There isn't a new pass over the cells, and a wide character is still one rectangle. Wayland, Windows, and macOS weren't run.
-		- 20261224: The builds from before and after the fix were checked a second time. The fault was there before and gone after, as in the first check.
-		- 20261224: Building a full screen of wide characters takes about 0.4 ms a frame before and after, and letters take about 2 ms in both.
-		- 20261224: The match that Find marks has a full background now, but it was striped before. Accents, joined emoji, right-to-left text beside wide characters, a wide character that wraps, and one in a window made narrower and wider again all have a full background. The underline stops at the last column.
-		- 20261224: dh2jw is new. It writes, erases, shifts, and resizes at random, and passed 14,787 cases. It fails when the fix is broken, in each of the 5 ways that were tried.
-		- 20261224: After a shift, halves of 2 different characters can end up side by side. They get the first one's background, since they can't be told apart from a whole character.
-	- Branch: dec24-1
-	- Test case: dh2je (the background, for the screen and the rows on their way out), dh2jf (the selection and the cursor), dh2jw (all of them, whatever a program does). What `build` draws with them is only checked by hand.
-	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and what's drawn on the screen is right. The cursor goes past what was asked, but it's the same fault.
-	- Closed: 20261224-155352
-	- Closed reason: Done
 
 - A test run doesn't print IDs for tests after a string line that starts with a brace
 	- ID: 2026122322195864
@@ -2728,6 +2687,48 @@ Round target: rc.1
 	- Test case: `a_hidden_window_that_cannot_draw_is_shown_anyway` (ddc9r), seen failing without the fix. The memory side doesn't have a unit test, since it needs a GPU.
 	- Closed: 20261001-155746
 	- Closed reason: Done
+
+- A cell background covers only half of a wide character
+	- ID: 2026122320311241
+	- Type: Bug
+	- Status: Closed
+	- Severity: High
+	- Opened: 20261223-203112
+	- Opened by: CC
+	- Related IDs: 2026122222423872
+	- Target OS: Linux (seen), others not checked
+	- Target version: rc.1
+	- Steps to reproduce: Print Chinese text or an emoji with a background color.
+	- Incorrect behavior: Each wide character has the color behind its left half only, so the background shows as stripes.
+	- Expected behavior: The color is behind both halves.
+	- Reproduced: 20261223, with software rendering, in the build from before 2026122222423872 and the one with it. Letters on the same row have a full background.
+	- Sweep: The strip of rows that slide out does the same. A selection uses the same rectangle, so it may be striped too, which wasn't tried.
+	- Origin: Older than this round. Finding F121. Confirmed.
+	- Estimated effort: Low
+	- Actual cause:
+		- `build` in `pane.rs` skips the second half of a wide character, and the background it adds for the first half is 1 cell wide. The rows that slide out did the same. The selection uses that background, so it was striped too. The block cursor was always 1 cell wide.
+	- Actual fix: One function, `cells_of`, returns how many cells each character takes, both on the screen and in the rows that slide out. The background is one rectangle of that width. A selection or a block cursor on either half covers both.
+	- Decisions:
+		- 20261224: A selection that starts or ends on one half of a character shows both halves, since that's what a copy takes.
+		- 20261224: The block cursor is fixed too, since it had the same fault. A cursor set narrower than its cell stays as narrow as it was. If that's wrong, `cursor_span` is the one place to change.
+		- 20261224: A program can erase or push away half of a wide character. The half that's left has its own background now, and takes 1 column. Before, the rest of its row was drawn a column off. A character cut that way is drawn smaller, inside its 1 cell, rather than over the one beside it.
+	- Swept: On the screen, I checked the backgrounds, the selection, the underlines, the strikes, and the cursor, which is everything `build` draws by cell. Find marks its match with the selection. In the rows that slide out, I checked the backgrounds, the underlines, and the characters. Underlines were already 2 cells wide, and now they stop at the last column. A link's underline is only ever under ASCII. The preview column draws each cell on its own, so it doesn't have the fault. For links and the preview column, I only read the code.
+	- Verified: 20261224, on X11 with software rendering.
+		- Before, every other column was bare behind wide characters, inverse ones, a selection, and the cursor, and a sliding row was striped in all 200 frames. Now none are, and the last column doesn't spill into the margin.
+		- The checks on wide characters in a slide from 2026122222423872 still pass, and so do ddkre and the quick pipeline.
+		- Both new tests fail with the old widths put back.
+		- There isn't a new pass over the cells, and a wide character is still one rectangle. Wayland, Windows, and macOS weren't run.
+		- 20261224: The builds from before and after the fix were checked a second time. The fault was there before and gone after, as in the first check.
+		- 20261224: Building a full screen of wide characters takes about 0.4 ms a frame before and after, and letters take about 2 ms in both.
+		- 20261224: The match that Find marks has a full background now, but it was striped before. Accents, joined emoji, right-to-left text beside wide characters, a wide character that wraps, and one in a window made narrower and wider again all have a full background. The underline stops at the last column.
+		- 20261224: dh2jw is new. It writes, erases, shifts, and resizes at random, and passed 14,787 cases. It fails when the fix is broken, in each of the 5 ways that were tried.
+		- 20261224: After a shift, halves of 2 different characters can end up side by side. They get the first one's background, since they can't be told apart from a whole character.
+	- Branch: dec24-1
+	- Test case: dh2je (the background, for the screen and the rows on their way out), dh2jf (the selection and the cursor), dh2jw (all of them, whatever a program does). What `build` draws with them is only checked by hand.
+	- Acceptance signoff: Self-closed: the tests fail before the fix and pass after, and what's drawn on the screen is right. The cursor goes past what was asked, but it's the same fault.
+	- Closed: 20261224-155352
+	- Closed reason: Done
+	- Commit: db14f795
 
 - Wide characters go missing or are drawn over the held rows while a full-screen program slides
 	- ID: 2026122222423872
