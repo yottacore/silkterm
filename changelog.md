@@ -84,6 +84,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Fixed: While text was sliding, Chinese characters and emoji could go missing from their row, or be drawn over the rows that stay still, such as an input line.
 
+- Fixed: The background, the selection, and the block cursor covered only the left half of a Chinese character or an emoji.
+
 - Fixed: Double-clicking a path, file name, or web address at the end of a sentence could take the period too.
 
 - Fixed: Double-clicking a path with another path after it, such as in `cp /etc/hosts /tmp/x`, selected both.
