@@ -1326,7 +1326,7 @@ impl Model {
 		let mut line = match self.source(id, env) {
 			Source::Default | Source::State => String::new(),
 			Source::Held => "Set for this run only.".into(),
-			Source::Own => format!("Set by hand. Default value: {}.", show(s, &self.fallback(s, env))),
+			Source::Own => format!("Default value: {}.", show(s, &self.fallback(s, env))),
 			Source::Automatic { kept: None } => "Automatic.".into(),
 			Source::Automatic { kept: Some(v) } => {
 				format!("Automatic. Your value of {} is kept for later.", show(s, &v))

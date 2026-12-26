@@ -684,7 +684,7 @@ fn switchless_rule_default() {
 	assert!(!m.can_reset("opener", &env));
 	m.set("opener", &text("xdg-open"), &env);
 	assert!(m.can_reset("opener", &env), "typed in, so it no longer follows the desktop");
-	assert_eq!(m.state_line("opener", &env), "Set by hand. Default value: xdg-open.");
+	assert_eq!(m.state_line("opener", &env), "Default value: xdg-open.");
 	m.reset("opener", &env);
 	assert_eq!(m.value("opener", &env), text("xdg-open"));
 	assert!(m.values.own.is_empty());
