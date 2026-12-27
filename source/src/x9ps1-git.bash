@@ -250,7 +250,8 @@ function fX9ps1Git_GoToTop() {
 	## The last one stops Git Bash from rewriting what looks like a path in an argument, such as the /dev/null in the command for Git LFS. So a git call here can't have an argument that needs the rewrite, such as a folder that starts with /c/.
 	unset GIT_CONFIG GIT_TRACE GIT_TRACE2 && export GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_TRACE_SETUP=1 LC_ALL=C MSYS2_ARG_CONV_EXCL="*" || return 1
 	if [[ -n "${GIT_DIR:-}" ]]; then
-		case "${GIT_DIR}" in /*|[A-Za-z]:*) ;; *) GIT_DIR="${PWD}/${GIT_DIR}" ;; esac
+		## A relative GIT_DIR is relative to this folder, so it only has to be made a whole path when the work tree is another folder.
+		case "${GIT_DIR}" in /*|[A-Za-z]:*) ;; *) [[ "${GIT_WORK_TREE:-.}" == "." ]] || GIT_DIR="${PWD}/${GIT_DIR}" ;; esac
 		CDPATH="" builtin cd -P "${GIT_WORK_TREE:-.}" >/dev/null 2>&1 || return 1
 	else
 		builtin cd -P . >/dev/null 2>&1 || return 1
@@ -263,7 +264,8 @@ function fX9ps1Git_GoToTop() {
 			if [[ "${PWD}" == "${last}" ]]; then return 1; fi
 		done
 	fi
-	export GIT_WORK_TREE="${PWD}"
+	## This isn't the whole path, since Git Bash doesn't turn one with a quote or a bracket in it into a Windows path, and then git can't find it.
+	export GIT_WORK_TREE="."
 	## Of the folders the user picked, only the start can name a server.
 	for last in "${PWD}" "${GIT_DIR:-}" "${GIT_COMMON_DIR:-}"; do
 		if [[ -n "${last}" ]]; then fX9ps1Git_IsLocalPath "${last:0:3}x" || return 1; fi
