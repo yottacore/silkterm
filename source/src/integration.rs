@@ -2537,6 +2537,120 @@ exec 'GIT' "${args[@]}"
 		assert!(wrong.is_empty(), "{wrong:#?}");
 	}
 
+	// Git Bash turns a path in a variable into a Windows one for git, but not when there's a quote or a bracket in it, so there was no git part in such a folder.
+	// Test ID: dh59e
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_bash_prompt_gives_git_no_path_that_git_bash_leaves_alone() {
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptnames_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("temp dir");
+		let dir = dir.canonicalize().expect("temp dir");
+		let bin = dir.join("bin");
+		let leaves = r#"#!/usr/bin/env bash
+for name in GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR; do
+	case "${!name:-}" in /*[\'\"\;]*|/*[][]*) export "$name=/not/changed${!name}" ;; esac
+done
+exec 'GIT' "$@"
+"#;
+		stand_in(&bin, "git", &leaves.replace("GIT'", &format!("{}'", real_git())));
+		let elsewhere = dir.join("elsewhere");
+		std::fs::create_dir_all(&elsewhere).expect("temp dir");
+		std::fs::write(elsewhere.join("new"), "text\n").expect("write file");
+		let ran = dir.join("RAN");
+		let touch = format!("$(cd ..; echo > {})", ran.file_name().expect("a name").to_string_lossy());
+		let mut folders = Vec::new();
+		for name in ["Jim's things", "a [x] b", "[", "]", "100% $HOME", "one;two", "caf\u{e9} \"x\"", "`echo`", &touch] {
+			let repo = dir.join(name);
+			assert!(plain_git(&dir).args(["init", "-q", "-b", "namestest"]).arg(&repo).status().expect("run git").success());
+			// The other folder has a file that isn't committed, so the marks would show if git used that one
+			assert!(plain_git(&repo).args(["config", "core.worktree"]).arg(&elsewhere).status().expect("run git").success());
+			folders.push(repo);
+		}
+		let link = dir.join("it's a link");
+		std::os::unix::fs::symlink(&folders[1], &link).expect("link");
+		folders.push(link);
+		// The plain style has colors between the branch and the marks
+		let style = ("X9PS1_STYLE", "powerline");
+		let mut wrong = Vec::new();
+		for vars in [&[style][..], &[style, ("GIT_DIR", ".git")], &[style, ("GIT_DIR", ".git"), ("GIT_WORK_TREE", ".")]] {
+			prompts_in(&dir, &folders, Some(&bin), vars, |shell, n, shown| {
+				// PowerShell passes these variables to git unchanged
+				if !shell.contains("pwsh") && !shown.contains("namestest \u{2714}") {
+					wrong.push(format!("{} with {vars:?}", folders[n].display()));
+				}
+			});
+		}
+		if ran.exists() {
+			wrong.push("a folder's name was run".to_string());
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
+	// A user can set GIT_DIR and GIT_WORK_TREE to pick the repository and its folder. The prompt has to use the same ones as plain git. When git doesn't find a repository, the prompt can't show the one above instead.
+	// Test ID: dh5ah
+	#[cfg(unix)]
+	#[test]
+	#[cfg_attr(miri, ignore = "Miri can't start a process")]
+	fn the_bash_prompt_takes_the_git_dir_and_work_tree_the_user_set() {
+		let Some(bash) = prompt_bash_or_skip() else {
+			return;
+		};
+		let dir = crate::testdir::run_dir().join(format!("silkterm_promptvars_{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(dir.join("home")).expect("temp dir");
+		let dir = dir.canonicalize().expect("temp dir");
+		let git = |cwd: &Path, args: &[&str]| assert!(plain_git(cwd).args(["-c", "user.name=test", "-c", "user.email=test@example.com"]).args(args).status().expect("run git").success(), "{args:?}");
+		let (up, repo) = (dir.join("up"), dir.join("up/it's [one]"));
+		for (at, branch) in [(&up, "abovetest"), (&repo, "varstest")] {
+			std::fs::create_dir_all(at.join("a/b")).expect("temp dir");
+			git(at, &["init", "-q", "-b", branch]);
+			std::fs::write(at.join("file"), "text\n").expect("write file");
+			git(at, &["add", "file"]);
+			git(at, &["commit", "-q", "-m", "one"]);
+		}
+		// Git doesn't accept this one, so without GIT_DIR it uses the one above
+		std::fs::create_dir_all(up.join("broken/.git")).expect("temp dir");
+		std::fs::write(up.join("broken/.git/HEAD"), "junk\n").expect("write HEAD");
+		let script = dir.join(super::BASH_PROMPT_FILE);
+		std::fs::write(&script, BASH_PROMPT).expect("write script");
+		let (whole, top) = (repo.join(".git").display().to_string(), repo.display().to_string());
+		let (clean, changed) = (Some("varstest \u{2714}"), Some("varstest \u{2718}"));
+		let mut wrong = Vec::new();
+		#[rustfmt::skip]
+		let cases = [
+			// the folder, GIT_DIR, GIT_WORK_TREE, and what shows
+			(repo.clone(), ".git", None, clean),
+			(repo.clone(), ".git", Some("."), clean),
+			(repo.clone(), ".git", Some("./"), clean),
+			(repo.clone(), ".git", Some("a"), changed),
+			(repo.join("a/b"), "../../.git", None, changed),
+			(repo.join("a/b"), "../../.git", Some("../.."), clean),
+			(repo.join("a/b"), ".git", None, None),
+			(up.join("a"), &whole, Some(&top), clean),
+			(up.join("a"), &whole, None, changed),
+			(up.join("broken"), ".git", None, None),
+			(up.join("broken"), ".git", Some("."), None),
+		];
+		for (cwd, git_dir, work_tree, want) in cases {
+			let mut run = a_shell(bash);
+			run.args(["--norc", "--noprofile", "-c", r#"eval "$PROMPT_COMMAND" && printf '%s' "${PS1@P}""#]).current_dir(&cwd).env("HOME", dir.join("home")).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_DIR", git_dir).env_remove("GIT_WORK_TREE").env_remove("GIT_COMMON_DIR").env_remove("GIT_INDEX_FILE").env_remove("X9PS1_STANDARD");
+			if let Some(work_tree) = work_tree {
+				run.env("GIT_WORK_TREE", work_tree);
+			}
+			let out = run.env("X9PS1_STYLE", "powerline").env("PROMPT_COMMAND", prompt_command(&script)).output().expect("run bash");
+			let shown = String::from_utf8_lossy(&out.stdout);
+			// The folder's name is in the prompt too, so only the marks show if there's a git part
+			if !want.map_or(!shown.contains(['\u{2714}', '\u{2718}']), |want| shown.contains(want)) || !shown.contains('$') {
+				wrong.push(format!("{git_dir} and {work_tree:?} in {}: {shown:?}", cwd.display()));
+			}
+		}
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(wrong.is_empty(), "{wrong:#?}");
+	}
+
 	// Ending git doesn't end the git-lfs it started, or the git that git-lfs started. Those could keep a core busy, and another one every minute.
 	// Test ID: dh19s
 	#[cfg(unix)]
